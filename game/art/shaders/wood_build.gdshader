@@ -10,12 +10,15 @@ shader_type spatial;
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D flow_tex : hint_anisotropy, filter_linear_mipmap, repeat_enable;
-uniform float roughness_val : hint_range(0.0, 1.0) = 0.75;
+// Шероховатость и блеск — как у дерева в превью Blender (vgeo.make_material_tex: 0,85 и Specular IOR Level 0,15,
+// то есть F0 = 0,012); в Godot F0 = 0,16 × SPECULAR², отсюда 0,27.
+uniform float roughness_val : hint_range(0.0, 1.0) = 0.85;
+uniform float specular_val : hint_range(0.0, 1.0) = 0.27;
 uniform float normal_depth : hint_range(0.0, 2.0) = 1.0;
 uniform float anisotropy_val : hint_range(-1.0, 1.0) = -0.5;  // минус — блик поперёк волокна, как у дерева; плюс — нитка вдоль бревна
 uniform float drop_m = 0.6;
 uniform float stakes = 4.0;
-uniform float stakes_until = 76.0;
+uniform float stakes_until = 59.0;  // последний кусок брёвен (json стадий: stakes_until), как забор в «ВиМ»
 instance uniform float pieces_open = 100000.0;
 
 varying flat float v_piece;
@@ -46,6 +49,7 @@ void fragment() {
 	NORMAL_MAP = texture(normal_tex, UV).rgb;
 	NORMAL_MAP_DEPTH = normal_depth;
 	ROUGHNESS = roughness_val;
+	SPECULAR = specular_val;
 	ANISOTROPY = anisotropy_val * flow.a;
 	ANISOTROPY_FLOW = flow.rg * 2.0 - 1.0;
 }
