@@ -49,6 +49,7 @@ import time
 sys.dont_write_bytecode = True       # не писать __pycache__ в art/blender
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vgeo as g  # noqa: E402
+import vpiles  # noqa: E402
 import woodtex as wt  # noqa: E402
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
@@ -447,7 +448,8 @@ def build_izba(A, seed, mat, name):
     hpos, hcol = g.geom_hashes(groups)
     root = g.make_root(name)
     allmb = g.merge_mb(groups)            # одна сетка: один вызов отрисовки; номер куска — во втором UV
-    objs = [root, g.make_object(name + "_mesh", allmb, mat, root, uv=tex, piece_uv=True)]
+    stake_ids = sorted({final[pid] for pid, pc in enumerate(pieces) if pc["key"] == "mark" and pid in final})
+    objs = [root, g.make_object(name + "_mesh", allmb, mat, root, uv=tex, piece_uv=True, stakes=stake_ids)]
 
     fin = [S[k].mb for k in keys if k != "mark"]
     allv = [v for m in fin for v in m.V]
@@ -500,8 +502,27 @@ def build_izba(A, seed, mat, name):
         st_list.append(dict(key=k, title=St.title, pieces=[ns[0], ns[-1]], logs=St.logs, log_m=round(St.log_m, 2),
                             boards=St.boards, board_m2=round(St.board_m2, 2), stakes=St.stakes,
                             triangles=St.mb.tris()))
+    # Кучи материала на площадке (сверка с «ВиМ», пункт 18, геймдизайнер 29.11): вдоль боковых стен, в 0,3–1,3 м
+    # от края клеток избы; брёвна слева от входа, тёс справа, если стоять лицом к входу. Не ближе 5 см к концам
+    # брёвен «в обло» (они торчат за клетки). Место — в осях Godot (x, вверх, z), низ кучи на земле, поворот 0:
+    # куча лежит вдоль z, вдоль боковой стены.
+    dv = [v for v in S["door"].mb.V]
+    dside = 1.0 if sum(v.y for v in dv) / len(dv) > 0 else -1.0          # дверь на +y или −y (Blender)
+    half = A.cells * A.cell / 2
+    ext = max(abs(v.x) for k in keys if k != "mark" for v in S[k].mb.V if v.z < 1.5)   # свес кровли выше кучи
+    inner = max(half + 0.3, ext + 0.05)
+    left_x = dside                                    # смотрим на дверь снаружи: левая рука — по +x при двери на +y
+    piles = dict(
+        rule=("Две кучи: брёвна и тёс. Видно столько нош, сколько лежит (привезено минус начато), места 0 … k−1, как "
+              "куски избы (тот же шейдер, pieces_open = k); нош больше мест — куча полная. pos — середина низа кучи "
+              "в осях избы Godot, yaw_deg — поворот вокруг вертикали; с поворотом избы поворачиваются вместе."),
+        clear_from_cells_m=[round(inner - half, 3), round(inner + max(vpiles.LOGS_WIDTH, vpiles.PLANKS_WIDTH) - half, 3)],
+        logs=dict(glb="bld_pile_logs.glb", slots=8, per_slot="2 бревна по 6 м",
+                  pos=[round(left_x * (inner + vpiles.LOGS_WIDTH / 2), 3), 0.0, 0.0], yaw_deg=0.0),
+        planks=dict(glb="bld_pile_planks.glb", slots=6, per_slot="слой из 3 досок тёса",
+                    pos=[round(-left_x * (inner + vpiles.PLANKS_WIDTH / 2), 3), 0.0, 0.0], yaw_deg=0.0))
     doc = dict(
-        model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof,
+        model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof, piles=piles,
         rule=("Изба — одна сетка, у каждой вершины номер куска стройки: второй UV, u = n (glTF TEXCOORD_1, "
               "в Godot UV2.x). Куски идут по порядку n, как клали плотники. Кусок n открыт, когда сработано не "
               "меньше logs_share_after брёвен и boards_share_after тёса. Сначала все брёвна, потом тёс (механика "

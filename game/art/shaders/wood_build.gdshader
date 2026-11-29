@@ -3,7 +3,8 @@
 // анизотропный блик вдоль волокна (касательные в GLB идут вдоль U — вдоль бревна и доски).
 // Стройка: у каждой вершины номер куска во втором UV (UV2.x: 0, 1, 2 …; порядок плотников).
 // pieces_open — сколько кусков открыто: целая часть — открытые куски, дробная — насколько опустился
-// следующий (с высоты drop_m). Колышки (первые stakes кусков) убирают, когда открыт кусок stakes_until.
+// следующий (с высоты drop_m). Колышки помечены в UV2.y = 0 (у постоянных частей 1) и уходят, когда открыт
+// кусок stakes_until. У куч материала и бревна-ноши колышков нет: шейдер тот же, номер куска — номер места.
 // Числа — из art/out/bld_izba_s<зерно>_stages.json (drop_m, stakes_until); правило хода — механика 14.2–14.4.
 shader_type spatial;
 
@@ -17,11 +18,11 @@ uniform float specular_val : hint_range(0.0, 1.0) = 0.27;
 uniform float normal_depth : hint_range(0.0, 2.0) = 1.0;
 uniform float anisotropy_val : hint_range(-1.0, 1.0) = -0.5;  // минус — блик поперёк волокна, как у дерева; плюс — нитка вдоль бревна
 uniform float drop_m = 0.6;
-uniform float stakes = 4.0;
 uniform float stakes_until = 59.0;  // последний кусок брёвен (json стадий: stakes_until), как забор в «ВиМ»
 instance uniform float pieces_open = 100000.0;
 
 varying flat float v_piece;
+varying flat float v_stake;
 
 // Цвет вершин в GLB лежит в sRGB (Godot хранит его по 8 бит; линейный в тёмном шёл бы ступеньками).
 vec3 srgb_to_linear(vec3 c) {
@@ -30,6 +31,7 @@ vec3 srgb_to_linear(vec3 c) {
 
 void vertex() {
 	v_piece = UV2.x;
+	v_stake = 1.0 - UV2.y;                    // glTF переворачивает v: колышек в Blender v = 1, здесь 0
 	float open_n = floor(pieces_open);
 	if (abs(v_piece - open_n) < 0.5) {        // кусок, который кладут сейчас, опускается на место
 		VERTEX.y += drop_m * (1.0 - fract(pieces_open));
@@ -40,7 +42,7 @@ void fragment() {
 	float open_n = floor(pieces_open);
 	bool laid = v_piece < open_n - 0.5;
 	bool falling = abs(v_piece - open_n) < 0.5 && fract(pieces_open) > 0.0;
-	bool stake_gone = v_piece < stakes - 0.5 && open_n > stakes_until;
+	bool stake_gone = v_stake > 0.5 && open_n > stakes_until;
 	if (!(laid || falling) || stake_gone) {
 		discard;
 	}

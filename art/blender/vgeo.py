@@ -435,7 +435,9 @@ def merge_mb(groups):
     return out
 
 
-def make_object(name, mb, mat, parent=None, uv=False, piece_uv=False):
+def make_object(name, mb, mat, parent=None, uv=False, piece_uv=False, stakes=()):
+    """stakes — номера кусков-колышков (разметка стройки, не материал): у них во втором UV v = 1, у остальных 0.
+    glTF переворачивает v, поэтому в Godot UV2.y = 1 у постоянных частей и 0 у колышков (шейдер их убирает)."""
     me = bpy.data.meshes.new(name)
     me.from_pydata([tuple(p) for p in mb.V], [], [tuple(f) for f in mb.F])
     me.polygons.foreach_set("use_smooth", mb.S)
@@ -458,9 +460,11 @@ def make_object(name, mb, mat, parent=None, uv=False, piece_uv=False):
     if uv or piece_uv:  # развёртка по углам граней: U — вдоль волокна, V — поперёк (касательные пойдут вдоль U)
         lay = me.uv_layers.new(name="UVMap")
         lay.data.foreach_set("uv", [x for fc in mb.UV for p in fc for x in p] if uv else [0.0] * (2 * sum(map(len, mb.F))))
-    if piece_uv:  # второй UV: u — номер куска стройки (в glTF TEXCOORD_1, в Godot UV2), v — 0
+    if piece_uv:  # второй UV: u — номер куска стройки (в glTF TEXCOORD_1, в Godot UV2), v — 1 у колышков
         lay2 = me.uv_layers.new(name="Piece")
-        lay2.data.foreach_set("uv", [x for f in mb.F for i in f for x in (float(mb.P[i]), 0.0)])
+        st = set(stakes)
+        lay2.data.foreach_set("uv", [x for f in mb.F for i in f
+                                     for x in (float(mb.P[i]), 1.0 if mb.P[i] in st else 0.0)])
         me.uv_layers.active = me.uv_layers["UVMap"]
         me.uv_layers["UVMap"].active_render = True
     me.update()
@@ -727,9 +731,9 @@ def render_png(path, target, half_width, az=28.0, el=55.0, fov=30.0, res=(1200, 
         save_png_small(load_png(path), path)
 
 
-def piece_material(base, name="mat_pieces", n_stakes=4, open_pieces=1e6, stakes_on=0.0):
+def piece_material(base, name="mat_pieces", open_pieces=1e6, stakes_on=0.0):
     """Копия материала, которая открывает куски стройки, как шейдер в игре: видно куски с номером
-    (UV «Piece».u) меньше порога «thr»; колышки (первые n_stakes кусков) — пока «stakes_on» = 1.
+    (UV «Piece».u) меньше порога «thr»; колышки (UV «Piece».v = 1, метка из make_object) — пока «stakes_on» = 1.
     Узлы «thr» и «stakes_on» меняются от кадра к кадру."""
     m = base.copy()
     m.name = name
@@ -757,7 +761,7 @@ def piece_material(base, name="mat_pieces", n_stakes=4, open_pieces=1e6, stakes_
         return n.outputs[0]
 
     shown = op("LESS_THAN", sep.outputs[0], val("thr", open_pieces))
-    keep = op("MAXIMUM", op("GREATER_THAN", sep.outputs[0], n_stakes - 0.5), val("stakes_on", stakes_on))
+    keep = op("MAXIMUM", op("LESS_THAN", sep.outputs[1], 0.5), val("stakes_on", stakes_on))
     nt.links.new(op("MULTIPLY", shown, keep), bsdf.inputs["Alpha"])
     for attr, v in (("surface_render_method", "DITHERED"), ("blend_method", "CLIP")):
         try:
