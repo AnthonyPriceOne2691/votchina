@@ -5,7 +5,8 @@ namespace Votchina.Tools.Stand;
 
 /// <summary>
 /// Слой 0, К4: таблицы чисел в живых документах собраны из balance/*.json и не разошлись с ними (решено 29.11).
-/// Устаревший блок, неизвестное имя блока, непарная или неразобранная метка — «мимо». Чинит ./stand.sh docs.
+/// Устаревший блок, неизвестное имя блока, непарная или неразобранная метка — находка, чинит ./stand.sh docs.
+/// Данные, которых таблица показать не умеет, — тоже находка: генератор не пропускает их молча (разбор «stand docs» 29.11).
 /// </summary>
 public static class DocChecks
 {
@@ -18,7 +19,7 @@ public static class DocChecks
     {
         var f = new List<Finding>();
         if (readDoc is null) return f; // как у К3: без чтения документов сверка не идёт
-        int docs = 0, blocks = 0, stale = 0;
+        int docs = 0, blocks = 0, stale = 0, unshown = 0;
         foreach (string doc in Docs)
         {
             if (readDoc(doc) is not { } lines) continue;
@@ -30,11 +31,18 @@ public static class DocChecks
                 stale++;
                 f.Add(new("К4", $"К4:stale:{doc}:{x.Name}", lv.Of(l => l.K4Stale), "0а", $"{doc}: таблица «{x.Name}» разошлась с данными", x.Diff, Fix));
             }
+            foreach (var x in r.Blocks.Where(x => x.Unshown.Count > 0))
+            {
+                unshown += x.Unshown.Count;
+                f.Add(new("К4", $"К4:stale:{doc}:{x.Name}:unshown", lv.Of(l => l.K4Stale), "0а", $"{doc}: таблица «{x.Name}» не показывает часть данных",
+                    "в данных есть, в таблице нет: " + string.Join(", ", x.Unshown.Take(8)) + (x.Unshown.Count > 8 ? $" и ещё {x.Unshown.Count - 8}" : ""),
+                    "научить генератор (src/Tools/Stand/DocTables.cs) показывать это поле или назвать его нарочно непоказанным (DocTables.Fields)"));
+            }
             foreach (var p in r.Problems)
                 f.Add(new("К4", $"К4:marker:{doc}:{p.Key}", lv.Of(l => l.K4Marker), "0а", $"{doc}, строка {p.Line}: {p.Title}",
                     "таблицу здесь не собрать: метки ставятся парой, отдельными строками, имя — из списка", Fix));
         }
-        f.Add(new("К4", "К4", Verdict.Info, "0а", "таблицы в документах", $"документов {docs}, блоков {blocks}, устарело {stale}"));
+        f.Add(new("К4", "К4", Verdict.Info, "0а", "таблицы в документах", $"документов {docs}, блоков {blocks}, устарело {stale}, не показано полей {unshown}"));
         return f;
     }
 }

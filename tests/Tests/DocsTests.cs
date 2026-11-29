@@ -97,6 +97,91 @@ public static class DocsTests
         Assert.Equal(1, r.Blocks.Count, "метка в ``` — не блок");
     }
 
+    // ---------- разбор «stand docs» 29.11: пять мелочей генератора ----------
+
+    static string Row(string table, string first) =>
+        DocTables.Build(table, Data())!.First(r => r.StartsWith("| " + first + " |", StringComparison.Ordinal));
+
+    [Test("разбор stand docs 29.11: огород «по очереди»")]
+    public static void Rotating_recipe_shows_one_amount_per_set()
+    {
+        string garden = Row("buildings", "Огород");
+        Assert.Contains("по очереди из набора сезона: ", garden, "огород даёт за цикл один овощ из набора");
+        Assert.False(garden.Contains("репа ×1, капуста ×1", StringComparison.Ordinal), "не «репа и капуста и лук и горох» за цикл: " + garden);
+    }
+
+    [Probe("К4")]
+    [Test("разбор stand docs 29.11: генератор молча пропускал то, чего не умеет показать")]
+    public static void K4_data_the_table_cannot_show_is_a_finding()
+    {
+        string fresh = DocBlocks.Render(Sample(), Data()).Text;
+        Assert.Equal("", K4(Run(fresh)), "сейчас таблицы показывают все поля данных");
+        // подсадка: генератор «разучился» показывать стадо скотного двора
+        string[] shown = DocTables.Fields[typeof(Building)].Shown;
+        int i = Array.IndexOf(shown, "Herd");
+        shown[i] = "—";
+        try
+        {
+            var f = Get(Run(fresh), $"К4:stale:{Doc}:buildings:unshown");
+            Assert.True(f is not null, "нет находки о непоказанном поле. Есть: " + K4(Run(fresh)));
+            Assert.Equal(Verdict.Miss, f!.Verdict, "поле с данными, которого таблица не показывает, — «мимо» (уровень К4:stale)");
+            Assert.Contains("buildings.cattle_yard.herd", f.Text, "находка называет поле");
+        }
+        finally
+        {
+            shown[i] = "Herd";
+        }
+    }
+
+    [Test("разбор stand docs 29.11: генератор молча пропускал то, чего не умеет показать")]
+    public static void Every_schema_field_is_shown_or_skipped_on_purpose()
+    {
+        foreach (var (type, (shown, skipped)) in DocTables.Fields)
+        {
+            var fields = DocTables.DataProperties(type).Select(p => p.Name).ToList();
+            var unknown = fields.Where(n => !shown.Contains(n) && !skipped.Contains(n)).ToList();
+            Assert.True(unknown.Count == 0, $"{type.Name}: новое поле схемы — реши, как его показывает таблица документа (DocTables.Fields): " + string.Join(", ", unknown));
+            var stale = shown.Concat(skipped).Where(n => !fields.Contains(n)).ToList();
+            Assert.True(stale.Count == 0, $"{type.Name}: в DocTables.Fields названы поля, которых в схеме нет: " + string.Join(", ", stale));
+        }
+    }
+
+    [Test("разбор stand docs 29.11: пометка ячейки")]
+    public static void Cell_mark_shows_when_it_differs_from_the_row()
+    {
+        Assert.False(Row("trade-levels", "Торжок").Contains('(', StringComparison.Ordinal), "пометки ячеек как у строки — не повторяются");
+        var b = Data(n => n == "trade" ? Patch(Repo.ReadBalance(n), r => r["levels"]![0]!["toll"]!["st"] = "решено") : Repo.ReadBalance(n));
+        string row = DocTables.Build("trade-levels", b)!.First(r => r.StartsWith("| Торжок |", StringComparison.Ordinal));
+        Assert.Contains("5 кун (решено)", row, "мыт решён, а ступень — прикидка: пометка у числа");
+    }
+
+    [Test("разбор stand docs 29.11: §7.2 «Еда — сытность» — в блок")]
+    public static void Food_table_lists_every_food_from_data()
+    {
+        var b = Data();
+        var rows = DocTables.Build("food", b)!;
+        Assert.Equal(b.AllGoods.Count(g => g.Nutrition is not null) + 2, rows.Count, "строка на каждую еду и шапка");
+        Assert.Contains("| Мясо | 1,2 |", rows.First(r => r.StartsWith("| Мясо", StringComparison.Ordinal)), "сытность из goods.json");
+    }
+
+    [Test("разбор stand docs 29.11: у избы посадника пустая цена при «открыто»")]
+    public static void Empty_cost_of_an_open_building_says_open()
+    {
+        Assert.Equal("открыто", Cells(Row("buildings", "Изба посадника"))[2], "цена не «—» (даром), а «открыто» (числа нет)");
+        var b = Data(n => n == "buildings" ? Patch(Repo.ReadBalance(n), r => r["buildings"]!.AsArray().First(x => (string?)x!["id"] == "posadnik")!["st"] = "прикидка") : Repo.ReadBalance(n));
+        string row = DocTables.Build("buildings", b)!.First(r => r.StartsWith("| Изба посадника |", StringComparison.Ordinal));
+        Assert.Equal("—", Cells(row)[2], "пустая цена у решённой постройки — «—»");
+    }
+
+    static string Patch(string json, Action<JsonNode> act)
+    {
+        var root = JsonNode.Parse(json)!;
+        act(root);
+        return root.ToJsonString();
+    }
+
+    static List<string> Cells(string row) => row.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToList();
+
     [Test("решение 29.11")]
     public static void Mechanics_doc_tables_come_from_data()
     {

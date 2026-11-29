@@ -1,4 +1,7 @@
+using System.Collections;
+using System.Reflection;
 using System.Text;
+using System.Text.Json.Serialization;
 using Votchina.Core;
 using Votchina.Core.Balance;
 
@@ -11,8 +14,8 @@ namespace Votchina.Tools.Stand;
 /// </summary>
 public static class DocTables
 {
-    /// <summary>Имена блоков. Новая таблица — имя сюда и ветка в Build.</summary>
-    public static readonly string[] Names = ["seasons", "start-stock", "buildings", "trade-levels"];
+    /// <summary>Имена блоков. Новая таблица — имя сюда, ветка в Build и в Unshown.</summary>
+    public static readonly string[] Names = ["seasons", "start-stock", "buildings", "trade-levels", "food"];
 
     static readonly Season[] Year = [Season.Spring, Season.Summer, Season.Autumn, Season.Winter];
 
@@ -27,7 +30,61 @@ public static class DocTables
         "start-stock" => StartStock(b),
         "buildings" => Buildings(b),
         "trade-levels" => TradeLevels(b),
+        "food" => Food(b),
         _ => null,
+    };
+
+    // ---------- что таблица не показывает (К4: генератор не пропускает данные молча) ----------
+
+    /// <summary>Поля, которые таблица показывает, и поля, которые не показывает нарочно, — по виду записи.</summary>
+    public static readonly IReadOnlyDictionary<Type, (string[] Shown, string[] Skipped)> Fields = new Dictionary<Type, (string[], string[])>
+    {
+        // id — внутреннее имя, в таблице — name; ref — ссылка на сам документ
+        [typeof(Building)] = (["Name", "Size", "Cost", "Kuna", "BuildHours", "Workers", "Recipes", "Effects", "Upkeep", "Field", "Place", "Places",
+            "Storage", "Herd", "Radius", "NeedHouses", "UpgradeOf", "Stage", "St", "Note"], ["Id", "Ref"]),
+        [typeof(Recipe)] = (["In", "Out", "Kuna", "Hours", "Per", "Season", "Rotate", "When", "Stage", "Note"], ["Id"]),
+        [typeof(Worker)] = (["Role", "N", "Max"], []),
+        [typeof(TradeLevel)] = (["Building", "VisitDays", "Toll", "Sells", "Stage", "St", "Note"], ["Ref"]),
+        // таблица сытности: вид товара у еды всегда «еда»; ноша и единица — логистика, им место в своей таблице
+        [typeof(Good)] = (["Name", "Nutrition", "FoodKind", "Stage", "St", "Note"], ["Id", "Kind", "Unit", "Carry", "Equipment", "Ref"]),
+    };
+
+    /// <summary>Что есть в данных таблицы, а таблица не показывает: путь и вид. Пусто — показано всё.</summary>
+    public static List<string> Unshown(string name, BalanceData b) => name switch
+    {
+        "seasons" => b.Entries.Where(e => e.Path.StartsWith("seasons.", StringComparison.Ordinal) && e is not PS and not SeasonList)
+            .Select(e => $"{e.Path} ({e.GetType().Name})").ToList(),
+        "start-stock" => b.Entries.Where(e => (e.Path.StartsWith("start.stock.", StringComparison.Ordinal) || e.Path.StartsWith("start.field.", StringComparison.Ordinal)) && e is not PS)
+            .Select(e => $"{e.Path} ({e.GetType().Name})").ToList(),
+        "buildings" => b.Buildings.Buildings.SelectMany(x => Unshown(x, $"buildings.{x.Id}")
+            .Concat(x.Recipes.SelectMany(r => Unshown(r, $"buildings.{x.Id}.recipes.{r.Id}")))
+            .Concat(x.Workers.SelectMany(w => Unshown(w, $"buildings.{x.Id}.workers.{w.Role}")))).ToList(),
+        "trade-levels" => b.Trade.Levels.SelectMany(l => Unshown(l, $"trade.levels.{l.Building}")).ToList(),
+        "food" => b.AllGoods.Where(g => g.Nutrition is not null).SelectMany(g => Unshown(g, $"goods.{g.Id}")).ToList(),
+        _ => [],
+    };
+
+    /// <summary>Поля схемы, которые несут данные: записываемые, без индекса, не JsonIgnore.</summary>
+    public static IEnumerable<PropertyInfo> DataProperties(Type t) =>
+        t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanWrite && p.GetIndexParameters().Length == 0 && !p.IsDefined(typeof(JsonIgnoreAttribute)));
+
+    /// <summary>Поля записи с данными, которых нет ни в показанных, ни в нарочно пропущенных (Fields).</summary>
+    public static IEnumerable<string> Unshown(object item, string path)
+    {
+        var (shown, skipped) = Fields[item.GetType()];
+        foreach (var p in DataProperties(item.GetType()))
+            if (!shown.Contains(p.Name) && !skipped.Contains(p.Name) && HasData(p.GetValue(item)))
+                yield return $"{path}.{EntryIndex.JsonName(p.Name)}";
+    }
+
+    static bool HasData(object? v) => v switch
+    {
+        null => false,
+        bool x => x,
+        string s => s.Length > 0,
+        ICollection c => c.Count > 0,
+        _ => true,
     };
 
     // ---------- механика §4: профиль сезона карты (seasons.json целиком) ----------
@@ -77,7 +134,8 @@ public static class DocTables
     {
         var parts = x.Cost.Select(c => Amount(b, c.Key, c.Value)).ToList();
         if (x.Kuna is { } k) parts.Add(Kuna(k));
-        return Join(parts);
+        // пустая цена у постройки с пометкой «открыто» — не «даром», а «числа нет» (изба посадника)
+        return parts.Count == 0 && x.St == St.Open ? Open : Join(parts);
     }
 
     static string Workers(BalanceData b, Building x) =>
@@ -107,7 +165,8 @@ public static class DocTables
     static string RecipeText(BalanceData b, Recipe r)
     {
         var outs = new List<string>();
-        if (r.Out.Count > 0) outs.Add(GoodsText(b, r.Out));
+        if (r.Rotate) outs.Add(RotateText(b, r.Out));
+        else if (r.Out.Count > 0) outs.Add(GoodsText(b, r.Out));
         if (r.Kuna is { } k) outs.Add(Kuna(k));
         var sb = new StringBuilder();
         if (r.In.Count > 0) sb.Append(GoodsText(b, r.In)).Append(" → ");
@@ -122,11 +181,39 @@ public static class DocTables
         var tags = new List<string>();
         if (r.Per != "работник") tags.Add("часы — " + r.Per);
         if (r.Season is { } s) tags.Add("× сезон: " + (b.Seasons.Yield(s)?.Name ?? s));
-        if (r.Rotate) tags.Add("по очереди");
         if (r.When is { } w) tags.Add("только в " + w);
         if (r.Stage is { } st) tags.Add("с этапа " + st);
         if (r.Note is { } n) tags.Add(n);
         return tags;
+    }
+
+    /// <summary>
+    /// Выход «по очереди» (огород): за цикл — одно количество одного товара из набора сезона, а не все сразу
+    /// (разбор «stand docs» 29.11: «репа ×1, капуста ×1…» читалось как четыре овоща за цикл).
+    /// </summary>
+    static string RotateText(BalanceData b, Dictionary<string, Fx> outs)
+    {
+        var amounts = outs.Values.Distinct().ToList();
+        string names = outs.Count > 1
+            ? string.Join(", ", outs.Keys.SkipLast(1).Select(g => b.Good(g)?.Name ?? g)) + " или " + (b.Good(outs.Keys.Last())?.Name ?? outs.Keys.Last())
+            : Join(outs.Keys.Select(g => b.Good(g)?.Name ?? g));
+        return amounts.Count == 1
+            ? $"по очереди из набора сезона: {names} ×{Num(amounts[0])}"
+            : "по очереди из набора сезона: " + string.Join(" или ", outs.Select(g => Amount(b, g.Key, g.Value)));
+    }
+
+    // ---------- механика §7.2: еда и сытность (goods.json) ----------
+
+    static List<string> Food(BalanceData b)
+    {
+        var rows = new List<string>
+        {
+            "| Еда | Сытность | Вид еды | Этап | Пометка | Заметка |",
+            "|---|---|---|---|---|---|",
+        };
+        foreach (var g in b.AllGoods.Where(g => g.Nutrition is not null))
+            rows.Add(Row([Cap(g.Name), Num(g.Nutrition!.Value), g.FoodKind ?? "—", g.Stage, g.St.Ru(), g.Note ?? ""]));
+        return rows;
     }
 
     // ---------- механика §15.1: ступени торга (trade.json, levels; изб — из buildings.json) ----------
@@ -143,8 +230,9 @@ public static class DocTables
         {
             var at = b.Building(l.Building);
             string sells = (before.Length > 0 ? "ещё " : "") + GoodNames(b, l.Sells.Except(before, StringComparer.Ordinal).ToArray());
-            rows.Add(Row([Cap(at?.Name ?? l.Building), at?.NeedHouses is { } n ? "от " + Houses(n) : "—", Visits(l.VisitDays), sells,
-                l.Toll.V is { } t ? Kuna(t) : Open, l.St.Ru(), l.Note ?? ""]));
+            string can = Join(new[] { at?.NeedHouses is { } n ? "от " + Houses(n) : null, l.Stage is { } ls && ls != at?.Stage ? "с этапа " + ls : null }.OfType<string>());
+            rows.Add(Row([Cap(at?.Name ?? l.Building), can, Marked(Visits(l.VisitDays), l.VisitDays.St, l.St), sells,
+                Marked(l.Toll.V is { } t ? Kuna(t) : Open, l.Toll.St, l.St), l.St.Ru(), l.Note ?? ""]));
             before = l.Sells;
         }
         return rows;
@@ -159,6 +247,9 @@ public static class DocTables
     }
 
     // ---------- запись чисел ----------
+
+    /// <summary>Ячейка со своей пометкой, если она не та, что у строки: «5 кун (решено)». «Открыто» не повторяется.</summary>
+    static string Marked(string cell, St own, St row) => own == row || cell == Open ? cell : $"{cell} ({own.Ru()})";
 
     static string Num(Fx v) => Ru.Num(v.ToDecimal());
 

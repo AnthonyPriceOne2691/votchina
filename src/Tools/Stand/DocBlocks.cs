@@ -4,8 +4,11 @@ using Votchina.Core.Balance;
 
 namespace Votchina.Tools.Stand;
 
-/// <summary>Собранный блок. Fresh — содержимое совпало со сборкой из таблиц; Diff — первое расхождение.</summary>
-public sealed record DocBlock(string Name, int Line, bool Fresh, string Diff);
+/// <summary>
+/// Собранный блок. Fresh — содержимое совпало со сборкой из таблиц; Diff — первое расхождение;
+/// Unshown — что есть в данных, а таблица показать не умеет (такой блок свежим не считается: в документе не всё).
+/// </summary>
+public sealed record DocBlock(string Name, int Line, bool Fresh, string Diff, IReadOnlyList<string> Unshown);
 
 /// <summary>Метка, по которой таблицу не собрать: непарная, с неизвестным именем, неразобранная. Key — хвост ключа К4.</summary>
 public sealed record DocProblem(string Key, int Line, string Title);
@@ -123,7 +126,7 @@ public static partial class DocBlocks
             if (DocTables.Build(open, b) is { } table)
             {
                 var old = inner.Select(l => l.TrimEnd(Eol)).ToList();
-                Blocks.Add(new(open, openLine, old.SequenceEqual(table, StringComparer.Ordinal), Diff(old, table, openLine + 1)));
+                Blocks.Add(new(open, openLine, old.SequenceEqual(table, StringComparer.Ordinal), Diff(old, table, openLine + 1), DocTables.Unshown(open, b)));
                 foreach (string t in table) Out.Append(t).Append(eol);
                 inner.Clear();
                 open = null;
