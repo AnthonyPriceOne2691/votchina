@@ -327,7 +327,10 @@ internal sealed class Fixer
         map.Fertility[i] = 0;
     }
 
-    /// <summary>Лес для дичи мал — растить самую большую область леса кольцами, пока не срастётся с соседними.</summary>
+    /// <summary>
+    /// Лес для дичи мал — растить лес кольцами, пока самый большой кусок не дорастёт до нормы. Растёт самый большой кусок,
+    /// которому есть куда: зажат пашней на норме, камнем, краем радиуса — растёт следующий по величине, пока куски не срастутся.
+    /// </summary>
     void GameWoods()
     {
         long need = b.Map.Honest.GameForestCells.Value.Whole;
@@ -335,29 +338,44 @@ internal sealed class Fixer
         for (int round = 0; round < GameRounds; round++)
         {
             Refresh();
-            var wood = Honesty.LargestWood(map, reach, radius2);
-            if (wood.Count >= need) break;
+            var (label, sizes) = Honesty.WoodPieces(map, reach, radius2);
+            if (sizes.Max() >= need) break;
+            var pieces = new List<int>[sizes.Count];
+            for (int id = 1; id < sizes.Count; id++) pieces[id] = [];
+            for (int i = 0; i < label.Length; i++)
+                if (label[i] != 0) pieces[label[i]].Add(i);
             var inRing = new bool[n * n];
             foreach (int i in ring) inRing[i] = true;
             var farm = Line(Honesty.Farm);
-            long spare = farm.Have - farm.Need;
-            var layer = new List<int>();
-            foreach (int c in wood)
-                for (int k = 0; k < 4; k++)
-                {
-                    int j = Grid.Side(n, c, k);
-                    if (j < 0 || !inRing[j] || map.ItemLayer[j] == (byte)Item.AshSite) continue;
-                    bool good = Good(j);
-                    if (!(LandOf(j) is Land.Meadow or Land.Sand || Weak(j) || (good && spare > 0))) continue;
-                    if (good) spare--;
-                    inRing[j] = false;
-                    layer.Add(j);
-                }
+            List<int> layer = [];
+            foreach (int id in Enumerable.Range(1, sizes.Count - 1).OrderByDescending(id => sizes[id]).ThenBy(id => id))
+            {
+                layer = GameLayer(pieces[id], inRing, farm.Have - farm.Need);
+                if (layer.Count > 0) break;
+            }
             if (layer.Count == 0) break;
             foreach (int i in layer) Plant(i);
             grown += layer.Count;
         }
         if (grown > 0) notes.Add($"лес для дичи: прирос на {grown} клеток");
+    }
+
+    /// <summary>Кольцо вокруг куска леса: луг, песок, слабая пашня; сильная — только сверх нормы пашни. Пепелища не трогаем.</summary>
+    List<int> GameLayer(List<int> piece, bool[] inRing, long spare)
+    {
+        var layer = new List<int>();
+        foreach (int c in piece)
+            for (int k = 0; k < 4; k++)
+            {
+                int j = Grid.Side(n, c, k);
+                if (j < 0 || !inRing[j] || map.ItemLayer[j] == (byte)Item.AshSite) continue;
+                bool good = Good(j);
+                if (!(LandOf(j) is Land.Meadow or Land.Sand || Weak(j) || (good && spare > 0))) continue;
+                if (good) spare--;
+                inRing[j] = false;
+                layer.Add(j);
+            }
+        return layer;
     }
 
     /// <summary>Мало мест (глина, ягоды, борти) — поставить на свободные клетки кольца по рангу места, внутри ранга — вразброс.</summary>

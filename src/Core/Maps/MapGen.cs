@@ -4,9 +4,19 @@ namespace Votchina.Core.Maps;
 
 /// <summary>
 /// Как строилась карта (механика 3.4): сколько попыток ушло, что чинили и что пошло не по плану.
-/// Honest — отданная карта честна (3.5). Нет — это лучшая из нечестных попыток; что с ней делать при старте партии, решает партия.
+/// Honest — отданная карта честна (3.5). Нет — это лучшая из нечестных попыток: партию на ней <c>Game.New</c> не начинает
+/// (<see cref="DishonestMapException"/>), а стенд может её разглядывать.
 /// </summary>
 public sealed record MapReport(int Attempts, IReadOnlyList<string> Repairs, bool Honest);
+
+/// <summary>
+/// Генератор не дал честной карты и за <see cref="MapGen.MaxAttempts"/> попыток (механика 3.5): партию на ней не начинаем.
+/// Окно и стенд берут другое зерно; в <see cref="Report"/> — что не сошлось в каждой попытке.
+/// </summary>
+public sealed class DishonestMapException(MapReport report, string message) : Exception(message)
+{
+    public MapReport Report { get; } = report;
+}
 
 /// <summary>
 /// Генератор карты от старта по зерну (механика §3; разведка 04, приложение Г): старт у середины, русло через карту,

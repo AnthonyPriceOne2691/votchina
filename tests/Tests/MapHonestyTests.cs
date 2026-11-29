@@ -1,6 +1,8 @@
+using System.Text.Json.Nodes;
 using Votchina.Core;
 using Votchina.Core.Balance;
 using Votchina.Core.Maps;
+using Votchina.Core.Sim;
 
 namespace Votchina.Tests;
 
@@ -340,5 +342,42 @@ public static class MapHonestyTests
             }
         Assert.True(misses.Count == 0, "пруд срезал холм или площадку: " + string.Join("; ", misses));
         Assert.True(dug * 2 >= maps, $"пруд выкопан на {dug} картах из {maps} — проверке есть что проверять");
+    }
+
+    [Probe("партия: нечестная карта")]
+    [Test("3.5")]
+    public static void Game_does_not_start_on_a_dishonest_map()
+    {
+        var s = new Settings(1, 32, Season.Summer);
+        Assert.True(Game.New(Data, s).W.Map.Size == 32, "на честной карте партия начинается");
+        var greedy = BalanceLoader.Load(n =>
+        {
+            string text = Repo.ReadBalance(n);
+            if (n != "map") return text;
+            var root = JsonNode.Parse(text)!;
+            root["honest"]!["trees"]!["v"] = 99_999; // в круге радиусом 20 клеток столько деревьев не встанет
+            return root.ToJsonString();
+        });
+        Assert.True(greedy.Ok, "таблицы с жадной нормой грузятся");
+        var e = Assert.Throws<DishonestMapException>(() => Game.New(greedy.Data!, s), "ни одна попытка не честна");
+        Assert.False(e.Report.Honest, "отчёт знает, что карта нечестна");
+        Assert.Equal(MapGen.MaxAttempts, e.Report.Attempts, "перебраны все попытки");
+        Assert.Contains("зерну 1", e.Message, "в ошибке — зерно");
+        Assert.Contains(Honesty.Trees, e.Message, "и строка, что не сошлась");
+    }
+
+    [Test("3.4")]
+    public static void Game_forest_grows_the_next_wood_when_the_biggest_is_boxed_in()
+    {
+        // На этих зёрнах самый большой лес зажат сильной пашней на норме, камнем, краем радиуса и недостижимыми клетками.
+        // Раньше починка тут сдавалась и честной выходила только вторая попытка (замер 30.11: 3 карты из 1200).
+        foreach (var (size, seed) in new[] { (64, 364UL), (96, 319UL), (128, 190UL) })
+        {
+            var (m, report) = MapGen.Generate(Data, seed, size, MapTests.North);
+            string at = $"карта {size}, зерно {seed}: " + string.Join("; ", report.Repairs);
+            Assert.Equal(1, report.Attempts, at + " — честна с первой попытки");
+            Assert.True(report.Repairs.Any(s => s.StartsWith("лес для дичи: прирос", StringComparison.Ordinal)), at + " — лес для дичи дорастила починка");
+            Assert.True(Line(m, Honesty.GameForest).Ok, at);
+        }
     }
 }
