@@ -42,6 +42,19 @@ public enum Item : byte
     AshSite = 7,
 }
 
+/// <summary>
+/// Покрытие клетки (слово владельца 29.11: тропы и дороги протаптываются сами, мостовую и площади строят по клетке).
+/// Номера — в сохранении. Правила и пороги перехода — у геймдизайнера (этап 1).
+/// </summary>
+public enum Surface : byte
+{
+    Grass = 0,
+    Path = 1,
+    Road = 2,
+    Paved = 3,
+    Square = 4,
+}
+
 /// <summary>Водоём: река или озеро. Запас рыбы — состояние (рыбаки его тратят, он восстанавливается — 3.8).</summary>
 public sealed class WaterBody
 {
@@ -72,6 +85,10 @@ public sealed class MapData
     public byte[] Growth { get; }
     public byte[] ItemLayer { get; }
     public byte[] WaterLayer { get; }
+    /// <summary>Покрытие клетки (<see cref="Surface"/>).</summary>
+    public byte[] SurfaceLayer { get; }
+    /// <summary>Счёт хождения по клетке: растёт от шагов, падает со временем (правила — этап 1).</summary>
+    public ushort[] Wear { get; }
     public List<WaterBody> Waters { get; } = [];
 
     public MapData(int size)
@@ -86,6 +103,8 @@ public sealed class MapData
         Growth = new byte[n];
         ItemLayer = new byte[n];
         WaterLayer = new byte[n];
+        SurfaceLayer = new byte[n];
+        Wear = new ushort[n];
     }
 
     public int Cells => Size * Size;
@@ -98,6 +117,7 @@ public sealed class MapData
     public int HeightAt(int x, int y) => Height[Index(x, y)];
     public Fx FertilityAt(int x, int y) => new(Fertility[Index(x, y)]);
     public int GrowthAt(int x, int y) => Growth[Index(x, y)];
+    public Surface SurfaceAt(int x, int y) => (Surface)SurfaceLayer[Index(x, y)];
     /// <summary>Водоём клетки; номера водоёмов идут подряд с 1: Waters[i].Id == i + 1.</summary>
     public WaterBody? WaterAt(int x, int y)
     {

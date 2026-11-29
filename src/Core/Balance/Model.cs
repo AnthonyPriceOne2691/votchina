@@ -326,6 +326,8 @@ public sealed class Good
     /// <summary>Вид еды для разнообразия: четыре овоща — один вид «овощи».</summary>
     public string? FoodKind { get; init; }
     public bool Equipment { get; init; }
+    /// <summary>Голодная еда (механика §7.8): её отличает этот признак, а не вид еды — ответ ядра геймдизайнеру 29.11.</summary>
+    public bool Famine { get; init; }
     public required string Stage { get; init; }
     public required St St { get; init; }
     public string? Ref { get; init; }

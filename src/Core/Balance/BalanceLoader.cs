@@ -25,6 +25,9 @@ public sealed class BalanceData
     public required ThreatsFile Threats { get; init; }
     public required RegionsFile Regions { get; init; }
 
+    /// <summary>Отпечаток таблиц: первые 8 знаков SHA-256 по текстам всех balance/*.json — как «таблицы …» в отчёте стенда.</summary>
+    [JsonIgnore] public string Fingerprint { get; internal set; } = "";
+
     /// <summary>Все числа с путём, пометкой и этапом — по порядку обхода.</summary>
     [JsonIgnore] public IReadOnlyList<Entry> Entries { get; internal set; } = [];
 
@@ -85,7 +88,9 @@ public static class BalanceLoader
     public static LoadResult Load(Func<string, string> read)
     {
         var errors = new List<LoadError>();
-        T? One<T>(string name) where T : class => ReadFile<T>(name, read, errors);
+        var texts = new Dictionary<string, string>(StringComparer.Ordinal);
+        string Text(string name) => texts.TryGetValue(name, out var t) ? t : texts[name] = read(name);
+        T? One<T>(string name) where T : class => ReadFile<T>(name, Text, errors);
 
         var time = One<TimeFile>("time");
         var map = One<MapFile>("map");
@@ -111,7 +116,17 @@ public static class BalanceLoader
             Money = money!, Threats = threats!, Regions = regions!,
         };
         data.Entries = EntryIndex.Build(data);
+        data.Fingerprint = Fingerprint(n => texts.TryGetValue(n, out var t) ? t : "");
         return new(data, errors);
+    }
+
+    /// <summary>Отпечаток таблиц по текстам файлов: имя, перевод строки, текст (CRLF → LF), перевод строки — по порядку Files.</summary>
+    public static string Fingerprint(Func<string, string> text)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (string name in Files)
+            sb.Append(name).Append('\n').Append(text(name).Replace("\r\n", "\n", StringComparison.Ordinal)).Append('\n');
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sb.ToString())))[..8];
     }
 
     public static T? ReadFile<T>(string name, Func<string, string> read, List<LoadError> errors) where T : class

@@ -1,0 +1,152 @@
+using System.Text.Json.Nodes;
+using Votchina.Core;
+using Votchina.Core.Sim;
+
+namespace Votchina.Tests;
+
+/// <summary>Сохранение и хэш (вопрос 9, закон 5) и проба «Детерминизм» (план, «Ранние пробы»).</summary>
+public static class SaveTests
+{
+    static string Fixture(string name) => File.ReadAllText(Path.Combine(Repo.Root, "tests", "Tests", "Fixtures", name));
+
+    [Test("вопрос 9")]
+    public static void Format_number_is_the_first_field()
+    {
+        string json = TestWorld.New().Save();
+        Assert.True(json.StartsWith($"{{\n  \"format\": {SaveFormat.Number},", StringComparison.Ordinal), "первое поле — номер формата: " + json[..40]);
+        var head = JsonNode.Parse(json)!["head"]!;
+        Assert.Equal(TestWorld.B.Fingerprint, (string?)head["tables"], "в шапке — отпечаток таблиц, как у стенда");
+        Assert.Equal(8, TestWorld.B.Fingerprint.Length, "отпечаток таблиц — 8 знаков");
+    }
+
+    [Test("вопрос 9")]
+    public static void Old_or_alien_file_is_refused_in_plain_words()
+    {
+        string json = TestWorld.New().Save();
+        string old = json.Replace($"\"format\": {SaveFormat.Number},", "\"format\": 0,", StringComparison.Ordinal);
+        var e = Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, old), "старый формат");
+        Assert.Contains("от старой версии", e.Message);
+        Assert.Contains("не сохранение", Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, "{\"head\": 1}"), "без номера").Message);
+        Assert.Contains("не сохранение", Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, "мусор"), "не JSON").Message);
+        var other = JsonNode.Parse(json)!;
+        other["head"]!["tables"] = "00000000";
+        Assert.Contains("других таблицах", Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, other.ToJsonString()), "другие таблицы").Message);
+        Assert.Equal(TestWorld.New().Hash(), Game.Load(TestWorld.B, other.ToJsonString(), otherTables: true).Hash(), "на других таблицах — только явно");
+    }
+
+    [Test("вопрос 9")]
+    public static void Schema_fingerprint_is_registered_for_the_format_number()
+    {
+        var last = SaveFormat.History[^1];
+        Assert.Equal(SaveFormat.Number, last.Number, "последняя строка истории — текущий номер");
+        Assert.Equal(last.Fingerprint, SaveFormat.Fingerprint(),
+            "схема сохранения поменялась: подними SaveFormat.Number и допиши в историю новый отпечаток");
+        for (int i = 1; i < SaveFormat.History.Length; i++)
+        {
+            Assert.True(SaveFormat.History[i].Number > SaveFormat.History[i - 1].Number, "номера в истории растут");
+            Assert.True(SaveFormat.History[i].Fingerprint != SaveFormat.History[i - 1].Fingerprint, "новый номер — новая схема");
+        }
+    }
+
+    [Probe("сохранение: отпечаток схемы")]
+    [Test("вопрос 9")]
+    public static void Probe_fingerprint_sees_a_renamed_or_retyped_field()
+    {
+        string a = SaveFormat.Fingerprint(typeof(PlantedSave.A));
+        Assert.True(a != SaveFormat.Fingerprint(typeof(PlantedSave.Renamed)), "переименованное поле");
+        Assert.True(a != SaveFormat.Fingerprint(typeof(PlantedSave.Retyped)), "поле другого типа");
+        Assert.True(a != SaveFormat.Fingerprint(typeof(PlantedSave.Added)), "добавленное поле");
+        Assert.Equal(a, SaveFormat.Fingerprint(typeof(PlantedSave.A)), "та же схема — тот же отпечаток");
+    }
+
+    [Test("закон 5")]
+    public static void Save_load_gives_the_same_hash_and_the_same_future()
+    {
+        var a = TestWorld.New();
+        CommandScript.Run(a, "build house 10 10\ncheat give log 5\nwait 3h\nbuild fishery 6 2\nwait 1d");
+        string json = a.Save();
+        var b = Game.Load(TestWorld.B, json);
+        Assert.Equal(a.Hash(), b.Hash(), "сохранил и загрузил — тот же хэш");
+        Assert.Equal(json, b.Save(), "и тот же файл, вместе с учётом для книги");
+        foreach (var g in new[] { a, b })
+            CommandScript.Run(g, "build house 14 24\nwait 7h\ncheat take bread 2\nwait 2d");
+        Assert.Equal(a.Hash(), b.Hash(), "и дальше идёт так же (закон 5)");
+    }
+
+    [Probe("закон 5")]
+    [Test("закон 5")]
+    public static void Probe_tampered_save_is_caught_by_the_head_hash()
+    {
+        var root = JsonNode.Parse(TestWorld.New().Save())!;
+        root["state"]!["settlements"]![0]!["kuna"] = 500;
+        var e = Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), "казну поправили руками");
+        Assert.Contains("хэш", e.Message);
+        root = JsonNode.Parse(TestWorld.New().Save())!;
+        root["state"]!["events"] = new JsonArray();
+        Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), "очередь событий потеряна");
+    }
+
+    [Test("закон 5")]
+    public static void Determinism_probe_20_commands_twice_give_one_hash()
+    {
+        string script = Fixture("determinism-20.txt");
+        var r1 = CommandScript.Run(TestWorld.New(), script);
+        var r2 = CommandScript.Run(TestWorld.New(), script);
+        Assert.Equal(20, r1.Lines.Count(l => l.Outcome is not null), "в пробе 20 команд");
+        string all = string.Join("; ", r1.Lines.Where(l => l.Outcome is not null).Select(l => $"{l.Line}: {l.Outcome!.Code}"));
+        Assert.Equal(7, r1.Refused, "из них с отказом — семь: " + all);
+        Assert.Equal(r1.Hash, r2.Hash, "один файл команд дважды — один хэш");
+        Assert.True(r1.Lines.Select(l => l.Outcome?.Code).SequenceEqual(r2.Lines.Select(l => l.Outcome?.Code)), "и те же итоги команд");
+    }
+
+    [Test("закон 6")]
+    public static void Determinism_probe_refused_commands_do_not_change_the_hash()
+    {
+        string script = Fixture("determinism-20.txt");
+        var full = CommandScript.Run(TestWorld.New(), script);
+        var refused = full.Lines.Where(l => l.Outcome is { Ok: false }).Select(l => l.Line).ToHashSet();
+        string[] lines = script.Split('\n');
+        string clean = string.Join('\n', lines.Where((_, i) => !refused.Contains(i + 1)));
+        var r = CommandScript.Run(TestWorld.New(), clean);
+        Assert.Equal(0, r.Refused, "без отклонённых строк отказов нет");
+        Assert.Equal(full.Hash, r.Hash, "отклонённые команды хэш не меняют");
+    }
+
+    [Test("закон 5")]
+    public static void Save_in_the_middle_gives_the_same_hash()
+    {
+        string script = Fixture("determinism-20.txt");
+        string[] lines = script.Split('\n');
+        var whole = CommandScript.Run(TestWorld.New(), script);
+        foreach (int cut in new[] { 5, 12, 20 })
+        {
+            var a = TestWorld.New();
+            CommandScript.Run(a, string.Join('\n', lines.Take(cut)));
+            var b = Game.Load(TestWorld.B, a.Save());
+            var rest = CommandScript.Run(b, string.Join('\n', lines.Skip(cut)));
+            Assert.Equal(whole.Hash, rest.Hash, $"сохранение после строки {cut} и загрузка — тот же хэш в конце");
+        }
+    }
+
+    [Test("закон 5")]
+    public static void Hash_does_not_depend_on_checks_or_view_events()
+    {
+        string script = Fixture("determinism-20.txt");
+        var a = TestWorld.New();
+        var b = TestWorld.New();
+        b.Checks = false;
+        var ra = CommandScript.Run(a, script);
+        var rb = CommandScript.Run(b, script);
+        a.DrainEvents();
+        Assert.Equal(ra.Hash, rb.Hash, "проверки законов и события показа на ход игры не влияют");
+    }
+}
+
+/// <summary>Подсадки для отпечатка схемы: четыре почти одинаковые записи.</summary>
+public static class PlantedSave
+{
+    public sealed class A { public int Format { get; init; } public string Head { get; init; } = ""; }
+    public sealed class Renamed { public int Format { get; init; } public string Header { get; init; } = ""; }
+    public sealed class Retyped { public int Format { get; init; } public long Head { get; init; } }
+    public sealed class Added { public int Format { get; init; } public string Head { get; init; } = ""; public int More { get; init; } }
+}
