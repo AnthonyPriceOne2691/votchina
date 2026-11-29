@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using Votchina.Core.Balance;
 using Votchina.Tools.Stand;
 
 namespace Votchina.Tests;
@@ -389,6 +390,30 @@ public static class StandTests
                      (12, "12 товаров"), (14, "14 товаров"), (21, "21 товар"), (22, "22 товара"), (25, "25 товаров"), (101, "101 товар"), (111, "111 товаров"),
                  })
             Assert.Equal(want, RuWords.Count(n, "товар", "товара", "товаров"), $"{n}");
+    }
+
+    [Test("проверка ведущего 29.11: число со словом в местах вызова — А1 и оба А2")]
+    public static void Count_words_at_call_sites()
+    {
+        string a1 = Get(Run(), "А1")?.Text ?? "";
+        Assert.True(a1.StartsWith(RuWords.Count(BalanceLoader.Files.Length, "файл", "файла", "файлов") + ", чисел ", StringComparison.Ordinal), "А1: " + a1);
+        foreach (var (n, want) in new[] { (2, "2 раза"), (5, "5 раз"), (21, "21 раз") })
+        {
+            var acc = Run(standFile: "accepted", standPatch: root =>
+            {
+                for (int i = 0; i < n; i++)
+                    root["accepted"]!.AsArray().Add(JsonNode.Parse("""{ "key": "С1", "date": "29.11.2026", "why": "проба" }"""));
+                return root;
+            });
+            Assert.Equal($"stand/accepted.json: ключ С1 записан {want}", Get(acc, "А2:accepted-dup:С1")?.Title, $"А2, ключ в accepted.json {n} раз");
+            var dup = Run("goods", root =>
+            {
+                var goods = root["goods"]!.AsArray();
+                for (int i = 1; i < n; i++) goods.Add(goods[0]!.DeepClone());
+                return root;
+            });
+            Assert.Equal($"id «log» встречается {want}", Get(dup, "А2:dup:товара:log")?.Text, $"А2, id в таблице {n} раз");
+        }
     }
 
     [Probe("А4")]

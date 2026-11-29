@@ -111,6 +111,23 @@ public static class PriceTests
         Assert.True(r.Findings.All(f => f.Key != "Д10"), "общей «нет числа» сверху нет — она повторила бы то же число");
     }
 
+    [Test("проверка ведущего 30.11: пар нет, у одного товара цена «нет числа» — общая молчала и про остальные")]
+    public static void D10_partly_open_prices_keep_the_general_no_number()
+    {
+        string? none = Prices.Market(Data()).Where(kv => kv.Value is null).Select(kv => kv.Key).Order(StringComparer.Ordinal).FirstOrDefault();
+        Assert.True(none is not null, "в таблицах нет товара без цены — подсадить его иначе");
+        var r = Run("trade", root =>
+        {
+            root["guests_buy"]!["goods"] = new JsonArray("honey", none); // мёд — «нет числа» (надбавка открыта), второй — без цены
+            root["guests_buy"]!["food_surplus"] = false;
+            root["prices"]!["export_mult"]!.AsObject().Remove("v");
+        });
+        Assert.Equal(Verdict.NoNumber, r.Findings.FirstOrDefault(f => f.Key == "Д10:honey")?.Verdict, "у мёда своя «нет числа»");
+        var all = r.Findings.FirstOrDefault(f => f.Key == "Д10");
+        Assert.Equal(Verdict.NoNumber, all?.Verdict, $"у «{none}» своей находки нет — общая «нет числа» говорит и за него");
+        Assert.Equal("гости покупают 2 товара: у 1 товара цена у гостей не посчиталась, у остальных нет цены у гостей и источника с трудом", all!.Text, "текст");
+    }
+
     [Probe("Д10")]
     [Test("15.1")]
     public static void D10_catches_a_money_pump()
