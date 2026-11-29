@@ -5,7 +5,7 @@ namespace Votchina.Core;
 /// <summary>
 /// Число ядра: целое в тысячных долях (производство §6). 1,25 хранится как 1250.
 /// Одно правило округления на всё ядро: половина — от нуля.
-/// В правилах — только Fx; ToDouble — для стенда и отчётов.
+/// В Core нет double и float (вопрос 8): дробные помощники стенда — в src/Tools/Stand/CoreDoubles.cs.
 /// </summary>
 public readonly record struct Fx(long Raw) : IComparable<Fx>
 {
@@ -68,7 +68,15 @@ public readonly record struct Fx(long Raw) : IComparable<Fx>
     }
 
     public bool IsWhole => Raw % Scale == 0;
-    public double ToDouble() => Raw / (double)Scale;
+
+    /// <summary>Целое число без дробной части; дробь — ошибка: число из таблиц, которое ждали целым (тики, клетки, штуки).</summary>
+    public long Whole => IsWhole ? Raw / Scale : throw new InvalidOperationException($"ждали целое число, а не {this}");
+
+    /// <summary>То же, что <see cref="Whole"/>, в int.</summary>
+    public int Whole32 => checked((int)Whole);
+
+    /// <summary>Целая часть вниз (к минус бесконечности).</summary>
+    public long Floor => Raw >= 0 ? Raw / Scale : -((-Raw + Scale - 1) / Scale);
     public decimal ToDecimal() => Raw / (decimal)Scale;
     public string ToInvariant() => ToDecimal().ToString("0.###", CultureInfo.InvariantCulture);
     public override string ToString() => Ru.Num(ToDecimal());

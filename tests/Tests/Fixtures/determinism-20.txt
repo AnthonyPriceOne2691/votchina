@@ -1,0 +1,27 @@
+# Проба «Детерминизм» (план, «Ранние пробы»): 20 команд, семь из них — с отказом.
+# Карта — ручная карта тестов (tests/Tests/TestWorld.cs): озеро в углу 0–5, ельник x 20–31, болото и камень внизу.
+# Номера: старт — амбар 1, избы 2 и 3, жители 4–10; первая новая стройка получит номер 11.
+build house 10 10
+build house 10 13
+wait 1h
+build barn 6 9
+build fishery 6 2
+cheat give log 12
+wait 2h
+build hunters 17 4
+build house 2 2
+build house 13 20
+cancel 999
+cheat take bread 3
+@3000 build house 10 16
+build house 8 29
+wait 1d
+cheat give grain 4,5
+build foragers 7 12
+cancel 12
+build torzhok 24 24
+cheat take plank 100
+wait 6h
+build house 14 24
+cheat give herbs 1
+build carpentry 12 6

@@ -1,0 +1,46 @@
+using Votchina.Core;
+using Votchina.Core.Balance;
+using Votchina.Core.Maps;
+using Votchina.Core.Sim;
+
+namespace Votchina.Tests;
+
+/// <summary>
+/// Ручная карта для тестов мира: правила проверяются на известной земле, а не на удаче генератора.
+/// 32×32, луг; озеро с рыбой в левом верхнем углу (0–5, 0–5); ельник справа (x 20–31); болото слева внизу (0–3, 26–31);
+/// камень внизу (8–10, 28–31); одинокая сосна у старта (13, 20); старт в (16, 16).
+/// </summary>
+public static class TestWorld
+{
+    public static BalanceData B { get; } = BalanceLoader.LoadDir(Repo.Balance).Data
+        ?? throw new InvalidOperationException("таблицы не загрузились");
+
+    public static MapData Map()
+    {
+        var m = new MapData(32) { StartX = 16, StartY = 16 };
+        void Set(int x0, int y0, int x1, int y1, Land land, TreeKind tree = TreeKind.None, byte water = 0)
+        {
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    int i = m.Index(x, y);
+                    m.LandLayer[i] = (byte)land;
+                    m.TreeLayer[i] = (byte)tree;
+                    m.Growth[i] = tree == TreeKind.None ? (byte)0 : (byte)100;
+                    m.WaterLayer[i] = water;
+                    m.Height[i] = land == Land.Water ? (short)-150 : (short)100;
+                }
+        }
+        Set(0, 0, 31, 31, Land.Meadow);
+        Set(0, 0, 5, 5, Land.Water, water: 1);
+        m.Waters.Add(new WaterBody { Id = 1, River = false, Cells = 36, Fish = B.Map.Nature.FishStock.Value });
+        Set(20, 0, 31, 31, Land.Forest, TreeKind.Spruce);
+        Set(0, 26, 3, 31, Land.Bog);
+        Set(8, 28, 10, 31, Land.Stone);
+        Set(13, 20, 13, 20, Land.Meadow, TreeKind.Pine);
+        return m;
+    }
+
+    public static Game New(Season season = Season.Summer, ulong seed = 1) =>
+        Game.New(B, new Settings(seed, 32, season), Map());
+}

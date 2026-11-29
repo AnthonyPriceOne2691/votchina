@@ -37,48 +37,6 @@ public sealed class WalkSection : Section
     public required P ForestMult { get; init; }
 }
 
-// ---------- map.json ----------
-
-public sealed class MapFile
-{
-    public required MapSizeSection Size { get; init; }
-    public required LandSection Land { get; init; }
-    public required HonestSection Honest { get; init; }
-    public required NatureSection Nature { get; init; }
-}
-
-public sealed class MapSizeSection : Section
-{
-    public required P CellM { get; init; }
-    public required P Small { get; init; }
-    public required P Normal { get; init; }
-    public required P War { get; init; }
-}
-
-public sealed class LandSection : Section
-{
-    public required PR Fertility { get; init; }
-    public required P ForestDensity { get; init; }
-    public required PR AshSites { get; init; }
-}
-
-public sealed class HonestSection : Section
-{
-    public required P Radius { get; init; }
-    public required P Trees { get; init; }
-    public required P FarmCells { get; init; }
-    public required P FarmFertility { get; init; }
-}
-
-public sealed class NatureSection : Section
-{
-    public required P FishStock { get; init; }
-    public required P FishRegen { get; init; }
-    public required P GameStock { get; init; }
-    public required P GameRegen { get; init; }
-    public required P TreeRegrowDays { get; init; }
-}
-
 // ---------- seasons.json ----------
 
 public sealed class SeasonsFile
@@ -368,6 +326,8 @@ public sealed class Good
     /// <summary>Вид еды для разнообразия: четыре овоща — один вид «овощи».</summary>
     public string? FoodKind { get; init; }
     public bool Equipment { get; init; }
+    /// <summary>Голодная еда (механика §7.8): её отличает этот признак, а не вид еды — ответ ядра геймдизайнеру 29.11.</summary>
+    public bool Famine { get; init; }
     public required string Stage { get; init; }
     public required St St { get; init; }
     public string? Ref { get; init; }
@@ -402,10 +362,11 @@ public sealed class BuildingsFile
 public sealed class ConstructionSection : Section
 {
     public required P HoursPerLoad { get; init; }
-    public required P RoadDirtHours { get; init; }
     public required P RoadPavedHours { get; init; }
     public required P RoadPavedPlanks { get; init; }
     public required P DemolishReturn { get; init; }
+    /// <summary>«У леса»: деревьев в радиусе работы постройки не меньше (заявка «край и карта», 29.11).</summary>
+    public required P ForestPlaceTrees { get; init; }
 }
 
 public sealed class Building
@@ -425,7 +386,12 @@ public sealed class Building
     public Dictionary<string, Fx> Upkeep { get; init; } = new();
     /// <summary>Ведёт клинья (farming.json) и даёт зерно.</summary>
     public bool Field { get; init; }
+    /// <summary>Где ставится: <see cref="PlaceWater"/> или <see cref="PlaceForest"/>; нет — где угодно.</summary>
     public string? Place { get; init; }
+    /// <summary>«У воды»: хоть одна клетка постройки граничит с водой, где есть рыба.</summary>
+    public const string PlaceWater = "у воды";
+    /// <summary>«У леса»: в радиусе работы не меньше construction.forest_place_trees деревьев.</summary>
+    public const string PlaceForest = "у леса";
     public Fx? Places { get; init; }
     public Fx? Storage { get; init; }
     public Fx? Herd { get; init; }
@@ -455,6 +421,11 @@ public sealed class Recipe
     public required Fx Hours { get; init; }
     /// <summary>работник или постройка: за кого считаются часы.</summary>
     public required string Per { get; init; }
+    /// <summary>Часы рецепта — за работника (<see cref="Per"/>).</summary>
+    public const string PerWorker = "работник";
+    /// <summary>Часы рецепта — за постройку (<see cref="Per"/>).</summary>
+    public const string PerBuilding = "постройка";
+    [System.Text.Json.Serialization.JsonIgnore] public bool ByWorker => Per == PerWorker;
     /// <summary>Множитель сезона из seasons.json, раздел nature (fish, game, …).</summary>
     public string? Season { get; init; }
     /// <summary>Выход по очереди из набора сезона (огород), а не всё сразу.</summary>

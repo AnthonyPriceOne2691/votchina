@@ -1,0 +1,408 @@
+using Votchina.Core.Balance;
+
+namespace Votchina.Core.Maps;
+
+/// <summary>
+/// Починка карты (механика 3.4; разведка 04, приложение Г, шаг 6): чего не хватает для честности (3.5) —
+/// добрать в кольце от поляны старта до радиуса честности, на достижимой суше. Годится и для карты, сделанной руками.
+/// </summary>
+public static class MapRepair
+{
+    /// <summary>Чинит карту на месте; ответ — что сделано, по строке на починку.</summary>
+    public static IReadOnlyList<string> Repair(MapData map, BalanceData b, string region, ulong seed)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        ArgumentNullException.ThrowIfNull(b);
+        ArgumentNullException.ThrowIfNull(region);
+        return new Fixer(map, b, b.RegionOrThrow(region), Hash.Mix(seed ^ Hash.Str("map-repair"))).Run();
+    }
+}
+
+/// <summary>
+/// Починки по порядку: поляна, вода, пашня, деревья, лес для дичи, глина или камень, ягоды и грибы, борти.
+/// Пятна растут от своих: пашня — от пашни, лес — от леса, поэтому починенное выглядит как своё.
+/// </summary>
+internal sealed class Fixer
+{
+    const int PondDepthCm = 120;      // пруд: дно на 1,2 м ниже воды
+    const int PondBankCm = 20;        // берег пруда — на 20 см над водой, дальше земля поднимается
+    const int PondSlopeCm = 70;       // не круче 70 см на клетку
+    const int GameRounds = 40;        // лес для дичи растёт кольцами, не больше 40 колец
+    const int GameMargin = 12;        // пашня берёт край большого леса, оставляя ему запас сверх нормы
+    const long SaltSoil = 11, SaltOrder = 12;
+
+    readonly MapData map;
+    readonly BalanceData b;
+    readonly ulong key;
+    readonly int n, sx, sy, radius2, clear2;
+    readonly long goodSoil, topSoil;
+    readonly TreeKind regrowth;
+    readonly List<string> notes = [];
+    bool[] reach = [];
+    readonly List<int> ring = [];
+
+    public Fixer(MapData map, BalanceData b, Region region, ulong key)
+    {
+        this.map = map;
+        this.b = b;
+        this.key = key;
+        n = map.Size;
+        sx = map.StartX;
+        sy = map.StartY;
+        int r = b.Map.Honest.Radius.Value.Whole32, clear = b.Map.Honest.StartClearingCells.Value.Whole32;
+        radius2 = r * r;
+        clear2 = clear * clear;
+        goodSoil = b.Map.Honest.FarmFertility.Value.Raw;
+        topSoil = Math.Max(goodSoil, b.Map.Land.Fertility.HiValue.Raw);
+        regrowth = Regrowth(region);
+    }
+
+    /// <summary>Порода, что встаёт на вырубке (regions.json, regrowth): ею починка досаживает лес.</summary>
+    static TreeKind Regrowth(Region region)
+    {
+        string id = region.Regrowth.Ids.Length > 0 ? region.Regrowth.Ids[0] : "birch";
+        return id switch
+        {
+            "spruce" => TreeKind.Spruce,
+            "pine" => TreeKind.Pine,
+            "birch" => TreeKind.Birch,
+            "oak" => TreeKind.Oak,
+            _ => throw new InvalidOperationException($"край «{region.Id}»: порода вырубки «{id}» карте не известна"),
+        };
+    }
+
+    public List<string> Run()
+    {
+        ClearClearing();
+        DigPond();
+        Fields();
+        Woods();
+        GameWoods();
+        Spots(Honesty.ClayStone, ClayRank, i => map.LandLayer[i] == (byte)Land.Stone ? Item.StoneDeposit : Item.Clay);
+        Spots(Honesty.Forage, ForageRank, i => map.LandLayer[i] == (byte)Land.Forest && !Rim(i) ? Item.Mushrooms : Item.Berries);
+        Spots(Honesty.Bees, BeeRank, _ => Item.BeeTree);
+        return notes;
+    }
+
+    HonestyLine Line(string what) => Honesty.Check(map, b).Line(what);
+
+    Land LandOf(int i) => (Land)map.LandLayer[i];
+    bool Free(int i) => map.ItemLayer[i] == (byte)Item.None;
+    bool Weak(int i) => LandOf(i) == Land.Arable && map.Fertility[i] < goodSoil;
+    int D2(int i) => MapData.Dist2(i % n, i / n, sx, sy);
+    int Roll(int i, long salt, int bound) => Hash.Roll(Hash.Key(key, i, salt), bound);
+
+    /// <summary>Достижимая суша и кольцо починки: от поляны старта до радиуса честности.</summary>
+    void Refresh()
+    {
+        reach = Honesty.Reach(map);
+        ring.Clear();
+        int r = Noise.Sqrt(radius2);
+        for (int y = Math.Max(0, sy - r); y <= Math.Min(n - 1, sy + r); y++)
+            for (int x = Math.Max(0, sx - r); x <= Math.Min(n - 1, sx + r); x++)
+            {
+                int i = y * n + x, d2 = MapData.Dist2(x, y, sx, sy);
+                if (d2 > clear2 && d2 <= radius2 && reach[i]) ring.Add(i);
+            }
+    }
+
+    /// <summary>Поляна (3.6): деревья ближе нормы — вон, лес там — луг.</summary>
+    void ClearClearing()
+    {
+        int removed = 0;
+        for (int i = 0; i < map.Cells; i++)
+        {
+            if (D2(i) > clear2 || map.TreeLayer[i] == 0) continue;
+            map.TreeLayer[i] = 0;
+            map.Growth[i] = 0;
+            if (LandOf(i) == Land.Forest) map.LandLayer[i] = (byte)Land.Meadow;
+            if (map.ItemLayer[i] == (byte)Item.BeeTree) map.ItemLayer[i] = (byte)Item.None;
+            removed++;
+        }
+        if (removed > 0) notes.Add($"поляна: убрано деревьев {removed}");
+    }
+
+    /// <summary>Мало воды с рыбой — пруд: круг на низком месте, вокруг достижимая суша, до другой воды не меньше клетки.</summary>
+    void DigPond()
+    {
+        var line = Line(Honesty.Fish);
+        if (line.Ok) return;
+        Refresh();
+        int r2 = 2;
+        while (DiscCells(r2) < line.Need - line.Have && r2 < 40) r2++;
+        int rp = Noise.Sqrt(r2) + 1, inner = Noise.Sqrt(clear2) + rp, outer = Noise.Sqrt(radius2) - rp;
+        var spots = ring.Where(i => D2(i) >= inner * inner && D2(i) <= outer * outer)
+            .OrderBy(i => map.Height[i]).ThenBy(i => i).ToList();
+        foreach (int c in spots)
+        {
+            if (!PondFits(c, r2)) continue;
+            Dig(c, r2);
+            return;
+        }
+        notes.Add("вода: пруду не нашлось места");
+    }
+
+    static int DiscCells(int r2)
+    {
+        int r = Noise.Sqrt(r2), count = 0;
+        for (int dy = -r; dy <= r; dy++)
+            for (int dx = -r; dx <= r; dx++)
+                if (dx * dx + dy * dy <= r2) count++;
+        return count;
+    }
+
+    bool PondFits(int c, int r2)
+    {
+        int cx = c % n, cy = c / n, rp = Noise.Sqrt(r2) + 1, gap = rp + 2;
+        for (int dy = -gap; dy <= gap; dy++)
+            for (int dx = -gap; dx <= gap; dx++)
+            {
+                int x = cx + dx, y = cy + dy, d2 = dx * dx + dy * dy;
+                if (!map.In(x, y)) return false;
+                int i = y * n + x;
+                if (d2 <= gap * gap && LandOf(i) == Land.Water) return false;
+                if (d2 <= (rp + 1) * (rp + 1) && (!reach[i] || LandOf(i) == Land.Stone)) return false;
+            }
+        return true;
+    }
+
+    void Dig(int c, int r2)
+    {
+        int cx = c % n, cy = c / n, rp = Noise.Sqrt(r2), id = map.Waters.Count + 1, cells = 0;
+        if (id > byte.MaxValue) throw new InvalidOperationException($"водоёмов {id}: номер не влезает в слой");
+        for (int dy = -rp; dy <= rp; dy++)
+            for (int dx = -rp; dx <= rp; dx++)
+            {
+                if (dx * dx + dy * dy > r2) continue;
+                int i = (cy + dy) * n + cx + dx;
+                map.LandLayer[i] = (byte)Land.Water;
+                map.TreeLayer[i] = 0;
+                map.Growth[i] = 0;
+                map.ItemLayer[i] = (byte)Item.None;
+                map.Fertility[i] = 0;
+                map.WaterLayer[i] = (byte)id;
+                map.Height[i] = -PondDepthCm;
+                cells++;
+            }
+        map.Waters.Add(new WaterBody { Id = id, River = false, Cells = cells, Fish = b.Map.Nature.FishStock.Value });
+        // берег пологий: суша вокруг опускается к воде конусом
+        int reachCells = rp + 16;
+        for (int y = Math.Max(0, cy - reachCells); y <= Math.Min(n - 1, cy + reachCells); y++)
+            for (int x = Math.Max(0, cx - reachCells); x <= Math.Min(n - 1, cx + reachCells); x++)
+            {
+                int i = y * n + x;
+                if (LandOf(i) == Land.Water) continue;
+                int over16 = Math.Max(0, Noise.Sqrt(256L * MapData.Dist2(x, y, cx, cy)) - rp * 16);
+                map.Height[i] = (short)Math.Min(map.Height[i], PondBankCm + over16 * PondSlopeCm / 16);
+            }
+        notes.Add($"вода: выкопан пруд в {cells} клеток");
+    }
+
+    /// <summary>Мало пашни от нормы плодородия — луг становится пашней (поле растёт от поля), потом слабая пашня — сильной.</summary>
+    void Fields()
+    {
+        var line = Line(Honesty.Farm);
+        if (line.Ok) return;
+        Refresh();
+        long want = line.Need - line.Have;
+        int made = Grow(Good, i => LandOf(i) == Land.Meadow && Free(i), want, MakeField, NearFirst);
+        int raised = 0;
+        foreach (int i in ring.Where(Weak).OrderBy(NearFirst).ToList())
+        {
+            if (made + raised >= want) break;
+            MakeField(i);
+            raised++;
+        }
+        int cleared = made + raised < want ? ClearCopses(want - made - raised) : 0;
+        int trimmed = made + raised + cleared < want ? TrimWoods(want - made - raised - cleared) : 0;
+        if (made > 0) notes.Add($"пашня: {made} клеток луга стали пашней");
+        if (raised > 0) notes.Add($"пашня: {raised} клеткам поднято плодородие");
+        if (cleared + trimmed > 0) notes.Add($"пашня: {cleared + trimmed} клеток леса расчищено");
+    }
+
+    /// <summary>Последнее средство: край большого леса — только сверх нормы деревьев и леса для дичи, с запасом.</summary>
+    int TrimWoods(long want)
+    {
+        var trees = Line(Honesty.Trees);
+        var main = Honesty.LargestWood(map, reach, radius2);
+        long spare = Math.Min(trees.Have - trees.Need, main.Count - b.Map.Honest.GameForestCells.Value.Whole - GameMargin);
+        if (spare <= 0) return 0;
+        var inMain = new bool[n * n];
+        foreach (int i in main) inMain[i] = true;
+        return Grow(Good, i => inMain[i] && Free(i), Math.Min(want, spare), MakeField, NearFirst);
+    }
+
+    /// <summary>Пашня из перелесков: лес вне самого большого леса и только сверх нормы деревьев — лес для дичи не страдает.</summary>
+    int ClearCopses(long want)
+    {
+        var trees = Line(Honesty.Trees);
+        long spare = trees.Have - trees.Need;
+        if (spare <= 0) return 0;
+        var main = new bool[n * n];
+        foreach (int i in Honesty.LargestWood(map, reach, radius2)) main[i] = true;
+        return Grow(Good, i => LandOf(i) == Land.Forest && !main[i] && Free(i), Math.Min(want, spare), MakeField, NearFirst);
+    }
+
+    bool Good(int i) => LandOf(i) == Land.Arable && map.Fertility[i] >= goodSoil;
+
+    void MakeField(int i)
+    {
+        map.LandLayer[i] = (byte)Land.Arable;
+        map.Fertility[i] = (short)(goodSoil + Roll(i, SaltSoil, (int)(topSoil - goodSoil + 1)));
+        map.TreeLayer[i] = 0;
+        map.Growth[i] = 0;
+    }
+
+    /// <summary>Мало деревьев — досадить лес к лесу: луг и песок, потом слабая пашня; сильную пашню — только сверх нормы.</summary>
+    void Woods()
+    {
+        var line = Line(Honesty.Trees);
+        if (line.Ok) return;
+        Refresh();
+        long want = line.Need - line.Have;
+        int planted = Grow(Wooded, i => Free(i) && (LandOf(i) is Land.Meadow or Land.Sand || Bare(i)), want, Plant, FarFirst);
+        if (planted < want) planted += Grow(Wooded, i => Free(i) && Weak(i), want - planted, Plant, FarFirst);
+        var farm = Line(Honesty.Farm);
+        long spare = Math.Max(0, farm.Have - farm.Need);
+        if (planted < want && spare > 0)
+            planted += Grow(Wooded, i => Free(i) && LandOf(i) == Land.Arable, Math.Min(spare, want - planted), Plant, FarFirst);
+        if (planted > 0) notes.Add($"деревья: досажено {planted}");
+    }
+
+    bool Wooded(int i) => LandOf(i) == Land.Forest && map.TreeLayer[i] != 0;
+    bool Bare(int i) => LandOf(i) == Land.Forest && map.TreeLayer[i] == 0;
+
+    void Plant(int i)
+    {
+        map.LandLayer[i] = (byte)Land.Forest;
+        map.TreeLayer[i] = (byte)regrowth;
+        map.Growth[i] = 100;
+        map.Fertility[i] = 0;
+    }
+
+    /// <summary>Лес для дичи мал — растить самую большую область леса кольцами, пока не срастётся с соседними.</summary>
+    void GameWoods()
+    {
+        long need = b.Map.Honest.GameForestCells.Value.Whole;
+        int grown = 0;
+        for (int round = 0; round < GameRounds; round++)
+        {
+            Refresh();
+            var wood = Honesty.LargestWood(map, reach, radius2);
+            if (wood.Count >= need) break;
+            var inRing = new bool[n * n];
+            foreach (int i in ring) inRing[i] = true;
+            var farm = Line(Honesty.Farm);
+            long spare = farm.Have - farm.Need;
+            var layer = new List<int>();
+            foreach (int c in wood)
+                for (int k = 0; k < 4; k++)
+                {
+                    int j = Grid.Side(n, c, k);
+                    if (j < 0 || !inRing[j] || map.ItemLayer[j] == (byte)Item.AshSite) continue;
+                    bool good = Good(j);
+                    if (!(LandOf(j) is Land.Meadow or Land.Sand || Weak(j) || (good && spare > 0))) continue;
+                    if (good) spare--;
+                    inRing[j] = false;
+                    layer.Add(j);
+                }
+            if (layer.Count == 0) break;
+            foreach (int i in layer) Plant(i);
+            grown += layer.Count;
+        }
+        if (grown > 0) notes.Add($"лес для дичи: прирос на {grown} клеток");
+    }
+
+    /// <summary>Мало мест (глина, ягоды, борти) — поставить на свободные клетки кольца по рангу места, внутри ранга — вразброс.</summary>
+    void Spots(string what, Func<int, int> rank, Func<int, Item> item)
+    {
+        var line = Line(what);
+        if (line.Ok) return;
+        Refresh();
+        long want = line.Need - line.Have;
+        var chosen = ring.Where(i => Free(i) && rank(i) >= 0)
+            .OrderBy(rank).ThenBy(i => Roll(i, SaltOrder, 1 << 20)).ThenBy(i => i)
+            .Take((int)Math.Min(want, int.MaxValue)).ToList();
+        foreach (int i in chosen) map.ItemLayer[i] = (byte)item(i);
+        notes.Add($"{what}: поставлено {chosen.Count}");
+    }
+
+    int ClayRank(int i) => LandOf(i) switch
+    {
+        Land.Stone => 0,
+        Land.Meadow or Land.Sand or Land.Forest when NearWater(i) => 1,
+        Land.Meadow or Land.Sand or Land.Forest when Steep(i) => 2,
+        Land.Meadow or Land.Sand => 3,
+        _ => -1,
+    };
+
+    int ForageRank(int i) => LandOf(i) switch
+    {
+        Land.Forest when Rim(i) => 0,
+        Land.Meadow or Land.Sand when NextToWood(i) => 1,
+        Land.Forest => 2,
+        Land.Meadow => 3,
+        _ => -1,
+    };
+
+    int BeeRank(int i) => !Wooded(i) ? -1 : Rim(i) ? 1 : 0;
+
+    bool NearWater(int i) => Any(i, j => LandOf(j) == Land.Water);
+    bool NextToWood(int i) => Any(i, j => LandOf(j) == Land.Forest);
+    bool Rim(int i) => LandOf(i) == Land.Forest && Any(i, j => LandOf(j) != Land.Forest);
+    bool Steep(int i) => Any(i, j => Math.Abs(map.Height[j] - map.Height[i]) >= 60);
+
+    bool Any(int i, Func<int, bool> test)
+    {
+        for (int k = 0; k < 4; k++)
+        {
+            int j = Grid.Side(n, i, k);
+            if (j >= 0 && test(j)) return true;
+        }
+        return false;
+    }
+
+    long NearFirst(int i) => ((long)D2(i) << 20) | (uint)Roll(i, SaltOrder, 1 << 20);
+    long FarFirst(int i) => ((long)(radius2 - D2(i)) << 20) | (uint)Roll(i, SaltOrder, 1 << 20);
+
+    /// <summary>
+    /// Растит пятно по 4 соседям внутри кольца от клеток seed, забирая клетки take по обходу в ширину.
+    /// Семян нет или рост упёрся — новое семя: первая подходящая клетка кольца по order. Ответ — сколько взято.
+    /// </summary>
+    int Grow(Func<int, bool> seed, Func<int, bool> take, long want, Action<int> make, Func<int, long> order)
+    {
+        var inRing = new bool[n * n];
+        foreach (int i in ring) inRing[i] = true;
+        var seen = new bool[n * n];
+        var queue = new List<int>();
+        foreach (int i in ring)
+            if (seed(i)) { seen[i] = true; queue.Add(i); }
+        var fresh = ring.OrderBy(order).ThenBy(i => i).ToList();
+        int head = 0, next = 0, made = 0;
+        while (made < want)
+        {
+            if (head == queue.Count)
+            {
+                while (next < fresh.Count && (seen[fresh[next]] || !take(fresh[next]))) next++;
+                if (next == fresh.Count) break;
+                int s = fresh[next];
+                seen[s] = true;
+                make(s);
+                made++;
+                queue.Add(s);
+                continue;
+            }
+            int c = queue[head++];
+            for (int k = 0; k < 4 && made < want; k++)
+            {
+                int j = Grid.Side(n, c, k);
+                if (j < 0 || seen[j] || !inRing[j] || !take(j)) continue;
+                seen[j] = true;
+                make(j);
+                made++;
+                queue.Add(j);
+            }
+        }
+        return made;
+    }
+}

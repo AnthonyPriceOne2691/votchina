@@ -3,10 +3,10 @@
     "stage": "1",
     "ref": "механика §14",
     "hours_per_load": { "name": "стройка — около часа на ношу материалов", "v": 1, "unit": "ч/ноша", "st": "прикидка", "note": "правило-ориентир для часов в таблице построек" },
-    "road_dirt_hours": { "name": "клетка земляной дороги", "v": 0.25, "unit": "ч/клетка", "st": "прикидка", "note": "уходит вместе со схемой: земляных дорог не строят, их протаптывают ноги (механика 13.10) — заявка ядру «тропы и дороги»" },
     "road_paved_hours": { "name": "клетка мостовой или площади", "v": 1, "unit": "ч/клетка", "st": "прикидка", "stage": "3", "note": "как дорога в «ВиМ»: там клетка — около 10 с работы, по шагу это около часа у нас; мостовые — с этапа 3, вместе с распутицей: своё, выбор 29.11 (журнал решений)" },
     "road_paved_planks": { "name": "тёс на клетку мостовой или площади", "v": 1, "unit": "доска/клетка", "st": "прикидка", "stage": "3", "note": "дерево, как в Новгороде, — решено владельцем 29.11: плахи поперёк лаг; тёс ×1 на клетку — выбор 29.11 (в «ВиМ» — 1 камень)" },
-    "demolish_return": { "name": "снос возвращает", "v": 0.5, "unit": "доля", "st": "прикидка" }
+    "demolish_return": { "name": "снос возвращает", "v": 0.5, "unit": "доля", "st": "прикидка" },
+    "forest_place_trees": { "name": "«у леса»: деревьев в радиусе работы постройки не меньше", "v": 40, "unit": "дерево", "st": "прикидка", "note": "лес для дичи по честности — 120 клеток; изба у его края видит около половины, 40 — с запасом; своё, выбор 29.11" }
   },
   "buildings": [
     { "id": "barn", "name": "амбар", "size": [3, 2], "cost": { "log": 12, "plank": 6 }, "build_hours": 18, "storage": 500, "effects": ["хранение"], "stage": "1", "st": "прикидка", "ref": "механика §12", "note": "хранит 500 нош любого товара" },
@@ -31,10 +31,10 @@
     { "id": "fishery", "name": "рыбаки", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "fisher", "n": 2 }], "place": "у воды",
       "recipes": [{ "id": "fish", "out": { "fish": 1.5 }, "hours": 2, "per": "работник", "season": "fish", "note": "ходка; перелов снижает улов" }],
       "stage": "2", "st": "прикидка", "ref": "механика §12" },
-    { "id": "hunters", "name": "охотники", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "hunter", "n": 2 }], "place": "у леса",
+    { "id": "hunters", "name": "охотники", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "hunter", "n": 2 }], "place": "у леса", "radius": 10,
       "recipes": [{ "id": "game", "out": { "meat": 1, "hides": 1 }, "hours": 3, "per": "работник", "season": "game", "note": "дичь восстанавливается" }],
       "stage": "2", "st": "прикидка", "ref": "механика §12" },
-    { "id": "foragers", "name": "собиратели", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "forager", "n": 2 }], "place": "у леса",
+    { "id": "foragers", "name": "собиратели", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "forager", "n": 2 }], "place": "у леса", "radius": 10,
       "recipes": [
         { "id": "forage", "out": { "forage": 1 }, "hours": 2, "per": "работник", "season": "forage" },
         { "id": "famine", "out": { "famine": 1 }, "hours": 2, "per": "работник", "when": "голод", "note": "мох, кора и липовый лист (по летописи) в любом сезоне, только при громком предупреждении о голоде — решено 29.11; пока идут ягоды и грибы, в голод берут их (механика §7.8); мера за 2 часа — прикидка" }
@@ -56,10 +56,10 @@
       "stage": "3", "st": "прикидка", "ref": "механика §8.1, §9.1, §10", "note": "жжёт вязанку в сутки в любом сезоне: баню топили круглый год — своё, выбор 29.11" },
     { "id": "church", "name": "храм деревянный", "size": [3, 3], "cost": { "log": 30, "plank": 10 }, "build_hours": 40, "radius": 20, "effects": ["условия", "праздник"],
       "stage": "3", "st": "прикидка", "ref": "механика §9.1, §12" },
-    { "id": "beekeepers", "name": "бортники", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "beekeeper", "n": 1 }], "place": "у леса",
+    { "id": "beekeepers", "name": "бортники", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "beekeeper", "n": 1 }], "place": "у леса", "radius": 10,
       "recipes": [{ "id": "honey", "out": { "honey": 1, "wax": 0.3 }, "hours": 4, "per": "работник", "season": "honey" }],
       "stage": "4", "st": "прикидка", "ref": "механика §12" },
-    { "id": "trappers", "name": "звероловы", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "trapper", "n": 1 }], "place": "у леса",
+    { "id": "trappers", "name": "звероловы", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "trapper", "n": 1 }], "place": "у леса", "radius": 10,
       "recipes": [{ "id": "furs", "out": { "furs": 1 }, "hours": 4, "per": "работник", "season": "furs" }],
       "stage": "4", "st": "прикидка", "ref": "механика §12" },
     { "id": "charcoal", "name": "углежоги", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "charcoal_burner", "n": 2 }],

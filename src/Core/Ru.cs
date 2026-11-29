@@ -26,12 +26,4 @@ public static class Ru
     }
 
     public static string Num(long v) => Num((decimal)v, 0);
-
-    public static string Num(double d, int decimals = 2) =>
-        double.IsFinite(d) ? Num((decimal)Math.Round(d, decimals), decimals) : "∞";
-
-    public static string Range(double lo, double hi, int decimals = 1) =>
-        Math.Abs(lo - hi) < 1e-9 ? Num(lo, decimals) : $"{Num(lo, decimals)}–{Num(hi, decimals)}";
-
-    public static string Pct(double share, int decimals = 1) => Num(share * 100, decimals) + " %";
 }
