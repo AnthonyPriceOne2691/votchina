@@ -656,12 +656,18 @@ def glb_textures(path, uris, nrm_scale=1.0):
 
 
 # ---------------------------------------------------------------- превью с камеры игры
-def render_png(path, target, half_width, az=28.0, el=55.0, fov=30.0, res=(1200, 675),
+def render_png(path, target=None, half_width=None, az=28.0, el=55.0, fov=30.0, res=(1200, 675),
                engine="eevee", samples=32, sun=2.3, ambient=0.6, ground_col=None,
-               sun_dir=(-0.45, -0.5, 0.75), small=False):
-    """Камера как в «визуальном стиле» §2: перспектива, угол 30°, наклон 55° сверху.
+               sun_dir=(-0.45, -0.5, 0.75), small=False, game=None):
+    """Камера как в «визуальном стиле» §2: перспектива, угол 30° (здесь — по горизонтали), наклон 55° сверху.
     az — поворот вокруг цели от направления «спереди» (−Y) к +X.
+    game=dict(target, dist, yaw[, pitch]) — камера ровно как в окне игры (game_camera): 30° по вертикали.
     small=True — превью для art/previews: перезаписать лёгким PNG (save_png_small), без метаданных."""
+    def cam_set(sc_):
+        if game is not None:
+            game_camera(sc_, game["target"], game["dist"], game.get("yaw", -20.0), game.get("pitch"))
+        else:
+            _camera(sc_, target, half_width, az, el, fov)
     sc = bpy.context.scene
     ids = [e.identifier for e in sc.render.bl_rna.properties["engine"].enum_items]
     if engine == "eevee":
@@ -687,7 +693,7 @@ def render_png(path, target, half_width, az=28.0, el=55.0, fov=30.0, res=(1200, 
     except Exception:
         pass
     if "ground" in bpy.data.objects:
-        _camera(sc, target, half_width, az, el, fov)
+        cam_set(sc)
         bpy.ops.render.render(write_still=True)
         if small:
             save_png_small(load_png(path), path)
@@ -725,7 +731,7 @@ def render_png(path, target, half_width, az=28.0, el=55.0, fov=30.0, res=(1200, 
     lo = bpy.data.objects.new("sun", ld)
     sc.collection.objects.link(lo)
     lo.rotation_euler = Vector(sun_dir).normalized().to_track_quat("Z", "Y").to_euler()
-    _camera(sc, target, half_width, az, el, fov)
+    cam_set(sc)
     bpy.ops.render.render(write_still=True)
     if small:
         save_png_small(load_png(path), path)
@@ -857,6 +863,57 @@ def plot_object(half, name="plot", r=0.8, edge=0.45):
     return make_object(name, mb, m)
 
 
+def game_pitch(dist):
+    """Наклон камеры игры по расстоянию (визуальный стиль §2, CameraRig клиента): 42° на 14 м, 55° на 70 м,
+    70° на 420 м, между точками — по логарифму расстояния. Снимок клиента на 28 м — 47,7°, здесь 47,6°."""
+    pts = [(14.0, 42.0), (70.0, 55.0), (420.0, 70.0)]
+    d = min(max(dist, pts[0][0]), pts[-1][0])
+    for (d0, p0), (d1, p1) in zip(pts, pts[1:]):
+        if d <= d1:
+            return p0 + (p1 - p0) * math.log(d / d0) / math.log(d1 / d0)
+    return pts[-1][1]
+
+
+def game_camera(sc, target, dist, yaw=-20.0, pitch=None, fov_v=30.0):
+    """Камера как в окне игры: перспектива, 30° по вертикали (Godot Camera3D.Fov, KEEP_HEIGHT; у _camera — 30° по
+    горизонтали, кадр уже), наклон по расстоянию (game_pitch). yaw — «поворот» снимка клиента: −20° — камера с
+    юго-юго-запада (по умолчанию в игре); камера смотрит на target с расстояния dist."""
+    if "cam" in bpy.data.objects:
+        bpy.data.objects.remove(bpy.data.objects["cam"])
+    cd = bpy.data.cameras.new("cam")
+    cd.sensor_fit = "VERTICAL"
+    cd.angle_y = math.radians(fov_v)
+    cd.clip_start, cd.clip_end = 0.3, 1000.0
+    co = bpy.data.objects.new("cam", cd)
+    sc.collection.objects.link(co)
+    el = math.radians(game_pitch(dist) if pitch is None else pitch)
+    yr = math.radians(yaw)
+    tgt = Vector(target)
+    co.location = tgt + Vector((math.sin(yr) * math.cos(el), -math.cos(yr) * math.cos(el), math.sin(el))) * dist
+    co.rotation_euler = (tgt - co.location).to_track_quat("-Z", "Y").to_euler()
+    sc.camera = co
+    return co
+
+
+def frame_ground_corners(sc, z=0.0):
+    """Где углы кадра камеры сцены касаются земли z (метры): 4 точки (x, y) или None, если луч уходит в небо."""
+    co = sc.camera
+    bpy.context.view_layer.update()
+    fr = co.data.view_frame(scene=sc)
+    out = []
+    for p in fr:
+        w = co.matrix_world @ p
+        o = co.matrix_world.translation
+        d = w - o
+        if d.z >= -1e-6:
+            out.append(None)
+            continue
+        t = (z - o.z) / d.z
+        q = o + d * t
+        out.append((round(q.x, 2), round(q.y, 2)))
+    return out
+
+
 def _camera(sc, target, half_width, az, el, fov):
     if "cam" in bpy.data.objects:
         bpy.data.objects.remove(bpy.data.objects["cam"])
@@ -883,8 +940,10 @@ _DIGITS = {"0": ("111", "101", "101", "101", "111"), "1": ("010", "110", "010", 
            "9": ("111", "101", "111", "001", "111")}
 
 
-def compose_png(paths, cols, out_path, gap=8, bg="#EDE6D8", labels=True):
-    """Склеивает кадры одного размера в сетку (cols в ряд), в левом верхнем углу кадра — его номер."""
+def compose_png(paths, cols, out_path, gap=8, bg="#EDE6D8", labels=True, full=False):
+    """Склеивает кадры одного размера в сетку (cols в ряд), в левом верхнем углу кадра — его номер.
+    full=True — без палитры, полный цвет (save_png_full): для листов, где одна палитра на разные настроения
+    (утро, день, вечер, зима) даёт ступеньки."""
     import numpy as np
     frames = []
     for p in paths:
@@ -908,7 +967,37 @@ def compose_png(paths, cols, out_path, gap=8, bg="#EDE6D8", labels=True):
         big[y0:y0 + h, x0:x0 + w] = fr
         if labels:
             draw_label(big, str(i + 1), x0, y0, max(3, h // 64), hexs(bg), ink)
+    if full:
+        return save_png_full(np.flipud(big[:, :, :3]), out_path)
     return save_png_small(np.flipud(big[:, :, :3]), out_path)
+
+
+def save_png_full(arr_rgb01, path):
+    """PNG в полном цвете (8 бит на канал) своей записью: фильтр Paeth на каждой строке, zlib 9, без даты и прочих
+    метаданных — одинаковые пиксели дают одинаковые байты. arr — (h, w, 3) в 0..1 (sRGB), строки снизу вверх."""
+    import numpy as np
+    import zlib
+    x = np.clip(np.rint(np.flipud(arr_rgb01[..., :3]) * 255.0), 0, 255).astype(np.int16)
+    h, w = x.shape[:2]
+    a = np.zeros_like(x)
+    a[:, 1:] = x[:, :-1]                  # слева
+    b = np.zeros_like(x)
+    b[1:] = x[:-1]                        # сверху
+    c = np.zeros_like(x)
+    c[1:, 1:] = x[:-1, :-1]               # сверху слева
+    p = a + b - c
+    pa, pb, pc = np.abs(p - a), np.abs(p - b), np.abs(p - c)
+    pred = np.where((pa <= pb) & (pa <= pc), a, np.where(pb <= pc, b, c))
+    f = ((x - pred) % 256).astype(np.uint8).reshape(h, w * 3)
+    raw = np.concatenate([np.full((h, 1), 4, np.uint8), f], axis=1).tobytes()
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+    with open(path, "wb") as fh:
+        fh.write(data)
+    return dict(bytes=len(data), colors="полный цвет", rmse_8bit=0.0)
 
 
 def draw_label(img, text, x0, y0, sc, bg, ink):
