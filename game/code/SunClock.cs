@@ -1,0 +1,83 @@
+using Godot;
+
+namespace Votchina.Game;
+
+/// <summary>
+/// Солнце по часу дня (визуальный стиль §3, §8): угол — по широте края и середине лета,
+/// дальность теней и границы каскадов — по расстоянию камеры (разведка 02, приложение Б),
+/// иначе на отдалении тени пропадают, а вблизи мылятся. Цвет, сила и мягкость — у техарта (art/look).
+/// </summary>
+public partial class SunClock : Node
+{
+    const float Latitude = 58.5f;     // север, пригород Новгородской земли (Руса, Ладога)
+    const float Declination = 21f;    // середина июля; профиль сезона уточнит
+    const float ShadowReach = 1.6f;   // дальность теней в расстояниях до точки взгляда
+    const float FirstSplit = 1.0f;    // граница первого каскада — у точки взгляда
+
+    public DirectionalLight3D Sun { get; set; } = null!;
+    public CameraRig Rig { get; set; } = null!;
+
+    /// <summary>Местное солнечное время, часы; 12 — полдень.</summary>
+    public float Hour { get; set; } = 16f;
+
+    /// <summary>Каскадов теней: 1, 2 или 4.</summary>
+    public int Cascades { get; set; } = 2;
+
+    /// <summary>Высота солнца над горизонтом и азимут от севера по часовой, градусы.</summary>
+    public (float Elevation, float Azimuth) Position { get; private set; }
+
+    public override void _Ready()
+    {
+        Sun.DirectionalShadowMode = Cascades switch
+        {
+            1 => DirectionalLight3D.ShadowMode.Orthogonal,
+            4 => DirectionalLight3D.ShadowMode.Parallel4Splits,
+            _ => DirectionalLight3D.ShadowMode.Parallel2Splits,
+        };
+        Aim();
+    }
+
+    public override void _Process(double delta)
+    {
+        Aim();
+        FitShadows();
+    }
+
+    /// <summary>Высота и азимут солнца для широты, склонения и часа.</summary>
+    public static (float Elevation, float Azimuth) SunAt(float hour, float latitude, float declination)
+    {
+        double phi = Mathf.DegToRad(latitude), dec = Mathf.DegToRad(declination);
+        double h = Mathf.DegToRad((hour - 12.0) * 15.0);
+        double sinEl = Math.Sin(phi) * Math.Sin(dec) + Math.Cos(phi) * Math.Cos(dec) * Math.Cos(h);
+        double el = Math.Asin(Math.Clamp(sinEl, -1.0, 1.0));
+        double cosAz = (Math.Sin(dec) - Math.Sin(el) * Math.Sin(phi)) / Math.Max(Math.Cos(el) * Math.Cos(phi), 1e-6);
+        double az = Math.Acos(Math.Clamp(cosAz, -1.0, 1.0));
+        if (h > 0)
+            az = 2 * Math.PI - az;   // после полудня солнце на западе
+        return ((float)Mathf.RadToDeg(el), (float)Mathf.RadToDeg(az));
+    }
+
+    void Aim()
+    {
+        Position = SunAt(Hour, Latitude, Declination);
+        float el = Mathf.DegToRad(Position.Elevation), az = Mathf.DegToRad(Position.Azimuth);
+        // Луч к солнцу: восток +X, север −Z. Свет идёт по −Z узла, то есть от солнца к земле.
+        var toSun = new Vector3(Mathf.Sin(az) * Mathf.Cos(el), Mathf.Sin(el), -Mathf.Cos(az) * Mathf.Cos(el));
+        Sun.Basis = Basis.LookingAt(-toSun, Mathf.Abs(toSun.Y) > 0.99f ? Vector3.Forward : Vector3.Up);
+        Sun.Visible = Position.Elevation > -4f;
+    }
+
+    void FitShadows()
+    {
+        float d = Rig.Distance;
+        float near = Rig.Camera.Near;
+        float reach = ShadowReach * d;
+        Sun.DirectionalShadowMaxDistance = reach;
+        float range = Mathf.Max(reach - near, 1f);
+        float Split(float at) => Mathf.Clamp((at * d - near) / range, 0.02f, 0.98f);
+        Sun.DirectionalShadowSplit1 = Cascades == 4 ? Split(0.85f) : Split(FirstSplit);
+        Sun.DirectionalShadowSplit2 = Split(FirstSplit);
+        Sun.DirectionalShadowSplit3 = Split(1.25f);
+        Sun.DirectionalShadowFadeStart = 0.92f;
+    }
+}
