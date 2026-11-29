@@ -77,7 +77,7 @@ public static class GateTests
             // Замок — flock через lockf: держит его процесс, снимает система. Держателя убили (kill -9) — замок снят сразу,
             // хотя его ребёнок (sleep; у гейта — серверы сборки dotnet) жив: дети замок не наследуют.
             string flock = gate + ".flock";
-            using (var dead = Hold(dir, flock))
+            using (var dead = Hold(dir, flock, 5))
             {
                 dead.Kill();
                 dead.WaitForExit();
@@ -87,15 +87,28 @@ public static class GateTests
             Git(dir, "add", "e.txt");
             Commit(dir, true, "", "держатель замка убит — коммит прошёл", "commit", "-q", "-m", "6");
 
-            // Живой держатель: гейт ждёт и говорит об этом, чужой замок не ломает; держатель кончил — коммит прошёл.
-            using (var live = Hold(dir, flock))
+            // Живой держатель: гейт ждёт и говорит об этом, чужой замок не ломает; держателя не стало — коммит прошёл.
+            using (var live = Hold(dir, flock, 60))
             {
                 Write(dir, "f.txt", "f\n");
                 Git(dir, "add", "f.txt");
-                var (code, output) = Run(dir, null, "git", "commit", "-q", "-m", "7");
-                Assert.Equal(0, code, "держатель кончил — коммит прошёл: " + output);
-                Assert.Contains("гейт занят другим коммитом", output, "живой замок — ждать, а не ломать");
-                Assert.True(live.HasExited, "коммит прошёл только после конца держателя");
+                using var commit = Process.Start(Psi(dir, null, "git", "commit", "-q", "-m", "7"))!;
+                var err = new System.Text.StringBuilder();
+                var waits = new TaskCompletionSource();
+                commit.ErrorDataReceived += (_, e) =>
+                {
+                    if (e.Data is not { } line) return;
+                    lock (err) err.AppendLine(line);
+                    if (line.Contains("гейт занят другим коммитом", StringComparison.Ordinal)) waits.TrySetResult();
+                };
+                commit.BeginErrorReadLine();
+                var output = commit.StandardOutput.ReadToEndAsync();
+                Assert.True(waits.Task.Wait(15_000), "живой замок — гейт ждёт и говорит об этом: " + err);
+                Thread.Sleep(200);
+                Assert.False(commit.HasExited, "пока держатель жив, коммит ждёт, а не ломает замок");
+                live.Kill(entireProcessTree: true);
+                Assert.True(commit.WaitForExit(60_000), "держателя не стало — коммит дошёл");
+                Assert.Equal(0, commit.ExitCode, "коммит прошёл: " + err + output.Result);
             }
             Assert.True(File.Exists(flock), "файл замка остаётся: без -k lockf его удаляет, и двое оказываются под замком разных файлов");
 
@@ -210,12 +223,10 @@ public static class GateTests
         }
     }
 
-    /// <summary>Чужой держатель замка гейта: lockf на файле замка и sleep 3 под ним; возвращается, когда замок взят.</summary>
-    static Process Hold(string dir, string flock)
+    /// <summary>Чужой держатель замка гейта: lockf на файле замка и sleep под ним; возвращается, когда замок взят.</summary>
+    static Process Hold(string dir, string flock, int seconds)
     {
-        var psi = new ProcessStartInfo("lockf") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (string a in new[] { "-k", flock, "sleep", "3" }) psi.ArgumentList.Add(a);
-        var p = Process.Start(psi)!;
+        var p = Process.Start(Psi(dir, null, "lockf", "-k", flock, "sleep", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)))!;
         var sw = Stopwatch.StartNew();
         while (Run(dir, null, "lockf", "-k", "-s", "-t", "0", flock, "true").Code != 75)
         {
@@ -258,12 +269,7 @@ public static class GateTests
     /// </summary>
     static (int Code, string Output) Run(string dir, Dictionary<string, string>? env, string exe, params string[] args)
     {
-        var psi = new ProcessStartInfo(exe) { WorkingDirectory = dir, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (string a in args) psi.ArgumentList.Add(a);
-        foreach (string key in psi.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.Ordinal)).ToList())
-            psi.Environment.Remove(key);
-        foreach (var (key, value) in env ?? []) psi.Environment[key] = value;
-        using var p = Process.Start(psi)!;
+        using var p = Process.Start(Psi(dir, env, exe, args))!;
         var err = p.StandardError.ReadToEndAsync();
         var output = p.StandardOutput.ReadToEndAsync();
         if (!p.WaitForExit(60_000))
@@ -272,5 +278,15 @@ public static class GateTests
             return (-1, $"{exe} висит дольше минуты");
         }
         return (p.ExitCode, output.Result + err.Result);
+    }
+
+    static ProcessStartInfo Psi(string dir, Dictionary<string, string>? env, string exe, params string[] args)
+    {
+        var psi = new ProcessStartInfo(exe) { WorkingDirectory = dir, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (string a in args) psi.ArgumentList.Add(a);
+        foreach (string key in psi.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.Ordinal)).ToList())
+            psi.Environment.Remove(key);
+        foreach (var (key, value) in env ?? []) psi.Environment[key] = value;
+        return psi;
     }
 }
