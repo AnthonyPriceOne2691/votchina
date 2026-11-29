@@ -31,6 +31,8 @@ public partial class Snapshot : Node
     public string ViewName { get; set; } = "mid";
     public int Seed { get; set; }
     public string IzbaSource { get; set; } = "";
+    public string LookSource { get; set; } = "";
+    public Vector3 IzbaAt { get; set; }
     public string AaMode { get; set; } = "msaa4";
 
     int frame;
@@ -114,11 +116,19 @@ public partial class Snapshot : Node
             ["вид"] = ViewName,
             ["зерно_земли"] = Seed,
             ["изба"] = IzbaSource,
+            ["свет"] = LookSource,
+            ["изба_x"] = R(IzbaAt.X, 3),
+            ["изба_y"] = R(IzbaAt.Y, 3),
+            ["изба_z"] = R(IzbaAt.Z, 3),
             ["сглаживание"] = AaMode,
             ["камера"] = new JsonObject
             {
                 ["цель_x"] = R(Rig.Target.X, 2),
+                ["цель_y"] = R(Rig.Target.Y, 2),
                 ["цель_z"] = R(Rig.Target.Z, 2),
+                ["камера_x"] = R(Rig.Camera.GlobalPosition.X, 3),
+                ["камера_y"] = R(Rig.Camera.GlobalPosition.Y, 3),
+                ["камера_z"] = R(Rig.Camera.GlobalPosition.Z, 3),
                 ["поворот_град"] = R(Mathf.RadToDeg(Rig.Yaw), 1),
                 ["расстояние_м"] = R(Rig.Distance, 1),
                 ["наклон_град"] = R(CameraRig.PitchFor(Rig.Distance), 1),

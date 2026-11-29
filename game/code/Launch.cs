@@ -14,6 +14,9 @@ public sealed class Launch
     /// <summary>--view: точка камеры для снимка — mid, izba, far, close.</summary>
     public string View { get; private set; } = "mid";
 
+    /// <summary>--yaw ГРАДУСЫ: поворот камеры вместо поворота вида; 0 — на север, азимут взгляда = −поворот.</summary>
+    public float? Yaw { get; private set; }
+
     /// <summary>--hour: местное солнечное время, часы.</summary>
     public float Hour { get; private set; } = 16f;
 
@@ -69,6 +72,7 @@ public sealed class Launch
         ["--keep"] = (l, _) => l.Keep = true,
         ["--view"] = (l, next) => l.View = OneOf(next(), Views, "вид"),
         ["--hour"] = (l, next) => l.Hour = float.Parse(next(), CultureInfo.InvariantCulture),
+        ["--yaw"] = (l, next) => l.Yaw = float.Parse(next(), CultureInfo.InvariantCulture),
         ["--seed"] = (l, next) => l.Seed = Int(next()),
         ["--shadows"] = (l, next) => l.Shadows = int.Parse(OneOf(next(), ["1", "2", "4"], "каскадов у солнца"), CultureInfo.InvariantCulture),
         ["--check"] = (l, next) => l.CheckFrames = Int(next()),

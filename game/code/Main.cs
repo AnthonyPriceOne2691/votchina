@@ -69,6 +69,8 @@ public partial class Main : Node3D
             HeightAt = ground.HeightAt,
         };
         Aim(rig, launch.View, site);
+        if (launch.Yaw is float yaw)
+            rig.GoalYaw = Mathf.DegToRad(yaw);
         AddChild(rig);
 
         var clock = new SunClock
@@ -107,6 +109,8 @@ public partial class Main : Node3D
                 ViewName = launch.View,
                 Seed = launch.Seed,
                 IzbaSource = izbaPath,
+                LookSource = lookPath,
+                IzbaAt = site,
                 AaMode = launch.Aa,
             });
         }
