@@ -498,3 +498,85 @@ class Walk:
         ps.set_delta("Neck", qh)
         ps.set_delta("Head", qh.inverted() @ qn)
 
+
+
+# ---------------------------------------------------------------- стоит
+def stand_params():
+    """Стоит: петля 6 с — два вдоха, перенос веса с ноги на ногу, взгляд влево и вправо; стопы на месте."""
+    return dict(name="anm_stand", kind="stand", v=0.0, fps=30, frames=180, height=S.REF_H,
+                feet={+1: (0.095, 0.012, 9.0), -1: (-0.095, -0.018, -9.0)},     # x, z голеностопа, носок наружу
+                hips_y=0.8995, shift_x=0.014, shift_z=0.004, yaw=1.5, list_=2.0, breath_bob=0.0015,
+                breath_chest=0.7, breath_clav=0.9, arm_flex=2.0, arm_sway=1.5, arm_abd=9.0, arm_twist=12.0,
+                elbow=14.0, look_down=5.0,
+                look=[(0.0, 0.0), (0.18, 0.0), (0.30, 22.0), (0.42, 19.0), (0.53, 0.0), (0.66, 0.0), (0.75, -12.0),
+                      (0.85, -10.0), (0.93, 0.0), (1.0, 0.0)], T=6.0)
+
+
+class Stand:
+    def __init__(self, P):
+        self.P = P
+        self.k = P["height"] / S.REF_H
+        J = S.joints(P["height"])
+        self.J = J
+        self.L1 = (J["LeftLowerLeg"] - J["LeftUpperLeg"]).length
+        self.L2 = (J["LeftFoot"] - J["LeftLowerLeg"]).length
+        self.hip_off = {+1: J["LeftUpperLeg"] - J["Hips"], -1: J["RightUpperLeg"] - J["Hips"]}
+        self.look = Keys([(u, v, 0.0) for u, v in P["look"]])
+        self.feet = {}
+        for side, (x, z, psi) in P["feet"].items():
+            Y = Ry(psi)
+            self.feet[side] = (Vector((x * self.k, 0.075 * self.k, z * self.k)), Y, Y @ Vector((0, 0, 1)), psi)
+
+    def pose(self, phi):
+        P, k = self.P, self.k
+        s1, s2 = math.sin(2 * math.pi * phi), math.sin(4 * math.pi * phi)
+        ps = S.Pose(P["height"])
+        x = P["shift_x"] * k * s1                       # вес на левую ногу в 0,25, на правую в 0,75
+        y = P["hips_y"] * k + P["breath_bob"] * k * s2
+        z = P["shift_z"] * k * math.sin(2 * math.pi * phi + 1.0)
+        yaw = P["yaw"] * math.sin(2 * math.pi * phi + 0.5)
+        lst = P["list_"] * s1                            # бедро ненагруженной ноги ниже
+        R = Ry(yaw) @ Rz(lst)
+        # нога не длиннее себя: таз не выше, чем позволяет колено 2,5° у каждой ноги (гладкий минимум, 1,5 мм)
+        kap = 2.5 * D2R
+        d2 = self.L1 ** 2 + self.L2 ** 2 + 2 * self.L1 * self.L2 * math.cos(kap)
+        ys = [y]
+        for side, (A, _, _, _) in self.feet.items():
+            o = R @ self.hip_off[side]
+            hx, hz = x + o.x - A.x, z + o.z - A.z
+            ys.append(A.y - o.y + math.sqrt(max(0.0, d2 - hx * hx - hz * hz)))
+        kk = 0.0015 * k
+        y = -kk * math.log(sum(math.exp(-(v - min(ys)) / kk) for v in ys)) + min(ys)
+        ps.hips_pos = Vector((x, y, z))
+        ps.set_delta("Root", S.rot((0, 1, 0), 0))
+        ps.set_global("Hips", R)
+        info = {"phi": phi, "feet": {}}
+        for side, (A, Y, h, psi) in self.feet.items():
+            Hp = Vector((x, y, z)) + R @ self.hip_off[side]
+            K, Bt, Bs, margin = leg_ik(Hp, A, self.L1, self.L2, h)
+            sfx = "Left" if side > 0 else "Right"
+            ps.set_global(sfx + "UpperLeg", Bt)
+            ps.set_global(sfx + "LowerLeg", Bs)
+            ps.set_global(sfx + "Foot", Y @ S.REST_AXES[sfx + "Foot"])
+            ps.set_global(sfx + "Toes", Y @ S.REST_AXES[sfx + "Toes"])
+            info["feet"][side] = dict(margin=margin, knee=math.degrees(math.acos(max(-1.0, min(1.0, (Bt @ Vector((0, 1, 0))).dot(Bs @ Vector((0, 1, 0))))))))
+        head_yaw = self.look(phi)
+        breath = P["breath_chest"] * s2                  # вдох — грудь чуть назад и вверх
+        for b, wl, wy in (("Spine", 0.45, 0.0), ("Chest", 0.35, 0.05), ("UpperChest", 0.20, 0.12)):
+            ps.set_delta(b, (Ry(-yaw * 0.5 * (b == "Spine") + head_yaw * wy) @ Rz(-0.8 * lst * wl) @ Rx(-breath * wl)).to_quaternion())
+        for side in (+1, -1):
+            sfx = "Left" if side > 0 else "Right"
+            ps.set_delta(sfx + "Shoulder", Rz(side * (-3.0 + P["breath_clav"] * s2)).to_quaternion())
+            flex = P["arm_flex"] + P["arm_sway"] * math.sin(2 * math.pi * phi - 0.6) * side
+            Qa = Rx(-flex) @ Rz(-side * (90.0 - P["arm_abd"])) @ S.rot((side, 0, 0), P["arm_twist"]).to_matrix()
+            ps.set_delta(sfx + "UpperArm", Qa.to_quaternion())
+            ps.set_delta(sfx + "LowerArm", Ry(-side * (P["elbow"] + 1.5 * s2)).to_quaternion())
+            ps.set_delta(sfx + "Hand", (Ry(-side * 3.0) @ Rz(-side * 8.0)).to_quaternion())
+        from mathutils import Quaternion
+        want = Ry(head_yaw) @ Rx(P["look_down"] + 1.0 * math.sin(2 * math.pi * phi * 3))
+        tot = ps.G["UpperChest"].transposed() @ want
+        qn = tot.to_quaternion()
+        qh = Quaternion().slerp(qn, 0.45)
+        ps.set_delta("Neck", qh)
+        ps.set_delta("Head", qh.inverted() @ qn)
+        return ps, info

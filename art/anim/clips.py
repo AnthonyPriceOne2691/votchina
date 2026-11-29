@@ -45,7 +45,7 @@ def args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="art/anim/out")
     ap.add_argument("--previews", default="art/anim/previews")
-    ap.add_argument("--clips", default="field,road,log,sack")
+    ap.add_argument("--clips", default="field,road,log,sack,stand")
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--frames-side", type=int, default=8)
     ap.add_argument("--probe", action="store_true",
@@ -97,7 +97,7 @@ def bake(arm_ob, name, poses):
 
 
 def clip_poses(P, probe=False):
-    W = G.Walk(P)
+    W = G.Stand(P) if P.get("kind") == "stand" else G.Walk(P)
     N = P["frames"]
     poses, infos = [], []
     for f in range(N + 1):
@@ -109,7 +109,7 @@ def clip_poses(P, probe=False):
     if probe:                    # подсадка: левая стопа в середине опоры уезжает вперёд на 2 см (ноги не трогаем)
         for f in range(N + 1):
             u = (f / N) % 1.0
-            if 0.12 < u < 0.30:
+            if 0.12 < u < 0.30 or (P.get("kind") == "stand" and 0.2 < u < 0.5):
                 ps = poses[f]
                 ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (u - 0.12) / 0.18)))
     return W, poses, infos
@@ -340,7 +340,7 @@ def main():
     t1 = time.perf_counter()
     clips, acts, evs, diags, diag_reach = {}, {}, {}, {}, {}
     for key in A.clips.split(","):
-        P = G.walk_params(key)
+        P = G.stand_params() if key == "stand" else G.walk_params(key)
         if P.get("load"):
             _, P["prop_bone"], P["grips"] = props[P["load"]]
         W, poses, infos = clip_poses(P, probe=A.probe)
@@ -348,8 +348,14 @@ def main():
             diag_reach[P["name"]] = round(1000 * getattr(W, "reach", 0.0), 1)
         acts[P["name"]] = bake(arm_ob, P["name"] + "-loop", poses)
         clips[P["name"]] = P
-        evs[P["name"]] = events_of(W, P)
-        diags[P["name"]] = diag(W, poses, infos, P)
+        if P.get("kind") == "stand":
+            evs[P["name"]] = []
+            kn = [f["knee"] for i in infos for f in i["feet"].values()]
+            diags[P["name"]] = dict(knee_min_deg=round(min(kn), 1), knee_max_deg=round(max(kn), 1),
+                                    leg_margin_min_mm=round(1000 * min(f["margin"] for i in infos for f in i["feet"].values()), 2))
+        else:
+            evs[P["name"]] = events_of(W, P)
+            diags[P["name"]] = diag(W, poses, infos, P)
     t2 = time.perf_counter()
     arm_ob.animation_data.action = None
     for pb in arm_ob.pose.bones:
@@ -384,8 +390,9 @@ def main():
                     closed_parts_bad_edges=sum(B.edge_errors(mb) for mb in parts.values()),
                     rig_build_axes_err=float("%.2e" % rig_err)),
         clips={n: dict(name=n + "-loop", frames=P["frames"], fps=P["fps"], duration_s=round(P["T"], 4),
-                       speed_mps=P["v"], step_m=round(P["step"], 4), stride_m=round(P["stride"], 4),
-                       cadence_steps_per_min=round(120.0 / P["T"], 1), stance_fraction=P["beta"],
+                       speed_mps=P["v"], step_m=round(P.get("step", 0.0), 4), stride_m=round(P.get("stride", 0.0), 4),
+                       cadence_steps_per_min=round(120.0 / P["T"], 1) if P["v"] else 0.0,
+                       stance_fraction=P.get("beta", 1.0),
                        phase_convention="фаза 0 — удар левой пятки, 0,5 — удар правой; клип на месте, вперёд — +Z glTF",
                        playback_rule="скорость клипа = v / (%.2f · рост/1,70) — тогда стопа не скользит" % P["v"],
                        events=evs[n], gait=diags[n], load=P.get("load"),
@@ -401,7 +408,7 @@ def main():
         for n, P in clips.items():
             for key, ob in prop_obs.items():
                 ob.hide_render = key != P.get("load")
-            short = n.replace("anm_walk_", "walk_")
+            short = n.replace("anm_walk_", "walk_").replace("anm_", "")
             ps = render_strip(arm_ob, acts[n], P, os.path.join(tmp, short + "_side"), A.frames_side, "side")
             stats.setdefault("previews", {})[short + "_side"] = g.compose_png(
                 ps, A.frames_side, os.path.join(A.previews, short + "_side.png"))
