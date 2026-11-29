@@ -53,6 +53,11 @@ def lin(c):
     return tuple(s2l(x) for x in c)
 
 
+def l2s(c):
+    """Линейное -> sRGB (одно число)."""
+    return c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+
+
 def script_args():
     argv = sys.argv
     return argv[argv.index("--") + 1:] if "--" in argv else []
@@ -439,7 +444,17 @@ def make_object(name, mb, mat, parent=None, uv=False, piece_uv=False):
     for c in mb.C:
         flat += [c[0], c[1], c[2], 1.0]
     attr.data.foreach_set("color", flat)
-    me.color_attributes.active_color = attr
+    # В GLB уходит цвет в sRGB («ColGame»), а не линейный, как велит glTF: Godot хранит цвет вершин по 8 бит,
+    # линейный цвет в тёмном ломается ступеньками (ошибка до 24 %, в sRGB — до 4 %). Шейдер игры раскодирует.
+    # Превью Blender читают линейный «Col» по имени.
+    game = me.color_attributes.new(name="ColGame", type="FLOAT_COLOR", domain="POINT")
+    game.data.foreach_set("color", [l2s(x) if i % 4 != 3 else x for i, x in enumerate(flat)])
+    me.color_attributes.active_color = game
+    for attr_name, val in (("default_color_name", "ColGame"), ("render_color_index", 1)):   # экспорт берёт этот
+        try:
+            setattr(me.color_attributes, attr_name, val)
+        except Exception:
+            pass
     if uv or piece_uv:  # развёртка по углам граней: U — вдоль волокна, V — поперёк (касательные пойдут вдоль U)
         lay = me.uv_layers.new(name="UVMap")
         lay.data.foreach_set("uv", [x for fc in mb.UV for p in fc for x in p] if uv else [0.0] * (2 * sum(map(len, mb.F))))
@@ -455,6 +470,39 @@ def make_object(name, mb, mat, parent=None, uv=False, piece_uv=False):
     if parent is not None:
         ob.parent = parent
     return ob
+
+
+def import_model(path, location=(0.0, 0.0, 0.0), rot_deg=0.0, base_mat=None, finished=True):
+    """Импорт нашего GLB в сцену превью. Цвет вершин в файле — sRGB (для игры): раскодируем в линейный «Col»,
+    как у сеток, собранных здесь. Второй UV (номера кусков стройки) называем «Piece». finished — готовая
+    постройка: все куски, колышков нет (piece_material). Возвращает сетки."""
+    import numpy as np
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=path)
+    new = [o for o in bpy.data.objects if o not in before]
+    for r in [o for o in new if o.parent is None]:
+        r.location = location
+        r.rotation_mode = "XYZ"
+        r.rotation_euler = (0.0, 0.0, math.radians(rot_deg))
+    meshes = [o for o in new if o.type == "MESH"]
+    for o in meshes:
+        me = o.data
+        if me.color_attributes:
+            ca = me.color_attributes[0]
+            buf = np.empty(len(ca.data) * 4, np.float32)
+            ca.data.foreach_get("color", buf)
+            c = buf.reshape(-1, 4)
+            c[:, :3] = np.where(c[:, :3] <= 0.04045, c[:, :3] / 12.92, ((c[:, :3] + 0.055) / 1.055) ** 2.4)
+            ca.data.foreach_set("color", c.ravel())
+            ca.name = "Col"
+            me.color_attributes.active_color = ca
+        if len(me.uv_layers) > 1:
+            me.uv_layers[1].name = "Piece"
+        if base_mat is not None:
+            me.materials.clear()
+            me.materials.append(piece_material(base_mat, base_mat.name + "_done") if finished and len(me.uv_layers) > 1
+                                else base_mat)
+    return meshes
 
 
 def make_root(name):
@@ -716,6 +764,40 @@ def piece_material(base, name="mat_pieces", n_stakes=4, open_pieces=1e6, stakes_
             setattr(m, attr, v)
         except Exception:
             pass
+    return m
+
+
+def snow_material(base, name, lo=0.5, hi=0.8, snow="#EEF3F7", rough=0.8):
+    """Копия материала со снегом сверху: базовый цвет уходит в снег там, где поверхность смотрит вверх
+    (нормаль по z от lo до hi): скаты кровли, верх венцов и кольев, ярусы ели."""
+    m = base.copy()
+    m.name = name
+    nt = m.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    sock = bsdf.inputs["Base Color"]
+    src = sock.links[0].from_socket if sock.is_linked else None
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(geo.outputs["Normal"], sep.inputs[0])
+    mr = nt.nodes.new("ShaderNodeMapRange")
+    mr.interpolation_type = "SMOOTHSTEP"
+    mr.clamp = True
+    nt.links.new(sep.outputs[2], mr.inputs["Value"])
+    mr.inputs["From Min"].default_value = lo
+    mr.inputs["From Max"].default_value = hi
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.blend_type = "MIX"
+    a, b = [x for x in mix.inputs if x.type == "RGBA"][:2]
+    if src is not None:
+        nt.links.new(src, a)
+    else:
+        a.default_value = sock.default_value
+    sc = lin(hexs(snow))
+    b.default_value = (sc[0], sc[1], sc[2], 1.0)
+    nt.links.new(mr.outputs["Result"], mix.inputs[0])
+    nt.links.new([x for x in mix.outputs if x.type == "RGBA"][0], sock)
+    bsdf.inputs["Roughness"].default_value = rough
     return m
 
 
