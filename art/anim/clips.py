@@ -45,7 +45,7 @@ def args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="art/anim/out")
     ap.add_argument("--previews", default="art/anim/previews")
-    ap.add_argument("--clips", default="field,road")
+    ap.add_argument("--clips", default="field,road,log,sack")
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--frames-side", type=int, default=8)
     ap.add_argument("--probe", action="store_true",
@@ -332,11 +332,20 @@ def main():
     parts = B.build(thigh=1.75 if A.probe else 1.0)      # подсадка: толстое бедро обязано проткнуть подол
     mat = g.make_material("mat_chr_vcol", rough=0.85)
     objs = [B.make_object(mb, arm_ob, mat) for mb in parts.values()]
+    props = B.props()
+    prop_obs = {}
+    for key, (mb, bone, grips) in props.items():
+        prop_obs[key] = B.make_object(mb, arm_ob, mat)
+        objs.append(prop_obs[key])
     t1 = time.perf_counter()
-    clips, acts, evs, diags = {}, {}, {}, {}
+    clips, acts, evs, diags, diag_reach = {}, {}, {}, {}, {}
     for key in A.clips.split(","):
         P = G.walk_params(key)
+        if P.get("load"):
+            _, P["prop_bone"], P["grips"] = props[P["load"]]
         W, poses, infos = clip_poses(P, probe=A.probe)
+        if P.get("load"):
+            diag_reach[P["name"]] = round(1000 * getattr(W, "reach", 0.0), 1)
         acts[P["name"]] = bake(arm_ob, P["name"] + "-loop", poses)
         clips[P["name"]] = P
         evs[P["name"]] = events_of(W, P)
@@ -379,7 +388,8 @@ def main():
                        cadence_steps_per_min=round(120.0 / P["T"], 1), stance_fraction=P["beta"],
                        phase_convention="фаза 0 — удар левой пятки, 0,5 — удар правой; клип на месте, вперёд — +Z glTF",
                        playback_rule="скорость клипа = v / (%.2f · рост/1,70) — тогда стопа не скользит" % P["v"],
-                       events=evs[n], gait=diags[n]) for n, P in clips.items()},
+                       events=evs[n], gait=diags[n], load=P.get("load"),
+                       arm_reach_margin_mm=diag_reach.get(n)) for n, P in clips.items()},
         checks=chk, glb=dict(bytes=info["bytes"], sha256=sha, nodes=len(info["nodes"])),
         seconds=dict(figure=round(t1 - t0, 2), clips=round(t2 - t1, 2), export=round(t3 - t2, 2),
                      check=round(t4 - t3, 2)))
@@ -389,6 +399,8 @@ def main():
         os.makedirs(tmp, exist_ok=True)
         t5 = time.perf_counter()
         for n, P in clips.items():
+            for key, ob in prop_obs.items():
+                ob.hide_render = key != P.get("load")
             short = n.replace("anm_walk_", "walk_")
             ps = render_strip(arm_ob, acts[n], P, os.path.join(tmp, short + "_side"), A.frames_side, "side")
             stats.setdefault("previews", {})[short + "_side"] = g.compose_png(

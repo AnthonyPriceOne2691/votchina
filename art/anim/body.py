@@ -533,3 +533,69 @@ def make_object(mb, arm_ob, mat):
     md = ob.modifiers.new("arm", "ARMATURE")
     md.object = arm_ob
     return ob
+
+
+# ---------------------------------------------------------------- ноша (реквизит на кости)
+PROP_COL = {"bark": "#6E4E33", "end": "#D9B07C", "sack": "#C2B08E", "sack_dark": "#A8956F"}
+
+
+def prop_log(k=1.0, length=2.0, radius=0.072):
+    """Короткое бревно на правом плече: ось вдоль хода, передний конец на 8° выше; кость RightShoulder.
+    Возвращает (сетка, кость, хваты): хват — (точка на коре, нормаль ладони внутрь бревна, пальцы) в исходной позе."""
+    mb = MeshW("prop_log")
+    c = Vector((-0.168 * k, 1.478 * k, -0.02 * k))
+    a = math.radians(8.0)
+    d = Vector((0.0, math.sin(a), math.cos(a)))
+    up = Vector((0.0, math.cos(a), -math.sin(a)))
+    r = radius * k
+    n = 12
+    p0, p1 = c - d * (length * 0.47 * k), c + d * (length * 0.53 * k)
+    _, u, w = perp_frame(d)
+    w_bone = {"RightShoulder": 1.0}
+    rings = []
+    for cc, rr, col in ((p0 + d * 0.004, r * 0.86, PROP_COL["end"]), (p0 + d * 0.012, r, PROP_COL["bark"]),
+                        (c - d * 0.3, r * 1.02, PROP_COL["bark"]), (c + d * 0.35, r * 0.99, PROP_COL["bark"]),
+                        (p1 - d * 0.012, r * 0.97, PROP_COL["bark"]), (p1 - d * 0.004, r * 0.83, PROP_COL["end"])):
+        ids = []
+        for j in range(n):
+            t = TAU * j / n
+            ids.append(mb.v(cc + (u * math.cos(t) + w * math.sin(t)) * rr, col, w_bone))
+        rings.append(ids)
+    loft(mb, rings, mb.v(p0, PROP_COL["end"], w_bone), mb.v(p1, PROP_COL["end"], w_bone))
+    g_pt = c + d * (0.34 * k) + up * r
+    fingers = (d * 0.55 + Vector((-0.55, 0.0, 0.0))).normalized()
+    grips = {"RightHand": (g_pt, -up, fingers)}
+    return mb, "RightShoulder", grips
+
+
+def prop_sack(k=1.0):
+    """Мешок на спине, кость UpperChest: тело мешка поперёк спины, два угла через плечи в кулаки."""
+    mb = MeshW("prop_sack")
+    wb = {"UpperChest": 1.0}
+    c = Vector((0.0, 1.24 * k, -0.222 * k))
+    r = (0.245 * k, 0.205 * k, 0.125 * k)
+
+    def flat(p, s, a):           # к спине мешок прилегает: передняя половина сплюснута
+        if p.z > c.z:
+            p = Vector((p.x, p.y, c.z + (p.z - c.z) * 0.55))
+        return p
+
+    def col(p):
+        return PROP_COL["sack_dark"] if p.y < c.y - 0.12 * k else PROP_COL["sack"]
+
+    ellipsoid(mb, c, r, 16, 10, col, wb, flat)
+    grips = {}
+    for sx, hand in ((1, "LeftHand"), (-1, "RightHand")):
+        root = Vector((sx * 0.170 * k, 1.385 * k, -0.175 * k))
+        tip = Vector((sx * 0.200 * k, 1.365 * k, 0.078 * k))       # кулак перед плечевым суставом, не у подбородка
+        mid = Vector((sx * 0.192 * k, 1.448 * k, -0.045 * k))      # через верх плеча
+        capsule(mb, root, mid, [(0, 0.045 * k), (1, 0.034 * k)], 8, PROP_COL["sack"], lambda p, t: wb, cap0=2, cap1=2)
+        capsule(mb, mid, tip, [(0, 0.034 * k), (1, 0.030 * k)], 8, PROP_COL["sack"], lambda p, t: wb, cap0=2, cap1=2)
+        palm = Vector((0.0, -0.35, -1.0)).normalized()              # ладонь к себе, на угол мешка
+        fingers = Vector((sx * -0.25, 1.0, -0.15)).normalized()
+        grips[hand] = (tip + Vector((0, 0, 0.012 * k)), palm, fingers)
+    return mb, "UpperChest", grips
+
+
+def props(k=1.0):
+    return {"log": prop_log(k), "sack": prop_sack(k)}

@@ -138,6 +138,20 @@ def walk_params(kind="field"):
                     knee_des=[(0.0, 5.0), (0.13, 22.0), (0.28, 13.0), (0.40, 8.0), (0.50, 8.0)],
                     lean=5.0, thorax_yaw=4.0, arm_mean=-5.0, arm_amp=23.0, elbow_mean=24.0, elbow_amp=14.0,
                     hand_amp=8.0, under_hip=0.205)
+    elif kind in ("log", "sack"):
+        # с ношей по полю: скорость та же (как в «ВиМ»), шаг короче и чаще, колени мягче, опора длиннее,
+        # таз меньше вертится, корпус вперёд; руки держат ношу, свободная рука качается слабо
+        base.update(name="anm_walk_" + kind, v=1.26, frames=30, beta=0.62, ff=0.10, ho=0.29, tr=0.50, under_hip=0.205,
+                    knee_des=[(0.0, 5.0), (0.13, 21.0), (0.30, 11.0), (0.44, 8.0), (0.50, 8.0)],
+                    lift=0.034, sw_peak=(0.82, 12.0), thHS=9.0, dthHS=-140.0, sway=0.021, yaw=2.5, list_=3.0,
+                    surge=0.03, thorax_yaw=1.5, arm_amp=11.0, arm_mean=-3.0, elbow_mean=22.0, elbow_amp=6.0,
+                    load=kind)
+        if kind == "log":       # бревно на правом плече: корпус и голова от бревна влево, правая ключица чуть вверх
+            base.update(lean=5.0, lean_side=4.0, head_roll=8.0, clav_lift_r=5.0, clav_bounce=1.4,
+                        elbow_pole={"RightHand": (-0.55, -1.0, 0.25)})
+        else:                   # мешок на спине: корпус вперёд, голова смотрит вперёд, обе руки у плеч
+            base.update(lean=13.0, lean_side=0.0, head_roll=0.0, clav_lift_r=0.0, clav_bounce=0.8, look_down=2.0,
+                        elbow_pole={"LeftHand": (0.35, -1.0, 0.55), "RightHand": (-0.35, -1.0, 0.55)})
     else:
         raise ValueError(kind)
     base["T"] = base["frames"] / base["fps"]
@@ -402,6 +416,41 @@ class Walk:
         th = (1 - w) * th_w + w * (alpha + self.dorsi(s))
         return th, th + (tt_w - th_w)
 
+    def grip_arm(self, ps, hand, gp_rest, palm_rest, fing_rest):
+        """Рука держит ношу: точка хвата задана в исходной позе и едет вместе с костью ноши;
+        локоть и плечо — точным решением на два сустава, кисть — ладонью к ноше."""
+        P = self.P
+        side = 1 if hand.startswith("Left") else -1
+        sfx = "Left" if side > 0 else "Right"
+        bone = P["prop_bone"]
+        Gb, pb = ps.G[bone], ps.pos(bone)
+        Rb, rb = S.REST_AXES[bone], ps.RW[bone].translation
+        M = Gb @ Rb.transposed()                                    # поворот кости ноши от исходной позы
+        gp = pb + M @ (gp_rest - rb)
+        palm, fing = (M @ palm_rest).normalized(), M @ fing_rest
+        fing = (fing - palm * fing.dot(palm)).normalized()
+        k = self.k
+        wrist = gp - fing * (0.075 * k) - palm * (0.022 * k)        # середина ладони на коре, запястье позади
+        Sj = ps.pos(sfx + "UpperArm")
+        L1 = (self.J[sfx + "LowerArm"] - self.J[sfx + "UpperArm"]).length
+        L2 = (self.J[sfx + "Hand"] - self.J[sfx + "LowerArm"]).length
+        pole = Vector(P["elbow_pole"][hand])
+        v = wrist - Sj
+        d = min(v.length, L1 + L2 - 1e-4)
+        self.reach = min(getattr(self, "reach", 9.0), L1 + L2 - v.length)
+        u = v.normalized()
+        w = (pole - u * pole.dot(u)).normalized()
+        ca = max(-1.0, min(1.0, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d)))
+        E = Sj + (u * ca + w * math.sqrt(max(0.0, 1 - ca * ca))) * L1
+        ya = (E - Sj).normalized()
+        yf = (wrist - E).normalized()
+        n = ya.cross(yf)
+        n = n.normalized() if n.length > 1e-5 else ya.cross(w).normalized()
+        za = n if side > 0 else -n
+        ps.set_global(sfx + "UpperArm", Matrix((ya.cross(za), ya, za)).transposed())
+        ps.set_global(sfx + "LowerArm", Matrix((n, yf, n.cross(yf))).transposed())
+        ps.set_global(sfx + "Hand", S.frame_from(fing, palm))
+
     def _upper(self, ps, phi, Rp, yaw, lst):
         P = self.P
         c = lambda ph: math.cos(2 * math.pi * ph)        # noqa: E731
@@ -411,16 +460,25 @@ class Walk:
         rel_roll = -0.85 * lst
         bob = 0.8 * math.cos(4 * math.pi * (phi - 0.06))   # корпус чуть кивает на приёме веса
         parts = (("Spine", 0.30, 0.45), ("Chest", 0.35, 0.35), ("UpperChest", 0.35, 0.20))
+        side_lean = P.get("lean_side", 0.0)                # плюс — верх корпуса к левой стороне (+X)
         for b, wy, wl in parts:
-            Q = (Ry(rel_yaw * wy) @ Rz(rel_roll * (wy)) @ Rx(lean * wl + bob * wl)).to_quaternion()
+            Q = (Ry(rel_yaw * wy) @ Rz(rel_roll * wy - side_lean * wl) @ Rx(lean * wl + bob * wl)).to_quaternion()
             ps.set_delta(b, Q)
-        # ключицы: чуть опущены, вперёд-назад с рукой
+        # ключицы: чуть опущены, вперёд-назад с рукой; под ношей правая приподнята и чуть пружинит на шаге
+        grips = P.get("grips", {})
+        bounce = P.get("clav_bounce", 0.0) * math.cos(4 * math.pi * (phi - 0.08))
         for side in (+1, -1):
             sfx = "Left" if side > 0 else "Right"
             ph_arm = phi - (0.5 if side > 0 else 0.0) - P["arm_lag"]
             sw = c(ph_arm)
-            Q = (Ry(-side * P["clav_swing"] * sw) @ Rz(side * -P["clav_drop"])).to_quaternion()
+            lift = -P["clav_drop"]
+            if P.get("load"):
+                lift = (P.get("clav_lift_r", 0.0) if side < 0 else 0.0) - bounce
+            swing_c = 0.0 if (sfx + "Hand") in grips else P["clav_swing"] * sw
+            Q = (Ry(-side * swing_c) @ Rz(side * lift)).to_quaternion()
             ps.set_delta(sfx + "Shoulder", Q)
+            if (sfx + "Hand") in grips:
+                continue
             flex = P["arm_mean"] + P["arm_amp"] * sw
             Qa = (Rx(-flex) @ Rz(-side * (90.0 - P["arm_abd"])) @ S.rot((side, 0, 0), P["arm_twist"]).to_matrix())
             ps.set_delta(sfx + "UpperArm", Qa.to_quaternion())
@@ -428,9 +486,11 @@ class Walk:
             ps.set_delta(sfx + "LowerArm", Ry(-side * el).to_quaternion())
             hd = P["hand_amp"] * c(ph_arm - P["hand_lag"])
             ps.set_delta(sfx + "Hand", (Ry(-side * hd) @ Rz(-side * 6.0)).to_quaternion())
-        # голова держит взгляд: мировой поворот головы — только взгляд чуть вниз
+        for hand, (gp, palm, fing) in grips.items():
+            self.grip_arm(ps, hand, gp, palm, fing)
+        # голова держит взгляд: мировой поворот головы — только взгляд чуть вниз (и наклон от бревна)
         Guc = ps.G["UpperChest"]                          # оси UpperChest в исходной позе — единичные
-        want = Rx(P["look_down"])
+        want = Rz(-P.get("head_roll", 0.0)) @ Rx(P["look_down"])
         tot = Guc.transposed() @ want
         qn = tot.to_quaternion()
         from mathutils import Quaternion

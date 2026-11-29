@@ -200,6 +200,15 @@ class Pose:
     def set_global(self, b, M3):
         self.G[b] = M3.copy()
 
+    def pos(self, b):
+        """Мировое место сустава кости b, когда повороты всех её предков уже заданы."""
+        p = PARENT[b]
+        if p is None:
+            return self.RW[b].translation.copy()
+        if b == "Hips":
+            return self.hips_pos.copy()
+        return self.pos(p) + self.G[p] @ self.RL[b][1]
+
     def world(self):
         """Мировые 4×4 всех костей: сдвиги суставов от родителя — из исходной позы (кроме Hips)."""
         W = {}
