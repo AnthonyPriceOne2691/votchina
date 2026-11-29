@@ -488,6 +488,8 @@ public sealed class BidSection : Section
     public required P KToItem { get; init; }
     public required P KToTarget { get; init; }
     public required P KWait { get; init; }
+    public required P AgeStepHours { get; init; }
+    public required P AgeCapClass { get; init; }
     public required P DirectBonus { get; init; }
 }
 
@@ -505,6 +507,10 @@ public sealed class TradeFile
 public sealed class PricesSection : Section
 {
     public required P HourKuna { get; init; }
+    public required P CarryHoursPerLoad { get; init; }
+    public required P NaturalMult { get; init; }
+    public required P WoodMult { get; init; }
+    public required P ExportMult { get; init; }
     public required P Markup { get; init; }
     public required P MarkupTrusted { get; init; }
     public required P TrustedFrom { get; init; }
@@ -517,7 +523,7 @@ public sealed class PricesSection : Section
     public required P TrustMax { get; init; }
     public required P TrustPerDeal { get; init; }
     public required P VegValuedMult { get; init; }
-    public required P AnchorCow { get; init; }
+    public required P AnchorPig { get; init; }
     public required P AnchorFirewoodCart { get; init; }
 }
 

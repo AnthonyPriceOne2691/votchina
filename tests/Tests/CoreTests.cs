@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Votchina.Core;
 using Votchina.Core.Balance;
 using Votchina.Core.Rules;
@@ -118,7 +119,18 @@ public static class BalanceTests
     [Test]
     public static void Open_number_throws_with_its_path()
     {
-        var d = Real().Data!;
+        // Число открываем сами: тест не должен зависеть от того, какие числа в таблицах сейчас открыты
+        // (29.11 запас рыбы получил число, и прежний тест упал бы молча на следующем открытом).
+        var d = BalanceLoader.Load(name =>
+        {
+            string text = File.ReadAllText(Path.Combine(Repo.Balance, name + ".json"));
+            if (name != "map") return text;
+            var root = JsonNode.Parse(text)!;
+            var fish = root["nature"]!["fish_stock"]!.AsObject();
+            fish.Remove("v");
+            fish["st"] = "открыто";
+            return root.ToJsonString();
+        }).Data!;
         var e = Assert.Throws<MissingNumberException>(() => _ = d.Map.Nature.FishStock.Value, "открытое число");
         Assert.Equal("map.nature.fish_stock", e.ParamPath);
     }
