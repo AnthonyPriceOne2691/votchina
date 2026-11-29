@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Стенд: ./stand check и другие команды. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>stand</AssemblyName>
+    <RootNamespace>Votchina.Tools</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Core\Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Правила игры без движка. Числа — из balance/*.json, сами правила целочисленные. -->
+  <PropertyGroup>
+    <AssemblyName>Votchina.Core</AssemblyName>
+    <RootNamespace>Votchina.Core</RootNamespace>
+  </PropertyGroup>
+</Project>

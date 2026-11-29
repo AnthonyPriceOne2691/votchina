@@ -1,0 +1,259 @@
+using System.Collections;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace Votchina.Core.Balance;
+
+/// <summary>Все таблицы баланса разом. Код только читает их (план, «Таблицы баланса»).</summary>
+public sealed class BalanceData
+{
+    public required TimeFile Time { get; init; }
+    public required MapFile Map { get; init; }
+    public required SeasonsFile Seasons { get; init; }
+    public required StartFile Start { get; init; }
+    public required PeopleFile People { get; init; }
+    public required FarmingFile Farming { get; init; }
+    public required GoodsFile Goods { get; init; }
+    public required RolesFile Roles { get; init; }
+    public required BuildingsFile Buildings { get; init; }
+    public required LogisticsFile Logistics { get; init; }
+    public required TradeFile Trade { get; init; }
+    public required MoneyFile Money { get; init; }
+    public required ThreatsFile Threats { get; init; }
+
+    /// <summary>Все числа с путём, пометкой и этапом — по порядку обхода.</summary>
+    [JsonIgnore] public IReadOnlyList<Entry> Entries { get; internal set; } = [];
+
+    public IEnumerable<Good> AllGoods => Goods.Goods;
+    public IEnumerable<Role> AllRoles => Roles.Roles;
+    public IEnumerable<Building> AllBuildings => Buildings.Buildings;
+
+    public Good? Good(string id) => Goods.Goods.FirstOrDefault(g => g.Id == id);
+    public Role? Role(string id) => Roles.Roles.FirstOrDefault(r => r.Id == id);
+    public Building? Building(string id) => Buildings.Buildings.FirstOrDefault(b => b.Id == id);
+    public Building BuildingOrThrow(string id) =>
+        Building(id) ?? throw new KeyNotFoundException($"нет постройки «{id}» в buildings.json");
+}
+
+public sealed record LoadError(string File, string Path, long? Line, string Text);
+
+public sealed record LoadResult(BalanceData? Data, IReadOnlyList<LoadError> Errors)
+{
+    public bool Ok => Data is not null && Errors.Count == 0;
+}
+
+public static class BalanceLoader
+{
+    public static readonly string[] Files =
+        ["time", "map", "seasons", "start", "people", "farming", "goods", "roles", "buildings", "logistics", "trade", "money", "threats"];
+
+    public static JsonSerializerOptions Options { get; } = MakeOptions();
+
+    static JsonSerializerOptions MakeOptions()
+    {
+        var o = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+            RespectNullableAnnotations = true,
+            RespectRequiredConstructorParameters = true,
+            ReadCommentHandling = JsonCommentHandling.Disallow,
+            AllowTrailingCommas = false,
+            AllowDuplicateProperties = false, // повтор поля молча брал последнее значение (свежая проверка 29.11)
+            WriteIndented = true,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
+        o.Converters.Add(new FxJsonConverter());
+        o.Converters.Add(new JsonStringEnumConverter<St>(namingPolicy: null, allowIntegerValues: false));
+        o.MakeReadOnly(populateMissingResolver: true);
+        return o;
+    }
+
+    public static LoadResult LoadDir(string dir) =>
+        Load(name => File.ReadAllText(System.IO.Path.Combine(dir, name + ".json")));
+
+    /// <summary>Загрузить из любого источника: имя файла без «.json» → текст. Тесты подменяют текст.</summary>
+    public static LoadResult Load(Func<string, string> read)
+    {
+        var errors = new List<LoadError>();
+        T? One<T>(string name) where T : class => ReadFile<T>(name, read, errors);
+
+        var time = One<TimeFile>("time");
+        var map = One<MapFile>("map");
+        var seasons = One<SeasonsFile>("seasons");
+        var start = One<StartFile>("start");
+        var people = One<PeopleFile>("people");
+        var farming = One<FarmingFile>("farming");
+        var goods = One<GoodsFile>("goods");
+        var roles = One<RolesFile>("roles");
+        var buildings = One<BuildingsFile>("buildings");
+        var logistics = One<LogisticsFile>("logistics");
+        var trade = One<TradeFile>("trade");
+        var money = One<MoneyFile>("money");
+        var threats = One<ThreatsFile>("threats");
+
+        if (errors.Count > 0) return new(null, errors);
+
+        var data = new BalanceData
+        {
+            Time = time!, Map = map!, Seasons = seasons!, Start = start!, People = people!, Farming = farming!,
+            Goods = goods!, Roles = roles!, Buildings = buildings!, Logistics = logistics!, Trade = trade!,
+            Money = money!, Threats = threats!,
+        };
+        data.Entries = EntryIndex.Build(data);
+        return new(data, errors);
+    }
+
+    public static T? ReadFile<T>(string name, Func<string, string> read, List<LoadError> errors) where T : class
+    {
+        string text;
+        try { text = read(name); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            errors.Add(new(name + ".json", "", null, "файл не прочитан: " + e.Message));
+            return null;
+        }
+        try
+        {
+            var value = JsonSerializer.Deserialize<T>(text, Options);
+            if (value is null) errors.Add(new(name + ".json", "$", null, "пустой файл"));
+            return value;
+        }
+        catch (JsonException e)
+        {
+            errors.Add(new(name + ".json", e.Path ?? "", e.LineNumber is { } l ? l + 1 : null, Translate(e.Message)));
+            return null;
+        }
+    }
+
+    /// <summary>Сообщения System.Text.Json — по-русски, чтобы владелец и сессия понимали сразу.</summary>
+    public static string Translate(string msg)
+    {
+        var m = Regex.Match(msg, @"The JSON property '([^']+)' could not be mapped to any \.NET member contained in type '([^']+)'");
+        if (m.Success) return $"лишнее поле «{m.Groups[1].Value}» (опечатка или поля нет в схеме {ShortType(m.Groups[2].Value)})";
+        int inc = msg.IndexOf("missing required properties including:", StringComparison.Ordinal);
+        if (inc >= 0)
+        {
+            var names = Regex.Matches(msg[inc..], "'([^']+)'").Select(x => $"«{x.Groups[1].Value}»");
+            return "нет обязательного поля: " + string.Join(", ", names);
+        }
+        if (msg.Contains("null", StringComparison.OrdinalIgnoreCase) && msg.Contains("nullability", StringComparison.OrdinalIgnoreCase))
+            return "пусто (null) там, где нужно значение";
+        if (msg.Contains("uplicate propert", StringComparison.Ordinal))
+        {
+            var dup = Regex.Match(msg, "'([^']+)'");
+            return dup.Success ? $"поле «{dup.Groups[1].Value}» записано дважды — в объекте поле одно" : "поле записано дважды — в объекте поле одно";
+        }
+        m = Regex.Match(msg, @"The JSON value could not be converted to ([^.\s]+(\.[^.\s]+)*)");
+        if (m.Success) return $"значение не того вида (ждали {ShortType(m.Groups[1].Value)})";
+        // наши собственные сообщения (FxJsonConverter) уже по-русски; путь System.Text.Json дописывает сам
+        int cut = msg.IndexOf(" Path:", StringComparison.Ordinal);
+        return cut > 0 ? msg[..cut] : msg;
+    }
+
+    static string ShortType(string t)
+    {
+        int i = t.LastIndexOf('.');
+        string s = i >= 0 ? t[(i + 1)..] : t;
+        return s switch
+        {
+            "Fx" => "число",
+            "String" => "строку",
+            "Boolean" => "да/нет",
+            "Int32" => "целое число",
+            "St" => "пометку: решено, история, прикидка, вывод, толкование, открыто, допущение",
+            _ => s,
+        };
+    }
+}
+
+/// <summary>Fx из числа JSON: точно, не больше трёх знаков после запятой.</summary>
+public sealed class FxJsonConverter : JsonConverter<Fx>
+{
+    public override Fx Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.Number)
+            throw new JsonException("ждали число");
+        if (!reader.TryGetDecimal(out decimal d))
+            throw new JsonException("число вне границ");
+        try { return Fx.FromDecimal(d); }
+        catch (FormatException e) { throw new JsonException(e.Message); }
+    }
+
+    public override void Write(Utf8JsonWriter writer, Fx value, JsonSerializerOptions options) =>
+        writer.WriteNumberValue(value.ToDecimal());
+}
+
+/// <summary>Обходит таблицы и проставляет каждому числу путь («people.hunger.loss_awake») и этап.</summary>
+public static class EntryIndex
+{
+    public static string JsonName(string clrName) => JsonNamingPolicy.SnakeCaseLower.ConvertName(clrName);
+
+    public static List<Entry> Build(BalanceData data) => Build(data, "");
+
+    /// <summary>Индекс для любого корня с числами (стенд берёт его для своих допущений).</summary>
+    public static List<Entry> Build(object root, string prefix)
+    {
+        var list = new List<Entry>();
+        WalkObject(root, prefix, null, list);
+        return list;
+    }
+
+    static void WalkObject(object obj, string path, string? stage, List<Entry> list)
+    {
+        var type = obj.GetType();
+        if (type.GetProperty("Stage")?.GetValue(obj) is string own) stage = own;
+        foreach (var prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (prop.GetIndexParameters().Length > 0) continue;
+            if (prop.IsDefined(typeof(JsonIgnoreAttribute))) continue;
+            if (!prop.CanWrite) continue; // вычисляемые свойства не данные
+            object? value = prop.GetValue(obj);
+            if (value is null) continue;
+            string sub = path.Length == 0 ? JsonName(prop.Name) : path + "." + JsonName(prop.Name);
+            Visit(value, sub, stage, list);
+        }
+    }
+
+    static void Visit(object value, string path, string? stage, List<Entry> list)
+    {
+        switch (value)
+        {
+            case string or Fx or bool or int or long or Enum:
+                return;
+            case Entry e:
+                e.Path = path;
+                e.EffectiveStage = e.Stage ?? stage ?? "";
+                list.Add(e);
+                return;
+            case IDictionary dict:
+                foreach (string key in dict.Keys.Cast<object>().Select(k => k.ToString()!).Order(StringComparer.Ordinal))
+                {
+                    object? v = dict[key];
+                    if (v is not null) Visit(v, path + "." + key, stage, list);
+                }
+                return;
+            case IEnumerable seq:
+                int i = 0;
+                foreach (object? item in seq)
+                {
+                    if (item is not null) Visit(item, path + "." + (KeyOf(item) ?? i.ToString()), stage, list);
+                    i++;
+                }
+                return;
+            default:
+                if (value.GetType().Namespace?.StartsWith("Votchina", StringComparison.Ordinal) == true)
+                    WalkObject(value, path, stage, list);
+                return;
+        }
+    }
+
+    static string? KeyOf(object item)
+    {
+        foreach (string name in new[] { "Id", "Building", "Role", "Good" })
+            if (item.GetType().GetProperty(name)?.GetValue(item) is string s) return s;
+        return null;
+    }
+}

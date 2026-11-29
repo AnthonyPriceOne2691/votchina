@@ -1,0 +1,17 @@
+#!/bin/bash
+# Гейт коммита: личных путей в коммите нет; сборка, тесты и слой 0 зелёные.
+set -u
+root="$(git rev-parse --show-toplevel)"
+# Репозиторий публичный: личные пути (папка пользователя, временные папки сессий) в коммит не идут.
+bad=""
+while IFS= read -r -d '' f; do
+  if git show ":$f" 2>/dev/null | grep -q -I -E '/Users/[A-Za-z]|-Users-[A-Za-z]'; then
+    bad="$bad
+  $f"
+  fi
+done < <(git diff --cached --name-only -z --diff-filter=ACM)
+if [ -n "$bad" ]; then
+  echo "В коммите личные пути (/Users/…): замени на <корень проекта> или <временная папка сессии>:$bad" >&2
+  exit 1
+fi
+exec "$root/stand.sh" check

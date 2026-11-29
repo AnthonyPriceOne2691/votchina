@@ -1,0 +1,29 @@
+{
+  "claims": [
+    { "id": "7.3-summer", "ref": "механика 7.3", "text": "летом взрослый тратит 80–94 сытости в сутки", "metric": "need.fullness_day.summer", "stage": "2", "lo": 80, "hi": 94, "tol_pct": 3 },
+    { "id": "7.3-winter", "ref": "механика 7.3", "text": "зимой ×1,3 — 104–116 сытости", "metric": "need.fullness_day.winter", "stage": "3", "lo": 104, "hi": 116, "tol_pct": 3 },
+    { "id": "7.3-measures-summer", "ref": "механика 7.3", "text": "летом 0,4–0,47 меры хлеба в сутки", "metric": "need.food_day.summer", "stage": "2", "lo": 0.4, "hi": 0.47, "tol_pct": 3 },
+    { "id": "7.3-measures-winter", "ref": "механика 7.3", "text": "зимой 0,52–0,58 меры", "metric": "need.food_day.winter", "stage": "3", "lo": 0.52, "hi": 0.58, "tol_pct": 3 },
+    { "id": "7.3-city-summer", "ref": "механика 7.3", "text": "город в 100 жителей ест около 45 мер в сутки летом", "metric": "need.city100.food_day.summer", "stage": "2", "lo": 45, "hi": 45, "tol_pct": 5 },
+    { "id": "7.3-city-winter", "ref": "механика 7.3", "text": "и 55 зимой", "metric": "need.city100.food_day.winter", "stage": "3", "lo": 55, "hi": 55, "tol_pct": 5 },
+    { "id": "5-bread-16", "ref": "механика §5", "text": "на летней карте семерым 50 мер хлеба хватает примерно на 16 суток", "metric": "start.bread_days.summer", "stage": "2", "lo": 16, "hi": 16, "tol_pct": 10 },
+    { "id": "5-first-bread", "ref": "механика §5", "text": "первый свой хлеб — к 10–11-м суткам", "metric": "start.first_bread_days.summer", "stage": "2", "lo": 10, "hi": 11, "tol_pct": 10, "note": "29.11 старт А: первый человек приходит на 3–4-е сутки (механика §6.4); расчёт — лучший случай, гумно первым; если первыми рыбаки — 11–12 суток (§5)" },
+    { "id": "11-plot-20", "ref": "механика §11", "text": "в среднем клин даёт около 20 мер за цикл", "metric": "field.net_per_plot", "stage": "2", "lo": 20, "hi": 20, "tol_pct": 5 },
+    { "id": "11-plot-day", "ref": "механика §11", "text": "летом 3,3 меры с клина в сутки", "metric": "field.grain_per_plot_day.summer", "stage": "2", "lo": 3.3, "hi": 3.3, "tol_pct": 10 },
+    { "id": "11-plots-bread-only", "ref": "механика §11", "text": "100 жителям, если есть один хлеб, летом нужно около 9–10 клиньев", "metric": "city.bread_only.100.summer.plots", "stage": "2", "lo": 9, "hi": 10, "tol_pct": 10, "note": "до 29.11 в механике было «около 14» — устарело, владелец велел поправить документ" },
+    { "id": "11-plowman", "ref": "механика §11", "text": "пахарь летом ведёт 4–5 клиньев", "metric": "field.plots_per_plowman.summer", "stage": "2", "lo": 4, "hi": 5, "tol_pct": 10, "note": "в расчёте нет ходьбы и носки снопов — их чисел нет" },
+    { "id": "12-bakers", "ref": "механика §12", "text": "100 жителям летом — 2 хлебника", "metric": "city.bread_only.100.summer.bakers", "stage": "2", "lo": 2, "hi": 2, "tol_pct": 10 },
+    { "id": "12-millers", "ref": "механика §12", "text": "и 2 мукомола", "metric": "city.bread_only.100.summer.millers", "stage": "2", "lo": 2, "hi": 2, "tol_pct": 10 },
+    { "id": "12-plowmen", "ref": "механика §12", "text": "и 2–3 пахаря на 9–10 клиньях", "metric": "city.bread_only.100.summer.plowmen", "stage": "2", "lo": 2, "hi": 3, "tol_pct": 10, "note": "в расчёте нет ходьбы пахаря" },
+    { "id": "12-cattle-meat", "ref": "механика §12", "text": "из 3 мер зерна выходит 4 меры мяса — 4,8 по сытности хлеба", "metric": "cattle.meat_eq", "stage": "3", "lo": 4.8, "hi": 4.8, "tol_pct": 2 },
+    { "id": "12-cattle-bread", "ref": "механика §12", "text": "а хлебом — 4,5 меры", "metric": "cattle.bread_eq", "stage": "3", "lo": 4.5, "hi": 4.5, "tol_pct": 2 },
+    { "id": "8.4-healer", "ref": "механика 8.4", "text": "за рабочий день лечец лечит до 8 человек", "metric": "healer.treats_per_day.summer", "stage": "2", "lo": 8, "hi": 8, "tol_pct": 10 },
+    { "id": "8.9-worst", "ref": "механика 8.9", "text": "зимой в холодных тесных избах и впроголодь — до 6 человек из 100 в сутки", "metric": "disease.worst_pct.winter", "stage": "3", "lo": 6, "hi": 6, "tol_pct": 5 },
+    { "id": "13.4-speed", "ref": "механика 13.4", "text": "около 10,5 клетки в игровой час по полю", "metric": "walk.cells_per_hour", "stage": "1", "lo": 10.5, "hi": 10.5, "tol_pct": 2 },
+    { "id": "13.4-road", "ref": "механика 13.4", "text": "20 клеток по дороге — около 1,2 часа", "metric": "walk.road_20_hours", "stage": "1", "lo": 1.2, "hi": 1.2, "tol_pct": 5 },
+    { "id": "1-day", "ref": "механика §1", "text": "сутки — 6 минут на ×1", "metric": "day.real_minutes", "stage": "0б", "lo": 6, "hi": 6, "tol_pct": 1 },
+    { "id": "10-pantry", "ref": "механика §10", "text": "кладовая избы: еда на 3 суток жильцов — 4–6 мер", "metric": "pantry.food.summer", "stage": "2", "lo": 4, "hi": 6, "tol_pct": 10 },
+    { "id": "10-pantry-winter", "ref": "механика §10", "text": "то же зимой — 4–6 мер", "metric": "pantry.food.winter", "stage": "3", "lo": 4, "hi": 6, "tol_pct": 10 },
+    { "id": "10-firewood", "ref": "механика §10", "text": "зимой дрова в кладовой на 3 суток — 2 вязанки", "metric": "pantry.firewood.winter", "stage": "3", "lo": 2, "hi": 2, "tol_pct": 10 }
+  ]
+}

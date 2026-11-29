@@ -1,0 +1,20 @@
+# Форма кода «Вотчины». Пороги — числа, меняет сессия-судья (CLAUDE.md, «Пороги стенда»).
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+
+[*.cs]
+indent_style = space
+indent_size = 4
+
+# Сложность метода: цикломатическая сложность не больше порога из CodeMetricsConfig.txt.
+dotnet_diagnostic.CA1502.severity = warning
+# Связность класса: порог анализатора по умолчанию — строки CA1506 в CodeMetricsConfig.txt нет (судья 29.11).
+dotnet_diagnostic.CA1506.severity = warning
+
+[tests/**/*.cs]
+# Имена тестов читаются как фразы: подчёркивания разрешены только здесь.
+dotnet_diagnostic.CA1707.severity = none

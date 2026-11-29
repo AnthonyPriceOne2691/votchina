@@ -1,0 +1,49 @@
+{
+  "nature": {
+    "stage": "2",
+    "ref": "механика §4",
+    "field_growth": { "name": "рост полей", "spring": 0.6, "summer": 1, "autumn": 0.4, "winter": 0, "unit": "×", "st": "прикидка", "note": "зимой поля не растут" },
+    "fish": { "name": "улов", "spring": 1.3, "summer": 1, "autumn": 1, "winter": 0.5, "unit": "×", "st": "прикидка", "note": "весной нерест, зимой подлёдный лов; осенью не указано — ×1, толкование" },
+    "game": { "name": "охота", "spring": 1, "summer": 1, "autumn": 1.2, "winter": 1, "unit": "×", "st": "прикидка", "note": "весной и летом не указано, зимой «охота по следу» — ×1, толкование" },
+    "forage": { "name": "ягоды и грибы", "spring": 0, "summer": 1, "autumn": 1, "winter": 0, "unit": "×", "st": "прикидка", "ref": "механика §4, §12", "note": "«мера за 2 часа летом и осенью»; весной — 0, толкование" },
+    "garden": { "name": "огород", "spring": 0.5, "summer": 1, "autumn": 1, "winter": 0, "unit": "×", "st": "прикидка", "ref": "механика §12" },
+    "honey": { "name": "мёд и воск", "spring": 0.5, "summer": 1, "autumn": 1, "winter": 0, "unit": "×", "st": "прикидка", "stage": "4" },
+    "furs": { "name": "пушнина", "spring": 0.5, "summer": 0, "autumn": 1, "winter": 2, "unit": "×", "st": "прикидка", "stage": "4" },
+    "herbs": { "name": "сбор трав лечцом", "spring": 1, "summer": 1, "autumn": 1, "winter": 0, "unit": "×", "st": "прикидка", "ref": "механика §8.5", "note": "зимой только запас и травы у гостей" }
+  },
+  "garden_set": {
+    "name": "набор огорода по сезону карты",
+    "spring": ["onion", "turnip"],
+    "summer": ["turnip", "cabbage", "onion", "peas"],
+    "autumn": ["cabbage", "turnip"],
+    "winter": [],
+    "st": "решено",
+    "stage": "2",
+    "ref": "механика §12; решение 29.11 «овощи набором»"
+  },
+  "people": {
+    "stage": "2",
+    "ref": "механика §4",
+    "fullness_loss": { "name": "убыль сытости", "spring": 1, "summer": 1, "autumn": 1.1, "winter": 1.3, "unit": "×", "st": "прикидка" },
+    "disease_base": { "name": "болезни, база в сутки", "spring": 0.6, "summer": 0.3, "autumn": 0.6, "winter": 1, "unit": "%/сутки", "st": "прикидка" },
+    "firewood_per_house": { "name": "дрова на избу", "spring": 0, "summer": 0, "autumn": 0, "winter": 0.6, "unit": "вязанка/сутки", "st": "прикидка", "stage": "3", "note": "только зимой — решено 29.11; 0,6 — прикидка" }
+  },
+  "roads": {
+    "stage": "1",
+    "ref": "механика §4, §13.4",
+    "dirt": { "name": "земляная дорога", "spring": 0.7, "summer": 1, "autumn": 0.8, "winter": 1, "unit": "×", "st": "прикидка", "note": "распутица весной и осенью" },
+    "paved": { "name": "мостовая", "spring": 1, "summer": 1, "autumn": 1, "winter": 1, "unit": "×", "st": "прикидка", "stage": "3" },
+    "offroad": { "name": "вне дорог", "spring": 1, "summer": 1, "autumn": 1, "winter": 0.9, "unit": "×", "st": "прикидка", "note": "зимой снег" },
+    "river_ice": { "name": "лёд реки к дороге", "spring": 0, "summer": 0, "autumn": 0, "winter": 1.3, "unit": "×", "st": "прикидка", "stage": "3", "note": "0 — по реке не пройти" }
+  },
+  "guests": {
+    "stage": "4",
+    "ref": "механика §4, §15",
+    "freq": { "name": "гости приезжают", "spring": 0.7, "summer": 1, "autumn": 1.3, "winter": 1, "unit": "×", "st": "прикидка", "note": "летом по реке, осенью торг, зимой на санях" }
+  },
+  "beasts": {
+    "stage": "5",
+    "ref": "механика §4, §17",
+    "freq": { "name": "опасные звери приходят", "spring": 0.7, "summer": 0.5, "autumn": 0.8, "winter": 2.5, "unit": "×", "st": "прикидка", "note": "зимой чаще — решено 29.11" }
+  }
+}

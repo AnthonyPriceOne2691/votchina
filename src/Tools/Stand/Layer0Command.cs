@@ -1,0 +1,143 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using Votchina.Core;
+using Votchina.Core.Balance;
+
+namespace Votchina.Tools.Stand;
+
+public sealed record Layer0Result(List<Finding> Findings, Paper? Paper, string TablesHash, double Seconds, string Coverage = "", string ThresholdsLine = "")
+{
+    public IEnumerable<Finding> Gate(string stage) => Findings.Where(x => x.UpTo(stage));
+    /// <summary>Красный стенд: таблицы сломаны (А1–А4) или порядок данных нарушен на ближайших этапах (А5, А7).</summary>
+    public bool DataBroken => Findings.Any(x => x.Verdict == Verdict.Miss &&
+        (x.Check is "А1" or "А2" or "А3" or "А4" || (x.Check is "А5" or "А7" && x.UpTo(Report.GateStage))));
+}
+
+/// <summary>Слой 0 стенда: сверка таблиц и бумажная модель. Секунды, без запуска ядра.</summary>
+public static class Layer0
+{
+    public static Layer0Result Run(string root) =>
+        Run(name => File.ReadAllText(Path.Combine(root, "balance", name + ".json")),
+            name => File.ReadAllText(Path.Combine(root, "stand", name + ".json")),
+            name => File.Exists(Path.Combine(root, "docs", name)) ? File.ReadAllLines(Path.Combine(root, "docs", name)) : null);
+
+    /// <summary>Тесты подменяют чтение файлов и подсаживают ошибки. Без readDoc сверка слов в документах не идёт.</summary>
+    public static Layer0Result Run(Func<string, string> readBalance, Func<string, string> readStand, Func<string, string[]?>? readDoc = null)
+    {
+        var sw = Stopwatch.StartNew();
+        var findings = new List<Finding>();
+        var load = BalanceLoader.Load(readBalance);
+        foreach (var e in load.Errors)
+            findings.Add(new("А1", $"А1:{e.File}", Verdict.Miss, "0а", $"{e.File}: не по схеме",
+                $"{e.Path}{(e.Line is { } l ? $", строка {l}" : "")}: {e.Text}"));
+        var (sd, sdErrors) = StandDataLoader.Load(readStand);
+        foreach (var e in sdErrors)
+            findings.Add(new("А1", $"А1:stand/{e.File}", Verdict.Miss, "0а", $"stand/{e.File}: не по схеме",
+                $"{e.Path}{(e.Line is { } l ? $", строка {l}" : "")}: {e.Text}"));
+
+        Paper? paper = null;
+        if (load.Data is { } b)
+        {
+            if (load.Errors.Count == 0)
+                findings.Add(new("А1", "А1", Verdict.Ok, "0а", "таблицы по схеме", $"{BalanceLoader.Files.Length} файлов, чисел {b.Entries.Count}"));
+            findings.AddRange(DataChecks.Run(b));
+            findings.AddRange(ChainChecks.Run(b));
+            findings.AddRange(ConsistencyChecks.Run(b, SafeRead(readStand), readDoc));
+            Steps.Run(findings, "К", "таблицы в документах", () => findings.AddRange(DocChecks.Run(b, readDoc)));
+            if (sd is not null && Structural(findings))
+                findings.Add(new("Т0", "Т0:skipped", Verdict.Miss, "0а", "бумажная модель не считалась",
+                    "таблицы сломаны (А1–А4, неизвестный этап А5 или сбой проверок А и Б): сначала починить их"));
+            else if (sd is not null)
+                paper = PaperAndBands(b, sd, findings);
+        }
+
+        findings = findings
+            .OrderBy(x => Stages.IsKnown(x.Stage) ? Stages.Index(x.Stage) : -1)
+            .ThenBy(x => x.Check, StringComparer.Ordinal)
+            .ThenBy(x => x.Key, StringComparer.Ordinal)
+            .ToList();
+        sw.Stop();
+        string coverage = load.Data is { } d
+            ? $"таблиц {BalanceLoader.Files.Length}, чисел {d.Entries.Count}, товаров {d.Goods.Goods.Length}, ролей {d.Roles.Roles.Length}, построек {d.Buildings.Buildings.Length}" +
+              (sd is null ? "" : $"; ориентиров {sd.Targets.Targets.Length}, выводов документов {sd.Claims.Claims.Length}") +
+              (paper is null ? "" : $"; метрик {paper.Metrics.Count}") +
+              Info(findings, "К3", "слова в документах") + Info(findings, "К4", "таблицы в документах")
+            : "таблицы не загрузились";
+        return new(findings, paper, Hash(readBalance), sw.Elapsed.TotalSeconds, coverage);
+    }
+
+    /// <summary>Таблицы сломаны так, что считать по ним нельзя: схема и ссылки (А1–А4), неизвестный этап, сбой проверок А и Б.</summary>
+    static bool Structural(List<Finding> findings) => findings.Any(x => x.Verdict == Verdict.Miss &&
+        (x.Check is "А1" or "А2" or "А3" or "А4" || x.Key.StartsWith("А5:unknown", StringComparison.Ordinal)
+         || x.Key.StartsWith("Т0:А:", StringComparison.Ordinal) || x.Key.StartsWith("Т0:Б:", StringComparison.Ordinal)));
+
+    /// <summary>Бумажная модель и суд по ней; сбой любого шага — находка Т0, а не падение стенда.</summary>
+    static Paper? PaperAndBands(BalanceData b, StandData sd, List<Finding> findings)
+    {
+        Paper? paper = null;
+        Steps.Run(findings, "Т", "бумажная модель", () => paper = Paper.Compute(b, sd.Assumptions));
+        if (paper is { } p)
+        {
+            findings.AddRange(p.Findings);
+            Steps.Run(findings, "С", "старт", () => findings.AddRange(StartChecks.Run(b, p)));
+            Steps.Run(findings, "О", "ориентиры", () => findings.AddRange(BandChecks.Targets(sd.Targets, p)));
+            Steps.Run(findings, "В", "выводы", () => findings.AddRange(BandChecks.Claims(sd.Claims, p)));
+        }
+        Accept(findings, sd.Accepted);
+        return paper;
+    }
+
+    /// <summary>Счёт справочной находки в строку «проверено» («Контур»: сводка пишет, сколько проверено).</summary>
+    static string Info(List<Finding> findings, string key, string label) =>
+        findings.FirstOrDefault(x => x.Key == key && x.Verdict == Verdict.Info) is { } i ? $"; {label}: {i.Text}" : "";
+
+    static Func<string, string?> SafeRead(Func<string, string> read) => name =>
+    {
+        try { return read(name); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    };
+
+    static void Accept(List<Finding> findings, AcceptedFile accepted)
+    {
+        // Повтор ключа в файле владельца — не падение стенда, а находка.
+        foreach (var dup in accepted.Accepted.GroupBy(a => a.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
+            findings.Add(new("А2", $"А2:accepted-dup:{dup.Key}", Verdict.Edge, "0а", $"stand/accepted.json: ключ {dup.Key} записан {dup.Count()} раза", "оставить одну запись"));
+        var keys = accepted.Accepted.GroupBy(a => a.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        for (int i = 0; i < findings.Count; i++)
+            if (keys.TryGetValue(findings[i].Key, out var a) && findings[i].Verdict is Verdict.Miss or Verdict.Edge or Verdict.NoNumber)
+                findings[i] = findings[i] with { Verdict = Verdict.Accepted, Text = $"{findings[i].Text}. Принято {a.Date}: {a.Why}" };
+    }
+
+    /// <summary>Отпечаток таблиц: первые 8 знаков SHA-256 по всем balance/*.json.</summary>
+    public static string Hash(Func<string, string> readBalance)
+    {
+        var sb = new StringBuilder();
+        foreach (string name in BalanceLoader.Files)
+        {
+            string text;
+            try { text = readBalance(name); }
+            catch (IOException) { text = ""; }
+            sb.Append(name).Append('\n').Append(text.Replace("\r\n", "\n", StringComparison.Ordinal)).Append('\n');
+        }
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..8];
+    }
+}
+
+public static class Layer0Command
+{
+    public static int Run(string root, bool quiet)
+    {
+        Report.Clear(root); // старый отчёт не должен пережить упавший прогон
+        var res = Layer0.Run(root) with { ThresholdsLine = Thresholds.Status(root) };
+        var paths = Report.Write(root, res);
+        Console.WriteLine(Report.Digest(res));
+        if (!quiet)
+        {
+            Console.WriteLine();
+            foreach (string p in paths) Console.WriteLine("отчёт: " + Path.GetRelativePath(root, p));
+        }
+        return res.DataBroken ? 1 : 0;
+    }
+}

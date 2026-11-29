@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Тесты Core и стенда на своём прогонщике (решено 29.11): без пакетов из сети. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Votchina.Tests</AssemblyName>
+    <RootNamespace>Votchina.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Core\Core.csproj" />
+    <ProjectReference Include="..\..\src\Tools\Tools.csproj" />
+  </ItemGroup>
+</Project>

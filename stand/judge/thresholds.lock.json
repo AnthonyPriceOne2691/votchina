@@ -1,0 +1,13 @@
+{
+  "date": "29.11.2026 21:39",
+  "decision": "stand/judge/decisions/2026-11-29-первый-хлеб-после-старта-а.md",
+  "files": {
+    "stand/targets.json": "1cafc336",
+    "stand/claims.json": "eda4f3e7",
+    "stand/assumptions.json": "85c4f46e",
+    "stand/accepted.json": "5352caf3",
+    "stand/code_form.json": "2a3206cf",
+    "CodeMetricsConfig.txt": "b2070df1",
+    ".editorconfig": "4a9dbb86"
+  }
+}
