@@ -86,6 +86,17 @@ public static class PriceTests
             "голова скота в десять раз дороже — воз дров против неё вчетверо дешевле, чем у Правды");
     }
 
+    [Test("решение судьи 29.11: Д10 без пар молчал")]
+    public static void D10_without_pairs_is_no_number()
+    {
+        var r = Run("trade", root =>
+        {
+            root["guests_buy"]!["goods"] = new JsonArray();
+            root["guests_buy"]!["food_surplus"] = false;
+        });
+        Assert.Equal(Verdict.NoNumber, r.Findings.FirstOrDefault(f => f.Key == "Д10")?.Verdict, "гостям нечего продать — «нет числа», а не тишина и не «в норме»");
+    }
+
     [Probe("Д10")]
     [Test("15.1")]
     public static void D10_catches_a_money_pump()
