@@ -380,4 +380,34 @@ public static class MapHonestyTests
             Assert.True(Line(m, Honesty.GameForest).Ok, at);
         }
     }
+
+    [Test("3.4")]
+    public static void Repair_heals_90_maps_broken_on_many_lines()
+    {
+        // Подсадка «сломана по многим строкам» на 30 зёрнах каждого размера: лес в радиусе стал лугом, предметов нет,
+        // пашня слабая, рыбы нет. До 30.11 трём картам из 90 не хватало леса для дичи (64/2, 64/11, 128/26).
+        int r = Data.Map.Honest.Radius.Value.Whole32;
+        long lo = Data.Map.Land.Fertility.LoValue.Raw;
+        var misses = new List<string>();
+        foreach (int size in MapTests.Sizes(Data))
+            for (ulong seed = 1; seed <= 30; seed++)
+            {
+                var m = MapGen.Generate(Data, seed, size, MapTests.North).Map;
+                for (int i = 0; i < m.Cells; i++)
+                {
+                    if (MapData.Dist2(i % size, i / size, m.StartX, m.StartY) > r * r) continue;
+                    m.ItemLayer[i] = 0;
+                    if (m.LandLayer[i] == (byte)Land.Arable) m.Fertility[i] = (short)lo;
+                    if (m.LandLayer[i] != (byte)Land.Forest) continue;
+                    m.LandLayer[i] = (byte)Land.Meadow;
+                    m.TreeLayer[i] = 0;
+                    m.Growth[i] = 0;
+                }
+                foreach (var w in m.Waters) w.Fish = Fx.Zero;
+                MapRepair.Repair(m, Data, MapTests.North, seed);
+                var h = Honesty.Check(m, Data);
+                if (!h.Ok) misses.Add($"карта {size}, зерно {seed}: {h.Misses}");
+            }
+        Assert.True(misses.Count == 0, "после починки нечестны: " + string.Join("; ", misses));
+    }
 }
