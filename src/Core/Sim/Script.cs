@@ -45,6 +45,9 @@ public static class CommandScript
         return new ScriptResult(lines, g.W.Tick, g.Hash());
     }
 
+    /// <summary>Не больше стольких суток за один wait: иначе файл команд мог бы повесить прогон (проверка ядра 30.11).</summary>
+    const long MaxWaitDays = 1000;
+
     static long WaitTicks(Game g, string s, int line)
     {
         long mult = 1;
@@ -52,6 +55,8 @@ public static class CommandScript
         else if (s.EndsWith('d')) { mult = g.Clock.DayTicks; s = s[..^1]; }
         if (!long.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out long n))
             throw new FormatException($"строка {line}: wait <число>[h|d], а не «{s}»");
-        return checked(n * mult);
+        long max = MaxWaitDays * g.Clock.DayTicks;
+        if (n > max / mult) throw new FormatException($"строка {line}: wait — не больше {MaxWaitDays} суток за раз");
+        return n * mult;
     }
 }

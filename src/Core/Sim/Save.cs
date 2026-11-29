@@ -81,8 +81,18 @@ internal static partial class SaveIO
         catch (JsonException e) { throw new SaveException($"сохранение испорчено: {BalanceLoader.Translate(e.Message)} (путь {e.Path})"); }
         if (file.Head.Tables != b.Fingerprint && !otherTables)
             throw new SaveException($"сохранение сделано на других таблицах баланса ({file.Head.Tables}, сейчас {b.Fingerprint})");
-        var g = FromDto(b, file.State);
-        StatsFromDto(g, file.Stats);
+        Game g;
+        try
+        {
+            g = FromDto(b, file.State);
+            StatsFromDto(g, file.Stats);
+        }
+        catch (Exception e) when (e is ArgumentException or KeyNotFoundException or IndexOutOfRangeException or OverflowException
+                                      or InvalidOperationException or FormatException)
+        {
+            // порча файла — отказ с текстом, а не падение кода (проверка ядра 30.11)
+            throw new SaveException($"сохранение испорчено: {e.Message}");
+        }
         string hash = Hash(g);
         if (hash != file.Head.Hash)
             throw new SaveException($"после загрузки хэш {hash}, а в шапке {file.Head.Hash}: сохранение испорчено или схема разошлась");
@@ -216,15 +226,44 @@ internal static partial class SaveIO
         foreach (var x in list) into[RowOf(g, x.Good), (int)x.Why] = x.Amount.Raw;
     }
 
+    /// <summary>
+    /// Учёт для книги в хэш не входит, поэтому сверяется здесь: закон 1 на начало загрузки — начало часа плюс движения часа
+    /// равно запасу, по каждому товару и по кунам; причина и знак движения сходятся. Иначе — порча файла.
+    /// </summary>
     static void StatsFromDto(Game g, StatsDto s)
     {
+        var seen = new HashSet<int>();
         foreach (var f in s.Settlements)
         {
+            if (f.Settlement < 1 || f.Settlement > g.W.Settlements.Count || !seen.Add(f.Settlement))
+                throw new SaveException($"учёт поселения {f.Settlement}: такого поселения нет или учёт записан дважды");
             var flows = g.Settlement(f.Settlement).Flows;
             foreach (var (name, v) in f.HourStart) flows.HourStart[RowOf(g, name)] = v.Raw;
             FlowsFromDto(g, f.Hour, flows.Hour);
             FlowsFromDto(g, f.Day, flows.Day);
             FlowsFromDto(g, f.Yesterday, flows.Yesterday);
+            CheckHour(g, g.Settlement(f.Settlement));
+        }
+        if (seen.Count != g.W.Settlements.Count) throw new SaveException("учёт есть не у всех поселений");
+    }
+
+    static void CheckHour(Game g, Settlement st)
+    {
+        var f = st.Flows;
+        for (int row = 0; row <= f.Goods; row++)
+        {
+            long net = 0;
+            for (int w = 1; w <= Whys.Count; w++)
+            {
+                long v = f.Hour[row, w];
+                int sign = ((Why)w).Sign();
+                if (v != 0 && sign != 0 && Math.Sign(v) != sign)
+                    throw new SaveException($"учёт поселения {st.Id}, {RowName(g, row)}: «{((Why)w).Ru()}» с обратным знаком");
+                net = checked(net + v);
+            }
+            long now = row < f.Goods ? Ledger.Total(g, st.Id, row) : st.Kuna.Raw;
+            if (checked(f.HourStart[row] + net) != now)
+                throw new SaveException($"учёт поселения {st.Id}, {RowName(g, row)}: начало часа {new Fx(f.HourStart[row])} и движения {new Fx(net)} не дают запас {new Fx(now)}");
         }
     }
 }

@@ -129,11 +129,15 @@ public sealed partial class Game
         return Outcome.Done($"стройка №{c.Id} снята", bl.Id);
     }
 
+    /// <summary>Чит берёт не больше стольких единиц за раз: дальше учёт в тысячных переполнился бы (проверка ядра 30.11).</summary>
+    const long CheatMax = 1_000_000;
+
     Outcome Cheat(int settlement, string goodId, Fx amount, bool give)
     {
         int good = Good(goodId);
         if (good < 0) return Outcome.No("unknown_good", $"нет такого товара «{goodId}»");
         if (amount.Raw <= 0) return Outcome.No("bad_amount", "сколько — больше нуля");
+        if (amount > Fx.Of(CheatMax)) return Outcome.No("too_much", $"чит — не больше {Ru.Num(CheatMax)} за раз");
         var store = W.Buildings.Find(x => x.Settlement == settlement && x.Built && x.Stock is not null);
         if (store is null) return Outcome.No("no_store", "нет амбара");
         string name = B.Goods.Goods[good].Name;

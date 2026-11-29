@@ -45,6 +45,11 @@ public static class CoreFormTests
         Assert.Contains("Stopwatch", Only(typeof(Planted.UsesStopwatch)), "Stopwatch");
         Assert.Contains("Monitor", Only(typeof(Planted.UsesLock)), "lock");
         Assert.Contains("GetHashCode", Only(typeof(Planted.UsesStringHash)), "string.GetHashCode");
+        Assert.Contains("RandomNumberGenerator", Only(typeof(Planted.UsesCryptoRandom)), "RandomNumberGenerator.GetInt32");
+        Assert.Contains("GetHashCode", Only(typeof(Planted.UsesComparerHash)), "StringComparer.Ordinal.GetHashCode");
+        Assert.Contains("GetHashCode", Only(typeof(Planted.UsesRuntimeHash)), "RuntimeHelpers.GetHashCode");
+        Assert.Contains("ThreadPool", Only(typeof(Planted.UsesThreadPool)), "ThreadPool.QueueUserWorkItem");
+        Assert.Contains("Environment", Only(typeof(Planted.UsesEnvironment)), "Environment.ProcessorCount");
     }
 
     [Test("разведка 03, приложение В")]
@@ -149,10 +154,12 @@ public static class CodeScan
         foreach (var local in body.LocalVariables)
             if (IsFloat(local.LocalType)) found.Add($"{where}: дробное — локальная {local.LocalType.Name}");
         byte[]? il = body.GetILAsByteArray();
-        if (il is not null) ScanIl(t, m, il, where, found);
+        if (il is not null)
+            ScanIl(t, m, il, where, found, generated: m.IsDefined(typeof(CompilerGeneratedAttribute), false),
+                machine: t.IsDefined(typeof(CompilerGeneratedAttribute), false));
     }
 
-    static void ScanIl(Type t, MethodBase m, byte[] il, string where, List<string> found)
+    static void ScanIl(Type t, MethodBase m, byte[] il, string where, List<string> found, bool generated, bool machine)
     {
         var typeArgs = t.IsGenericType ? t.GetGenericArguments() : null;
         var methodArgs = m.IsGenericMethod ? m.GetGenericArguments() : null;
@@ -166,12 +173,12 @@ public static class CodeScan
                 || name is "conv.r.un" or "ckfinite")
                 found.Add($"{where}: дробное — команда {name}");
             if (op.OperandType is OperandType.InlineMethod or OperandType.InlineField or OperandType.InlineType or OperandType.InlineTok)
-                CheckToken(m.Module, BitConverter.ToInt32(il, i), typeArgs, methodArgs, where, found);
+                CheckToken(m.Module, BitConverter.ToInt32(il, i), typeArgs, methodArgs, where, found, generated, machine);
             i += OperandSize(op.OperandType, il, i);
         }
     }
 
-    static void CheckToken(Module module, int token, Type[]? typeArgs, Type[]? methodArgs, string where, List<string> found)
+    static void CheckToken(Module module, int token, Type[]? typeArgs, Type[]? methodArgs, string where, List<string> found, bool generated, bool machine)
     {
         MemberInfo? member;
         try { member = module.ResolveMember(token, typeArgs, methodArgs); }
@@ -179,7 +186,11 @@ public static class CodeScan
         switch (member)
         {
             case MethodBase mb:
+                // итератор (yield) — машина состояний компилятора — спрашивает номер потока; на ход игры это не влияет
+                if (machine && mb.DeclaringType == typeof(Environment) && mb.Name == "get_CurrentManagedThreadId") break;
                 CheckOwner(mb.DeclaringType, mb.Name, where, found);
+                // хэш процесса меняется от запуска к запуску; записи (record) зовут его в сгенерированных методах — их не считаем
+                if (mb.Name == "GetHashCode" && !generated) found.Add($"{where}: запрещено — GetHashCode ({Name(mb.DeclaringType)})");
                 if (mb is MethodInfo mi && IsFloat(mi.ReturnType)) found.Add($"{where}: дробное — вызов {Name(mb.DeclaringType)}.{mb.Name}");
                 else if (mb.GetParameters().Any(p => IsFloat(p.ParameterType))) found.Add($"{where}: дробное — вызов {Name(mb.DeclaringType)}.{mb.Name}");
                 break;
@@ -198,9 +209,20 @@ public static class CodeScan
     {
         if (owner is null) return;
         string full = owner.IsGenericType ? owner.GetGenericTypeDefinition().FullName ?? "" : owner.FullName ?? "";
-        if (BannedTypes.Contains(full)) found.Add($"{where}: запрещено — {full}");
+        string ns = owner.Namespace ?? "";
+        if (BannedTypes.Contains(full) || BannedByClass(ns, owner.Name)) found.Add($"{where}: запрещено — {full}");
         else if (member.Length > 0 && BannedMembers.Contains($"{full}.{member}")) found.Add($"{where}: запрещено — {full}.{member}");
     }
+
+    /// <summary>
+    /// Запреты классами, а не списком (проверка ядра 30.11: список пропустил 4 из 5): всё про потоки, всякий генератор
+    /// «Random», переменные среды и часы процесса, диагностика (кроме атрибутов анализа).
+    /// </summary>
+    static bool BannedByClass(string ns, string name) =>
+        ns == "System.Threading" || ns.StartsWith("System.Threading.", StringComparison.Ordinal)
+        || name.Contains("Random", StringComparison.Ordinal)
+        || (ns == "System" && name == "Environment")
+        || ((ns == "System.Diagnostics" || ns.StartsWith("System.Diagnostics.", StringComparison.Ordinal)) && !ns.StartsWith("System.Diagnostics.CodeAnalysis", StringComparison.Ordinal));
 
     static int OperandSize(OperandType t, byte[] il, int at) => t switch
     {
@@ -249,6 +271,11 @@ public static class Planted
     public static class UsesClock { public static long Now() => DateTime.Now.Ticks; }
     public static class UsesStopwatch { public static long Ms() => System.Diagnostics.Stopwatch.GetTimestamp(); }
     public static class UsesStringHash { public static int H(string s) => s.GetHashCode(StringComparison.Ordinal); }
+    public static class UsesCryptoRandom { public static int Roll() => System.Security.Cryptography.RandomNumberGenerator.GetInt32(6); }
+    public static class UsesComparerHash { public static int H(string s) => StringComparer.Ordinal.GetHashCode(s); }
+    public static class UsesRuntimeHash { public static int H(object o) => RuntimeHelpers.GetHashCode(o); }
+    public static class UsesThreadPool { public static bool Go() => ThreadPool.QueueUserWorkItem(_ => { }); }
+    public static class UsesEnvironment { public static int Cores() => Environment.ProcessorCount; }
     public static class StaticCounter { static int count; public static int Next() => ++count; }
     public static class StaticArray { public static readonly int[] Table = [1, 2, 3]; }
 

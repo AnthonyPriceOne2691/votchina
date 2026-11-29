@@ -95,6 +95,7 @@ internal static partial class SaveIO
     static MapData MapFromDto(MapDto d, int size)
     {
         if (d.Size != size) throw new SaveException($"карта {d.Size}, а в настройках {size}");
+        if (d.Size is < MapGen.MinSize or > MapGen.MaxSize) throw new SaveException($"карта {d.Size} клеток — бывает от {MapGen.MinSize} до {MapGen.MaxSize}");
         var m = new MapData(d.Size) { StartX = d.StartX, StartY = d.StartY };
         int n = m.Cells;
         FromB64(d.Height, m.Height, "высота");

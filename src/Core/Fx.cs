@@ -75,8 +75,6 @@ public readonly record struct Fx(long Raw) : IComparable<Fx>
     /// <summary>То же, что <see cref="Whole"/>, в int.</summary>
     public int Whole32 => checked((int)Whole);
 
-    /// <summary>Целая часть вниз (к минус бесконечности).</summary>
-    public long Floor => Raw >= 0 ? Raw / Scale : -((-Raw + Scale - 1) / Scale);
     public decimal ToDecimal() => Raw / (decimal)Scale;
     public string ToInvariant() => ToDecimal().ToString("0.###", CultureInfo.InvariantCulture);
     public override string ToString() => Ru.Num(ToDecimal());
