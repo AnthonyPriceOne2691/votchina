@@ -202,3 +202,32 @@ public static class WorldTests
         Assert.Contains("казна: 50 кун", text);
     }
 }
+
+/// <summary>Скорость ядра (разведка 03): тик не выделяет память — сборка мусора не даёт рывков, а прогоны стенда не тормозят.</summary>
+public static class TickBudgetTests
+{
+    static long Allocated(Action act)
+    {
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        act();
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
+    [Test("разведка 03: ноль выделений в тике")]
+    public static void Ticks_allocate_nothing()
+    {
+        var g = TestWorld.New();
+        g.Advance(g.Clock.DayTicks); // прогрев: очередь и списки выросли до своего размера
+        long bytes = Allocated(() => g.Advance(g.Clock.DayTicks * 3L));
+        Assert.Equal(0L, bytes, "трое суток тиков — ноль байт");
+    }
+
+    [Probe("ядро: тик без выделений")]
+    [Test("разведка 03: ноль выделений в тике")]
+    public static void Probe_allocation_meter_sees_an_allocation()
+    {
+        byte[]? keep = null;
+        Assert.True(Allocated(() => keep = new byte[1000]) >= 1000, "мера видит выделение");
+        Assert.True(keep is not null, "выделение не выброшено компилятором");
+    }
+}

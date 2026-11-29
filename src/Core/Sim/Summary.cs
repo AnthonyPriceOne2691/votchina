@@ -61,7 +61,7 @@ public sealed partial class Game
 
     /// <summary>
     /// Дни еды (план, «Амбарная книга»: наверху всегда дни еды): еда в запасе по сытности ÷ суточная нужда всех жителей
-    /// по правилам 7.1–7.2. Числа голода открыты — «—», а не догадка.
+    /// по правилам 7.1–7.2. Голодная еда в дни еды не входит (выбор геймдизайнера 29.11, §7.8). Числа голода открыты — «—», а не догадка.
     /// </summary>
     Fx? FoodDays(int settlement)
     {
@@ -77,7 +77,7 @@ public sealed partial class Game
             if (need.Raw <= 0) return null;
             Fx food = Fx.Zero;
             for (int i = 0; i < GoodCount; i++)
-                if (B.Goods.Goods[i].Nutrition is { } nut) food += new Fx(Ledger.Total(this, settlement, i)) * nut;
+                if (B.Goods.Goods[i] is { Nutrition: { } nut, Famine: false }) food += new Fx(Ledger.Total(this, settlement, i)) * nut;
             return food / need;
         }
         catch (MissingNumberException)
