@@ -37,11 +37,11 @@
     { "id": "foragers", "name": "собиратели", "size": [2, 2], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "forager", "n": 2 }], "place": "у леса",
       "recipes": [
         { "id": "forage", "out": { "forage": 1 }, "hours": 2, "per": "работник", "season": "forage" },
-        { "id": "famine", "out": { "famine": 1 }, "hours": 2, "per": "работник", "when": "голод", "note": "мох, кора и липовый лист (по летописи) в любом сезоне, только при громком предупреждении о голоде — решено 29.11; мера за 2 часа — прикидка" }
+        { "id": "famine", "out": { "famine": 1 }, "hours": 2, "per": "работник", "when": "голод", "note": "мох, кора и липовый лист (по летописи) в любом сезоне, только при громком предупреждении о голоде — решено 29.11; пока идут ягоды и грибы, в голод берут их (механика §7.8); мера за 2 часа — прикидка" }
       ],
       "stage": "2", "st": "прикидка", "ref": "механика §7.8, §12" },
     { "id": "garden", "name": "огород", "size": [3, 3], "cost": { "log": 4 }, "build_hours": 6, "workers": [{ "role": "gardener", "n": 1 }],
-      "recipes": [{ "id": "vegetables", "out": { "turnip": 1, "cabbage": 1, "onion": 1, "peas": 1 }, "hours": 2, "per": "работник", "season": "garden", "rotate": true, "note": "мера за раз, овощи набора сезона по очереди" }],
+      "recipes": [{ "id": "vegetables", "out": { "turnip": 1, "cabbage": 1, "onion": 1, "peas": 1 }, "hours": 2, "per": "работник", "season": "garden", "rotate": true, "note": "мера за раз" }],
       "stage": "2", "st": "прикидка", "ref": "механика §12; решение 29.11 «овощи набором»" },
     { "id": "healer", "name": "изба лечца", "size": [2, 2], "cost": { "log": 6, "plank": 2 }, "build_hours": 8, "workers": [{ "role": "healer", "n": 1 }], "radius": 15, "effects": ["лечение"],
       "recipes": [{ "id": "herbs", "out": { "herbs": 1 }, "hours": 3, "per": "работник", "season": "herbs", "note": "собирает сам, когда нет больных" }],
