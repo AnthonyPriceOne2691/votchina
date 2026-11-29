@@ -75,34 +75,52 @@ public sealed partial class Game
         return null;
     }
 
-    /// <summary>«У воды» — хоть одна занятая клетка граничит стороной с водой, где есть рыба; «у леса» — деревья в радиусе работы от середины.</summary>
+    /// <summary>
+    /// Место постройки (заявки «край и карта», «дерево построек»): «у воды», «у болота» — по занятым клеткам; «у леса», «у камня»,
+    /// «у глины» — в радиусе работы от середины. «На берегу» и «на тыне» — правила этапов 4 и 6: пока отказ, а не молчаливое «можно».
+    /// </summary>
     Outcome? CheckNear(Building def, MapBuilding nb)
     {
-        if (def.Place == Building.PlaceWater && !NearFishWater(nb))
-            return Outcome.No("not_near_water", $"«{def.Name}» ставят у воды: хоть одна клетка постройки должна граничить с водой, где есть рыба");
-        if (def.Place == Building.PlaceForest)
+        var map = W.Map;
+        int r = def.Radius?.Whole32 ?? 0;
+        return def.Place switch
         {
-            int need = B.Buildings.Construction.ForestPlaceTrees.Value.Whole32;
-            int have = TreesAround(nb.Cx, nb.Cy, def.Radius?.Whole32 ?? 0);
-            if (have < need) return Outcome.No("not_near_forest", $"«{def.Name}» ставят у леса: в радиусе работы деревьев {have}, нужно {need}");
-        }
-        return null;
+            null => null,
+            Building.PlaceWater => Touches(nb, (x, y) => map.WaterAt(x, y) is { Fish.Raw: > 0 }) ? null
+                : Outcome.No("not_near_water", $"«{def.Name}» ставят у воды: хоть одна клетка постройки должна граничить с водой, где есть рыба"),
+            Building.PlaceBog => Touches(nb, (x, y) => map.LandAt(x, y) == Land.Bog) ? null
+                : Outcome.No("not_near_bog", $"«{def.Name}» ставят у болота: хоть одна клетка постройки должна граничить с болотом"),
+            Building.PlaceForest => NearForest(def, nb, r),
+            Building.PlaceStone => CountAround(nb.Cx, nb.Cy, r, (x, y) => map.LandAt(x, y) == Land.Stone || map.ItemAt(x, y) == Item.StoneDeposit) > 0 ? null
+                : Outcome.No("not_near_stone", $"«{def.Name}» ставят у камня: в радиусе работы ({r} клеток) нет камня"),
+            Building.PlaceClay => CountAround(nb.Cx, nb.Cy, r, (x, y) => map.ItemAt(x, y) == Item.Clay) > 0 ? null
+                : Outcome.No("not_near_clay", $"«{def.Name}» ставят у глины: в радиусе работы ({r} клеток) нет глины"),
+            _ => Outcome.No("place_not_ready", $"«{def.Name}» ставят «{def.Place}» — это правило в ядре ещё не сделано"),
+        };
     }
 
-    bool NearFishWater(MapBuilding nb)
+    Outcome? NearForest(Building def, MapBuilding nb, int r)
+    {
+        int need = B.Buildings.Construction.ForestPlaceTrees.Value.Whole32;
+        int have = CountAround(nb.Cx, nb.Cy, r, W.Map.HasTree);
+        return have >= need ? null : Outcome.No("not_near_forest", $"«{def.Name}» ставят у леса: в радиусе работы деревьев {have}, нужно {need}");
+    }
+
+    /// <summary>Хоть одна занятая клетка граничит стороной с клеткой, где верно test.</summary>
+    bool Touches(MapBuilding nb, Func<int, int, bool> test)
     {
         var map = W.Map;
         foreach (int i in nb.Cells)
         {
             int x = i % map.Size, y = i / map.Size;
-            if (Fish(x + 1, y) || Fish(x - 1, y) || Fish(x, y + 1) || Fish(x, y - 1)) return true;
+            if (Is(x + 1, y) || Is(x - 1, y) || Is(x, y + 1) || Is(x, y - 1)) return true;
         }
         return false;
-        bool Fish(int x, int y) => map.In(x, y) && map.WaterAt(x, y) is { Fish.Raw: > 0 };
+        bool Is(int x, int y) => map.In(x, y) && test(x, y);
     }
 
-    /// <summary>Деревья, чьи клетки серединой в радиусе r клеток от точки (cx, cy) в см.</summary>
-    int TreesAround(int cx, int cy, int r)
+    /// <summary>Клетки, где верно test, — серединой в радиусе r клеток от точки (cx, cy) в см.</summary>
+    int CountAround(int cx, int cy, int r, Func<int, int, bool> test)
     {
         var map = W.Map;
         int cell = CellCm, n = 0;
@@ -113,7 +131,7 @@ public sealed partial class Game
             for (int x = x0; x <= x1; x++)
             {
                 long dx = (long)x * cell + cell / 2 - cx, dy = (long)y * cell + cell / 2 - cy;
-                if (map.HasTree(x, y) && dx * dx + dy * dy <= r2) n++;
+                if (dx * dx + dy * dy <= r2 && test(x, y)) n++;
             }
         return n;
     }

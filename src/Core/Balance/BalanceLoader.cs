@@ -115,14 +115,46 @@ public static class BalanceLoader
             Goods = goods!, Roles = roles!, Buildings = buildings!, Logistics = logistics!, Trade = trade!,
             Money = money!, Threats = threats!, Regions = regions!,
         };
-        foreach (var bl in data.Buildings.Buildings)
-            if (bl.Place is { } pl && pl != Building.PlaceWater && pl != Building.PlaceForest)
-                errors.Add(new("buildings.json", $"buildings.{bl.Id}.place", null,
-                    $"неизвестное место «{pl}»: можно «{Building.PlaceWater}» или «{Building.PlaceForest}»"));
+        CheckBuildings(data, errors);
         if (errors.Count > 0) return new(null, errors);
         data.Entries = EntryIndex.Build(data);
         data.Fingerprint = Fingerprint(n => texts.TryGetValue(n, out var t) ? t : "");
         return new(data, errors);
+    }
+
+    /// <summary>
+    /// Смысл построек, который схема одна не держит: место — из известных; родитель в дереве есть, это не сама постройка,
+    /// и кругов нет — значит, от старта открывается всё (заявка «дерево построек»).
+    /// </summary>
+    static void CheckBuildings(BalanceData data, List<LoadError> errors)
+    {
+        var all = data.Buildings.Buildings;
+        foreach (var bl in all)
+        {
+            if (bl.Place is { } pl && !Building.KnownPlaces.Contains(pl))
+                errors.Add(new("buildings.json", $"buildings.{bl.Id}.place", null,
+                    $"неизвестное место «{pl}»: можно {string.Join(", ", Building.KnownPlaces.Select(p => $"«{p}»"))}"));
+            if (bl.UnlockedBy is not { } parent) continue;
+            if (data.Building(parent) is null)
+                errors.Add(new("buildings.json", $"buildings.{bl.Id}.unlocked_by", null, $"нет постройки «{parent}», которая должна её открыть"));
+            else if (Circle(data, bl) is { } circle)
+                errors.Add(new("buildings.json", $"buildings.{bl.Id}.unlocked_by", null, $"круг в дереве построек: {circle} — ничто из него не откроется"));
+        }
+    }
+
+    /// <summary>Идём от постройки к родителям; вернулись к ней — круг (текстом), дошли до корня — null.</summary>
+    static string? Circle(BalanceData data, Building start)
+    {
+        var path = new List<string> { start.Id };
+        var cur = start;
+        for (int step = 0; step <= data.Buildings.Buildings.Length; step++)
+        {
+            if (cur.UnlockedBy is not { } parent || data.Building(parent) is not { } next) return null;
+            path.Add(next.Id);
+            if (next.Id == start.Id) return string.Join(" → ", path);
+            cur = next;
+        }
+        return null; // круг дальше по цепочке — его назовёт постройка, что в нём лежит
     }
 
     /// <summary>Отпечаток таблиц по текстам файлов: имя, перевод строки, текст (CRLF → LF), перевод строки — по порядку Files.</summary>

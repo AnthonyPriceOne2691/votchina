@@ -400,6 +400,26 @@ public sealed class Building
     public const string PlaceWater = "у воды";
     /// <summary>«У леса»: в радиусе работы не меньше construction.forest_place_trees деревьев.</summary>
     public const string PlaceForest = "у леса";
+    /// <summary>«У болота»: хоть одна занятая клетка граничит с болотом (рудокопы).</summary>
+    public const string PlaceBog = "у болота";
+    /// <summary>«У камня»: в радиусе работы есть клетка «камень» или предмет «камень для ломки» (каменоломня).</summary>
+    public const string PlaceStone = "у камня";
+    /// <summary>«У глины»: в радиусе работы есть предмет «глина» (плинфотворня).</summary>
+    public const string PlaceClay = "у глины";
+    /// <summary>«На берегу»: задом к воде, связанной с краем карты (пристань, механика 15.2) — правило с этапа 4.</summary>
+    public const string PlaceShore = "на берегу";
+    /// <summary>«На тыне»: в линии тына, вместо её куска (ворота, вежа) — правило с этапа 6.</summary>
+    public const string PlaceWall = "на тыне";
+    /// <summary>Все места, что знает ядро; другое в buildings.json — ошибка загрузки.</summary>
+    public static readonly System.Collections.Immutable.ImmutableArray<string> KnownPlaces =
+        [PlaceWater, PlaceForest, PlaceBog, PlaceStone, PlaceClay, PlaceShore, PlaceWall];
+    /// <summary>
+    /// Кто открывает постройку (дерево построек, docs/постройки.md): ключ постройки-родителя; нет — открыта со старта.
+    /// Открывает первая готовая постройка-родитель, открытое не закрывается (как в «ВиМ»). Правило — с меню стройки, этап 1.
+    /// </summary>
+    public string? UnlockedBy { get; init; }
+    /// <summary>Кусок линии (тын): ставится ломаной, кусок — 3 м (заявка «дерево построек»; правило — этап 6).</summary>
+    public bool Line { get; init; }
     public Fx? Places { get; init; }
     public Fx? Storage { get; init; }
     public Fx? Herd { get; init; }
