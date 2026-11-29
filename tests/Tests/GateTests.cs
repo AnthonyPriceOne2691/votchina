@@ -74,15 +74,34 @@ public static class GateTests
             Git(dir, "add", "d.txt");
             Commit(dir, true, "", "сломанная папка гейта собирается заново", "commit", "-q", "-m", "5");
 
-            Directory.CreateDirectory(gate + ".lock");
-            Directory.SetLastWriteTimeUtc(gate + ".lock", DateTime.UtcNow.AddMinutes(-5));
+            // Замок — flock через lockf: держит его процесс, снимает система. Держателя убили (kill -9) — замок снят сразу,
+            // хотя его ребёнок (sleep; у гейта — серверы сборки dotnet) жив: дети замок не наследуют.
+            string flock = gate + ".flock";
+            using (var dead = Hold(dir, flock))
+            {
+                dead.Kill();
+                dead.WaitForExit();
+                Assert.Equal(0, Run(dir, null, "lockf", "-k", "-s", "-t", "0", flock, "true").Code, "держатель убит — замок свободен сразу");
+            }
             Write(dir, "e.txt", "e\n");
             Git(dir, "add", "e.txt");
-            Commit(dir, true, "", "замок без pid старше минуты — снят, коммит прошёл", "commit", "-q", "-m", "6");
+            Commit(dir, true, "", "держатель замка убит — коммит прошёл", "commit", "-q", "-m", "6");
+
+            // Живой держатель: гейт ждёт и говорит об этом, чужой замок не ломает; держатель кончил — коммит прошёл.
+            using (var live = Hold(dir, flock))
+            {
+                Write(dir, "f.txt", "f\n");
+                Git(dir, "add", "f.txt");
+                var (code, output) = Run(dir, null, "git", "commit", "-q", "-m", "7");
+                Assert.Equal(0, code, "держатель кончил — коммит прошёл: " + output);
+                Assert.Contains("гейт занят другим коммитом", output, "живой замок — ждать, а не ломать");
+                Assert.True(live.HasExited, "коммит прошёл только после конца держателя");
+            }
+            Assert.True(File.Exists(flock), "файл замка остаётся: без -k lockf его удаляет, и двое оказываются под замком разных файлов");
 
             Assert.Equal("bad\n", File.ReadAllText(Path.Combine(dir, "a.txt")), "правка в рабочей папке цела");
             Assert.Equal(" M a.txt\n?? чужое.txt", Git(dir, "status", "--short").TrimEnd(), "рабочая папка — как была: правка и чужой файл");
-            Assert.Equal("6", Git(dir, "log", "-1", "--format=%s").Trim(), "зелёные коммиты прошли");
+            Assert.Equal("7", Git(dir, "log", "-1", "--format=%s").Trim(), "зелёные коммиты прошли");
         });
     }
 
@@ -189,6 +208,21 @@ public static class GateTests
         {
             Directory.Delete(top, recursive: true);
         }
+    }
+
+    /// <summary>Чужой держатель замка гейта: lockf на файле замка и sleep 3 под ним; возвращается, когда замок взят.</summary>
+    static Process Hold(string dir, string flock)
+    {
+        var psi = new ProcessStartInfo("lockf") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (string a in new[] { "-k", flock, "sleep", "3" }) psi.ArgumentList.Add(a);
+        var p = Process.Start(psi)!;
+        var sw = Stopwatch.StartNew();
+        while (Run(dir, null, "lockf", "-k", "-s", "-t", "0", flock, "true").Code != 75)
+        {
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2) && !p.HasExited, "держатель не взял замок за 2 с");
+            Thread.Sleep(20);
+        }
+        return p;
     }
 
     static string GateDir(string dir) => Git(dir, "rev-parse", "--path-format=absolute", "--git-path", "stand-gate").Trim();

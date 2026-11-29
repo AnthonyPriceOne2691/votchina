@@ -8,6 +8,27 @@
 set -u
 root="$(git rev-parse --show-toplevel)" || exit 1
 
+# Папка гейта: git-папка этой рабочей копии (путь без ссылок) и в ней буквально stand-gate. Ссылку на этом месте
+# не раскрываем: она не папка гейта, и её снесёт пересборка, не тронув то, куда она ведёт.
+gitdir=$(cd "$(git rev-parse --absolute-git-dir)" && pwd -P) || exit 1
+common=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)" && pwd -P) || exit 1
+gate="$gitdir/stand-gate"
+[ "$gate" != "$root" ] || exit 1
+
+# Замок: два коммита из одной рабочей копии разом папку гейта не делят. Это flock через lockf: замок держит процесс
+# lockf, его дети замок не наследуют (серверы сборки dotnet живут дольше гейта), а снимает его система, как только
+# держатель умер, даже от kill -9. Чужой замок никто не ломает, поэтому и гонки снятия нет. Файл замка остаётся.
+# Хук перезапускает себя под замком; STAND_GATE_LOCK — что этот запуск уже под ним (у вложенных копий путь свой).
+lock="$gate.flock"
+if [ "${STAND_GATE_LOCK:-}" != "$lock" ]; then
+  command -v lockf >/dev/null || { echo "гейт: нет lockf (/usr/bin/lockf из macOS) — замок не взять" >&2; exit 1; }
+  self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")" || exit 1
+  lockf -k -s -t 0 "$lock" true
+  [ $? != 75 ] || echo "гейт занят другим коммитом — жду…" >&2
+  export STAND_GATE_LOCK="$lock"
+  exec lockf -k "$lock" bash "$self" "$@"
+fi
+
 # Репозиторий публичный: личные пути (папка пользователя, временные папки сессий) в коммит не идут.
 bad=""
 while IFS= read -r -d '' f; do
@@ -29,12 +50,6 @@ game=$(git diff --cached --name-only --no-renames -- game/ | head -n 1)
 tree=$(git write-tree) || { echo "гейт: индекс не записать в дерево (конфликт слияния?)" >&2; exit 1; }
 snap=$(git commit-tree --no-gpg-sign "$tree" -m "гейт: снимок индекса") || exit 1
 
-# Папка гейта: git-папка этой рабочей копии (путь без ссылок) и в ней буквально stand-gate. Ссылку на этом месте
-# не раскрываем: она не папка гейта, и её снесёт пересборка, не тронув то, куда она ведёт.
-gitdir=$(cd "$(git rev-parse --absolute-git-dir)" && pwd -P) || exit 1
-common=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)" && pwd -P) || exit 1
-gate="$gitdir/stand-gate"
-[ "$gate" != "$root" ] || exit 1
 
 # Git папки гейта и стенд в ней — без переменных git из хука (индекс коммита, GIT_DIR, GIT_WORK_TREE…): им они чужие.
 clean_env() { env $(compgen -e | grep '^GIT_' | sed 's/^/-u /') "$@"; }
@@ -50,25 +65,6 @@ gate_ok() {
   [ "$(clean_env git -C "$gate" rev-parse --show-toplevel 2>/dev/null)" = "$gate" ] || return 1
   ! clean_env git -C "$gate" symbolic-ref -q HEAD >/dev/null 2>&1
 }
-
-# Замок: два коммита из одной рабочей копии разом папку гейта не делят. Замок умершего гейта снимается сам:
-# его pid не живёт или pid нет дольше минуты (гейт прервали сразу после mkdir).
-lock="$gate.lock"
-unlock() { rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; }
-while ! mkdir "$lock" 2>/dev/null; do
-  owner=$(cat "$lock/pid" 2>/dev/null || true)
-  if { [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; } || { [ -z "$owner" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
-    # снимаем только тот замок, что видели мёртвым: свежий замок другого ждущего не трогаем
-    [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$owner" ] && unlock
-    continue
-  fi
-  [ -n "${waited:-}" ] || echo "гейт занят другим коммитом (pid ${owner:-?}) — жду…" >&2
-  waited=1
-  sleep 1
-done
-trap unlock EXIT
-trap 'exit 130' INT TERM
-echo $$ > "$lock/pid"
 
 # Стенд-сирота: гейт убили (kill -9), а стенд или сборка окна в папке гейта ещё идут — ждём их конца, файлы не трогаем.
 for l in "$gate/.stand.lock" "$gate/game/.godot/run.lock"; do
