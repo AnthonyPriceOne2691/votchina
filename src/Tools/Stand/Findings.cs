@@ -1,10 +1,56 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Votchina.Core;
 using Votchina.Core.Balance;
 
 namespace Votchina.Tools.Stand;
 
-/// <summary>Оценка проверки. Законы и порядок в данных краснеют («мимо»), ориентиры дают полосу.</summary>
-public enum Verdict { Ok, Edge, Miss, NoNumber, Info, Accepted }
+/// <summary>
+/// Оценка проверки. Законы и порядок в данных краснеют («мимо»), ориентиры дают полосу.
+/// В отчёт layer0.json вердикт пишется словом. Числа закреплены: ими записаны отчёты до 30.11, в том числе
+/// сохранённые в заявках судье, — не перенумеровывать (тест).
+/// </summary>
+[JsonConverter(typeof(VerdictJson))]
+public enum Verdict
+{
+    [JsonStringEnumMemberName("в норме")] Ok = 0,
+    [JsonStringEnumMemberName("на грани")] Edge = 1,
+    [JsonStringEnumMemberName("мимо")] Miss = 2,
+    [JsonStringEnumMemberName("нет числа")] NoNumber = 3,
+    [JsonStringEnumMemberName("справочно")] Info = 4,
+    [JsonStringEnumMemberName("принято владельцем")] Accepted = 5,
+}
+
+/// <summary>
+/// Пишет словом. Читает строго: слово из списка — как есть, без регистра и перечислений через запятую; число 0–5 —
+/// только числом JSON (так записаны старые отчёты), не строкой «2». Остальное — отказ.
+/// </summary>
+public sealed class VerdictJson : JsonConverter<Verdict>
+{
+    static readonly Dictionary<string, Verdict> ByWord = Enum.GetValues<Verdict>().ToDictionary(Word, StringComparer.Ordinal);
+
+    /// <summary>Слово вердикта в отчёте — из атрибута JsonStringEnumMemberName.</summary>
+    public static string Word(Verdict v) =>
+        typeof(Verdict).GetField(v.ToString())?.GetCustomAttribute<JsonStringEnumMemberNameAttribute>()?.Name
+        ?? throw new InvalidOperationException($"у вердикта {v} нет слова для отчёта");
+
+    public override Verdict Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.TokenType switch
+    {
+        JsonTokenType.String when ByWord.TryGetValue(reader.GetString() ?? "", out var v) => v,
+        JsonTokenType.Number when reader.TryGetInt32(out int n) && Enum.IsDefined((Verdict)n) => (Verdict)n,
+        _ => throw new JsonException($"вердикта «{Raw(ref reader)}» нет в списке"),
+    };
+
+    static string Raw(ref Utf8JsonReader reader) => reader.TokenType switch
+    {
+        JsonTokenType.String => reader.GetString() ?? "",
+        JsonTokenType.Number => System.Text.Encoding.UTF8.GetString(reader.HasValueSequence ? System.Buffers.BuffersExtensions.ToArray(reader.ValueSequence) : reader.ValueSpan),
+        _ => reader.TokenType.ToString(),
+    };
+
+    public override void Write(Utf8JsonWriter writer, Verdict value, JsonSerializerOptions options) => writer.WriteStringValue(Word(value));
+}
 
 public static class VerdictNames
 {
@@ -23,7 +69,7 @@ public static class VerdictNames
 /// Находка слоя 0. Key — постоянное имя («Б3:hides»): по нему владелец принимает находку (stand/accepted.json).
 /// Stage — этап, к которому это важно. Check — номер проверки из «разведки 2 — 15», приложение А.
 /// </summary>
-public sealed record Finding(string Check, string Key, Verdict Verdict, string Stage, string Title, string Text, string? Fix = null)
+public sealed record Finding(string Check, string Key, Verdict Verdict, string Stage, string Title, string Text, [property: JsonRequired] string? Fix = null)
 {
     public bool UpTo(string stage) => Stages.IsKnown(Stage) && Stages.AtMost(Stage, stage);
 }

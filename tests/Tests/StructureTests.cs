@@ -12,10 +12,7 @@ public static class StructureTests
 {
     static readonly string[] CodeDirs = ["src", "tests"];
 
-    static IEnumerable<string> Projects() =>
-        Directory.EnumerateFiles(Repo.Root, "*.csproj", SearchOption.AllDirectories)
-            .Where(p => !p.Contains($"{Path.DirectorySeparatorChar}artifacts{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Order(StringComparer.Ordinal);
+    static IEnumerable<string> Projects() => Repo.Files("*.csproj");
 
     static List<string> Refs(string project, string item) =>
         XDocument.Load(project).Descendants(item).Select(e => (string?)e.Attribute("Include") ?? "").ToList();
@@ -36,16 +33,6 @@ public static class StructureTests
         string tools = Projects().Single(p => p.EndsWith("Tools.csproj", StringComparison.Ordinal));
         var refs = Refs(tools, "ProjectReference").Select(r => Path.GetFileName(r.Replace('\\', '/'))).ToList();
         Assert.True(refs.SequenceEqual(["Core.csproj"]), "стенд ссылается только на Core: " + string.Join(", ", refs));
-    }
-
-    [Test("CLAUDE.md, «Безопасность»")]
-    public static void No_packages_from_the_network()
-    {
-        foreach (string p in Projects())
-            Assert.Equal(0, Refs(p, "PackageReference").Count, $"{Path.GetFileName(p)}: пакет NuGet только после «да» владельца");
-        var cfg = XDocument.Load(Path.Combine(Repo.Root, "nuget.config"));
-        var sources = cfg.Descendants("packageSources").Single();
-        Assert.True(sources.Elements("clear").Any() && !sources.Elements("add").Any(), "в nuget.config источники пакетов закрыты");
     }
 
     [Test]

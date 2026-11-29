@@ -140,8 +140,38 @@ public static class DataChecks
         foreach (var s in Seasons.All) Guard(() => DayRange(b, s, f));
         Guard(() => HungerRange(b, f));
         foreach (var e in b.Entries) EntryRange(e, f);
+        Amounts(b, f);
         if (f.Count == before)
-            f.Add(new("А4", "А4", Verdict.Ok, "0а", "диапазоны в порядке", "сутки сходятся с тиком, пороги по порядку, множители и доли в границах"));
+            f.Add(new("А4", "А4", Verdict.Ok, "0а", "диапазоны в порядке", "сутки сходятся с тиком, пороги по порядку, множители и доли в границах, количества больше нуля"));
+    }
+
+    /// <summary>
+    /// Количества в таблицах построек — выход и вход рецепта, цена, расход — больше нуля; стартовый запас не меньше нуля.
+    /// Просьба программиста ядра 29.11: нулевой выход ловился только делением на ноль в бумажной модели (Т0).
+    /// </summary>
+    static void Amounts(BalanceData b, List<Finding> f)
+    {
+        void Need(string path, Fx n, string stage, string what)
+        {
+            if (n.Raw <= 0) Bad(f, $"amount.{path}", stage, $"{what} не больше нуля", $"{path} = {n}");
+        }
+        foreach (var bl in b.AllBuildings)
+        {
+            foreach (var (g, n) in bl.Cost) Need($"buildings.{bl.Id}.cost.{g}", n, bl.Stage, "цена постройки");
+            if (bl.Kuna is { } k) Need($"buildings.{bl.Id}.kuna", k, bl.Stage, "цена постройки в кунах");
+            foreach (var (g, n) in bl.Upkeep) Need($"buildings.{bl.Id}.upkeep.{g}", n, bl.Stage, "расход постройки");
+            foreach (var r in bl.Recipes)
+            {
+                string st = r.Stage ?? bl.Stage;
+                foreach (var (g, n) in r.In) Need($"buildings.{bl.Id}.recipes.{r.Id}.in.{g}", n, st, "вход рецепта");
+                foreach (var (g, n) in r.Out) Need($"buildings.{bl.Id}.recipes.{r.Id}.out.{g}", n, st, "выход рецепта");
+                if (r.Kuna is { } rk) Need($"buildings.{bl.Id}.recipes.{r.Id}.kuna", rk, st, "выход рецепта в кунах");
+            }
+        }
+        foreach (var (g, ps) in b.Start.Stock.Goods)
+            foreach (var s in Seasons.All)
+                if (ps.Get(s) is { Raw: < 0 } v)
+                    Bad(f, $"amount.start.stock.goods.{g}.{s.Key()}", s.FirstStage(), "стартовый запас меньше нуля", $"{g}: {v}");
     }
 
     static void Bad(List<Finding> f, string key, string stage, string title, string text) => f.Add(Miss("А4", "А4:" + key, stage, title, text));

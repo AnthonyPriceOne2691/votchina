@@ -15,6 +15,13 @@ public static class Program
                 return Layer0Command.Run(root, quiet: cmd == "check");
             case "docs":
                 return DocsCommand.Run(root);
+            case "diff":
+                if (args.Length < 2)
+                {
+                    Console.Error.WriteLine("./stand.sh diff <layer0.json «до»> [<layer0.json «после»>] — пути от корня проекта; без второго файла: с нынешним состоянием проекта.");
+                    return 2;
+                }
+                return DiffCommand.Run(root, args[1], args.Length > 2 ? args[2] : null);
             case "lock":
                 if (args.Length < 2)
                 {
@@ -31,6 +38,8 @@ public static class Program
                       ./stand.sh layer0   только слой 0, с подробностями
                       ./stand.sh test [часть имени]   только тесты
                       ./stand.sh docs     таблицы чисел в документах — заново из balance/*.json (блоки stand:table)
+                      ./stand.sh diff <до> [<после>]   сверка двух отчётов layer0.json по каждой находке и метрике;
+                                          пути от корня проекта; без «после» — с нынешним состоянием (для заявок судье)
                       ./stand.sh lock <решение>   отпечатки порогов — только сессия-судья после решения
                     Отчёты: reports/latest/ (digest.txt — для сессии, owner.md — для владельца).
                     """);

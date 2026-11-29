@@ -381,6 +381,34 @@ public static class StandTests
     }
 
     [Probe("А4")]
+    [Test("просьба программиста ядра 29.11: нулевой выход рецепта")]
+    public static void A4_zero_recipe_output()
+    {
+        var r = Run("buildings", root => { Building(root, "fishery")["recipes"]![0]!["out"]!["fish"] = 0; return root; });
+        Red(r, "А4:amount.buildings.fishery.recipes.fish.out.fish", "рыбаки ловят ноль — ошибка таблицы, а не деление на ноль в бумажной модели");
+        Assert.True(r.DataBroken, "нулевой выход красит стенд");
+        var neg = Run("start", root => { root["stock"]!["goods"]!["bread"]!["summer"] = -5; return root; });
+        Red(neg, "А4:amount.start.stock.goods.bread.summer", "стартовый запас меньше нуля");
+    }
+
+    [Probe("А4")]
+    [Test("свежая проверка 29.11: каждая ветка А4 — цена, куны, расход, вход рецепта, куны рецепта")]
+    public static void A4_every_amount_kind()
+    {
+        static JsonNode Recipe(JsonNode root, string building, string id) =>
+            Building(root, building)["recipes"]!.AsArray().First(r => (string?)r!["id"] == id)!;
+        var cases = new (string Key, Func<JsonNode, JsonNode> Patch)[]
+        {
+            ("А4:amount.buildings.barn.cost.log", root => { Building(root, "barn")["cost"]!["log"] = 0; return root; }),
+            ("А4:amount.buildings.cathedral.kuna", root => { Building(root, "cathedral")["kuna"] = -1; return root; }),
+            ("А4:amount.buildings.bath.upkeep.firewood", root => { Building(root, "bath")["upkeep"]!["firewood"] = 0; return root; }),
+            ("А4:amount.buildings.mill.recipes.flour.in.grain", root => { Recipe(root, "mill", "flour")["in"]!["grain"] = 0; return root; }),
+            ("А4:amount.buildings.silversmith.recipes.ingot.kuna", root => { Recipe(root, "silversmith", "ingot")["kuna"] = 0; return root; }),
+        };
+        foreach (var (key, patch) in cases) Red(Run("buildings", patch), key, "количество не больше нуля");
+    }
+
+    [Probe("А4")]
     [Test("свежая проверка 29.11: знак множителя")]
     public static void A4_negative_multiplier()
     {
