@@ -38,7 +38,7 @@ public static class DataChecks
         void Dupes(IEnumerable<string> ids, string what)
         {
             foreach (var g in ids.GroupBy(x => x).Where(g => g.Count() > 1))
-                f.Add(Miss("А2", $"А2:dup:{what}:{g.Key}", "0а", $"повтор {what}: {g.Key}", $"id «{g.Key}» встречается {g.Count()} раза"));
+                f.Add(Miss("А2", $"А2:dup:{what}:{g.Key}", "0а", $"повтор {what}: {g.Key}", $"id «{g.Key}» встречается {RuWords.Count(g.Count(), "раз", "раза", "раз")}"));
         }
         Dupes(b.AllGoods.Select(g => g.Id), "товара");
         Dupes(b.AllRoles.Select(r => r.Id), "роли");

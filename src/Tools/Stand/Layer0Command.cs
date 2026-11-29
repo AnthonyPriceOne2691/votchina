@@ -43,7 +43,7 @@ public static class Layer0
         if (load.Data is { } b)
         {
             if (load.Errors.Count == 0)
-                findings.Add(new("А1", "А1", Verdict.Ok, "0а", "таблицы по схеме", $"{BalanceLoader.Files.Length} файлов, чисел {b.Entries.Count}"));
+                findings.Add(new("А1", "А1", Verdict.Ok, "0а", "таблицы по схеме", $"{RuWords.Count(BalanceLoader.Files.Length, "файл", "файла", "файлов")}, чисел {b.Entries.Count}"));
             TableChecks(b, readStand, readDoc, checks, findings);
             if (sd is not null && Structural(findings))
                 findings.Add(new("Т0", "Т0:skipped", Verdict.Miss, "0а", "бумажная модель не считалась",
@@ -126,7 +126,7 @@ public static class Layer0
     {
         // Повтор ключа в файле владельца — не падение стенда, а находка.
         foreach (var dup in accepted.Accepted.GroupBy(a => a.Key, StringComparer.Ordinal).Where(g => g.Count() > 1))
-            findings.Add(new("А2", $"А2:accepted-dup:{dup.Key}", lv.Of(l => l.AcceptedDup), "0а", $"stand/accepted.json: ключ {dup.Key} записан {dup.Count()} раза", "оставить одну запись"));
+            findings.Add(new("А2", $"А2:accepted-dup:{dup.Key}", lv.Of(l => l.AcceptedDup), "0а", $"stand/accepted.json: ключ {dup.Key} записан {RuWords.Count(dup.Count(), "раз", "раза", "раз")}", "оставить одну запись"));
         var keys = accepted.Accepted.GroupBy(a => a.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         for (int i = 0; i < findings.Count; i++)
             if (keys.TryGetValue(findings[i].Key, out var a) && findings[i].Verdict is Verdict.Miss or Verdict.Edge or Verdict.NoNumber)

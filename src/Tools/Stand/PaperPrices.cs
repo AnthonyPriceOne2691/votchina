@@ -62,7 +62,7 @@ public sealed partial class Paper
         var goods = gb.Goods.Concat(gb.FoodSurplus ? b.AllGoods.Where(g => g.Nutrition is not null).Select(g => g.Id) : [])
             .Distinct(StringComparer.Ordinal).ToList();
         var band = rules.PricePerHour;
-        int pairs = 0, off = 0;
+        int pairs = 0, off = 0, open = 0;
         (double V, string What) worst = (0, "");
         foreach (string g in goods)
         {
@@ -72,6 +72,7 @@ public sealed partial class Paper
             try { sale = Prices.SaleKuna(b, g, m).D(); }
             catch (MissingNumberException e)
             {
+                open++;
                 Findings.Add(new("Д10", $"Д10:{g}", Verdict.NoNumber, st, $"{name}: цену у гостей не посчитать", $"нет числа: {e.ParamPath}"));
                 continue;
             }
@@ -91,9 +92,14 @@ public sealed partial class Paper
             }
         }
         if (pairs == 0)
+        {
             // Решение судьи 29.11: без единой пары проверка молчала, будто насосов нет; это «нет числа», а не «в норме».
-            Findings.Add(new("Д10", "Д10", Verdict.NoNumber, st, "насосы денег не проверить: нет ни одной пары «товар — источник»",
-                $"гости покупают {goods.Count} товаров, но ни у одного нет цены у гостей и источника с трудом"));
+            // Цена у гостей не посчиталась — у каждого такого товара уже своя «нет числа» (Д10:товар), общая её бы повторила.
+            if (open == 0)
+                Findings.Add(new("Д10", "Д10", Verdict.NoNumber, st, "насосы денег не проверить: нет ни одной пары «товар — источник»",
+                    goods.Count == 0 ? "гости не покупают ни одного товара"
+                        : $"гости покупают {RuWords.Count(goods.Count, "товар", "товара", "товаров")}, но ни у одного нет цены у гостей и источника с трудом"));
+        }
         else if (off == 0)
             Findings.Add(new("Д10", "Д10", Verdict.Ok, st, "насосов денег нет",
                 $"пар «товар — источник» {pairs}; больше всех — {worst.What}: {Ru.Num(worst.V, 2)} цены часа за час, норма {band.Norm.Show()}"));

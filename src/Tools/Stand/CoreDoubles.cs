@@ -56,7 +56,5 @@ public static class RuDoubles
 
         public static string Range(double lo, double hi, int decimals = 1) =>
             Math.Abs(lo - hi) < 1e-9 ? Ru.Num(lo, decimals) : $"{Ru.Num(lo, decimals)}–{Ru.Num(hi, decimals)}";
-
-        public static string Pct(double share, int decimals = 1) => Ru.Num(share * 100, decimals) + " %";
     }
 }
