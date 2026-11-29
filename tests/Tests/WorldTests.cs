@@ -147,6 +147,49 @@ public static class WorldTests
         Assert.Equal(1, b.FindBuilding(o.Id)!.Rot, "поворот сохраняется");
     }
 
+    [Test("выбор геймдизайнера 29.11: вход")]
+    public static void Entry_cell_must_be_dry_and_free()
+    {
+        var g = TestWorld.New();
+        Assert.Equal("entry_blocked", g.Submit("build house 1 6 2").Code, "вход на север, а там озеро");
+        var site = g.Submit("build house 10 10");
+        Assert.True(site.Ok, site.Text);
+        var (ex, ey) = g.FindBuilding(site.Id)!.Entry;
+        Assert.Equal("blocks_entry", g.Submit($"build house {ex} {ey}").Code, "новая изба закрыла бы вход старой");
+        Assert.Equal("entry_blocked", g.Submit("build house 10 8").Code, "вход (11, 10) упёрся бы в стройку 10 10");
+        foreach (var b in g.W.Buildings.Where(x => x.Built))
+            Assert.True(g.W.Map.Walkable(b.Entry.X, b.Entry.Y), $"у постройки старта №{b.Id} перед входом суша");
+    }
+
+    /// <summary>Тестовая карта с карманом луга x 4–7, y 12–16 в кольце воды; open — проход в две клетки на восток (8, 14–15).</summary>
+    static Game Pocket(bool open)
+    {
+        var m = TestWorld.Map();
+        for (int y = 11; y <= 17; y++)
+            for (int x = 3; x <= 8; x++)
+            {
+                bool ring = x == 3 || x == 8 || y == 11 || y == 17;
+                bool gap = open && x == 8 && y is 14 or 15;
+                int i = m.Index(x, y);
+                m.LandLayer[i] = (byte)(ring && !gap ? Land.Water : Land.Meadow);
+                m.WaterLayer[i] = (byte)(ring && !gap ? 1 : 0);
+            }
+        return Game.New(TestWorld.B, new Settings(1, 32, Season.Summer), m);
+    }
+
+    [Test("14.5")]
+    public static void Rule_14_5_entry_reachable_and_nobody_locked_in()
+    {
+        Assert.Equal("unreachable", Pocket(open: false).Submit("build house 5 12").Code, "изба в кармане за водой: до входа не дойти от амбара");
+        var g = Pocket(open: true);
+        Assert.True(g.Submit("build house 5 12").Ok, "через проход дойти можно");
+        string before = g.Hash();
+        var o = g.Submit("build house 8 14");
+        Assert.Equal("locks_entry", o.Code, "изба в проходе заперла бы избу в кармане: " + o.Text);
+        Assert.Equal(before, g.Hash(), "отказ ничего не меняет");
+        Assert.True(g.Submit("build house 9 12").Ok, "рядом с проходом, не закрывая его, — можно");
+    }
+
     [Test("§12")]
     public static void Near_water_and_near_forest()
     {

@@ -110,7 +110,7 @@ public sealed partial class Game
         }
         if (c.Rot is < 0 or > 3) return Outcome.No("bad_rotation", $"поворот — 0, 1, 2 или 3 четверти, а не {c.Rot}");
         int w = c.Rot % 2 == 0 ? def.Size[0] : def.Size[1], h = c.Rot % 2 == 0 ? def.Size[1] : def.Size[0];
-        var place = CheckPlace(def, c.X, c.Y, w, h);
+        var place = CheckPlace(def, c.X, c.Y, w, h, c.Rot) ?? CheckReach(c.Settlement, c.X, c.Y, w, h, c.Rot);
         if (place is not null) return place;
         var site = new MapBuilding { Id = NewId(), Settlement = c.Settlement, Type = def.Id, X = c.X, Y = c.Y, W = w, H = h, Rot = c.Rot };
         W.Buildings.Add(site);
@@ -119,7 +119,7 @@ public sealed partial class Game
     }
 
     /// <summary>Где можно строить: в карте, по виду земли, не на дереве (14.1), не поверх постройки, «у воды», «у леса».</summary>
-    Outcome? CheckPlace(Building def, int x, int y, int w, int h)
+    Outcome? CheckPlace(Building def, int x, int y, int w, int h, int rot)
     {
         var map = W.Map;
         if (!map.In(x, y) || !map.In(x + w - 1, y + h - 1))
@@ -132,7 +132,16 @@ public sealed partial class Game
                 if (map.HasTree(xx, yy)) return Outcome.No("tree", $"клетка ({xx}, {yy}): дерево — место сначала расчистят лесорубы (14.1)");
             }
         foreach (var o in W.Buildings)
+        {
             if (o.Overlaps(x, y, w, h)) return Outcome.No("occupied", $"место занято: «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
+            var (ex, ey) = o.Entry;
+            if (ex >= x && ex < x + w && ey >= y && ey < y + h)
+                return Outcome.No("blocks_entry", $"постройка закрыла бы вход «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
+        }
+        var entry = EntryOf(x, y, w, h, rot);
+        if (!map.In(entry.X, entry.Y) || !map.Walkable(entry.X, entry.Y) || map.HasTree(entry.X, entry.Y)
+            || W.Buildings.Exists(o => o.Covers(entry.X, entry.Y)))
+            return Outcome.No("entry_blocked", $"перед входом ({entry.X}, {entry.Y}) должна быть суша без постройки и без дерева");
         if (def.Place == Building.PlaceWater && !NearFishWater(x, y, w, h))
             return Outcome.No("not_near_water", $"«{def.Name}» ставят у воды: хоть одна клетка должна граничить с водой, где есть рыба");
         if (def.Place == Building.PlaceForest)
@@ -166,6 +175,26 @@ public sealed partial class Game
                 if (map.In(xx, yy) && map.HasTree(xx, yy) && MapData.Dist2(2 * xx + 1, 2 * yy + 1, cx2, cy2) <= r2) n++;
         return n;
     }
+
+    /// <summary>
+    /// До входа новой постройки можно дойти по суше от амбара, и закладка не запирает вход ни одной другой (заявка «тропы и дороги», 14.5).
+    /// Заливка от входа амбара — с новой постройкой на месте.
+    /// </summary>
+    Outcome? CheckReach(int settlement, int x, int y, int w, int h, int rot)
+    {
+        var barn = W.Buildings.Find(o => o.Settlement == settlement && o.Built && o.Stock is not null);
+        if (barn is null) return null;
+        var seen = Reach.From(W.Map, W.Buildings, barn.Entry, (x, y, w, h));
+        if (!Reach.Has(W.Map, seen, EntryOf(x, y, w, h, rot)))
+            return Outcome.No("unreachable", "до входа не дойти по суше от амбара");
+        foreach (var o in W.Buildings)
+            if (o.Settlement == settlement && !Reach.Has(W.Map, seen, o.Entry))
+                return Outcome.No("locks_entry", $"закладка заперла бы «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: к его входу не дойти от амбара");
+        return null;
+    }
+
+    static (int X, int Y) EntryOf(int x, int y, int w, int h, int rot) =>
+        new MapBuilding { Id = 0, Settlement = 0, Type = "", X = x, Y = y, W = w, H = h, Rot = rot }.Entry;
 
     static string LandCode(Land l) => l switch { Land.Water => "water", Land.Bog => "bog", Land.Stone => "stone", _ => "land" };
 

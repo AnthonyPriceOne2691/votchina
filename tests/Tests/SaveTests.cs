@@ -150,3 +150,47 @@ public static class PlantedSave
     public sealed class Retyped { public int Format { get; init; } public long Head { get; init; } }
     public sealed class Added { public int Format { get; init; } public string Head { get; init; } = ""; public int More { get; init; } }
 }
+
+/// <summary>Партия на карте по зерну: старт ставится на любой карте, одно зерно — одна игра (закон 5).</summary>
+public static class GeneratedGameTests
+{
+    static readonly string Script = "wait 2h\ncheat give log 7\nwait 1d\ncheat take bread 3\nwait 5h";
+
+    [Test("§5")]
+    public static void Start_fits_on_every_generated_map()
+    {
+        var b = TestWorld.B;
+        foreach (int size in new[] { b.Map.Size.Small.Value.Whole32, b.Map.Size.Normal.Value.Whole32, b.Map.Size.War.Value.Whole32 })
+            for (ulong seed = 1; seed <= 40; seed++)
+            {
+                var g = Game.New(b, new Settings(seed, size, Season.Summer));
+                Assert.Equal(3, g.W.Buildings.Count(x => x.Built), $"карта {size}, зерно {seed}: амбар и две избы");
+                Assert.True(g.W.Residents.All(r => r.House != 0), $"карта {size}, зерно {seed}: все по избам");
+            }
+    }
+
+    [Test("закон 5")]
+    public static void Two_runs_of_one_seed_give_one_hash()
+    {
+        var b = TestWorld.B;
+        var s = new Settings(42, b.Map.Size.Small.Value.Whole32, Season.Summer);
+        var r1 = CommandScript.Run(Game.New(b, s), Script);
+        var r2 = CommandScript.Run(Game.New(b, s), Script);
+        var r3 = CommandScript.Run(Game.New(b, s with { Seed = 43 }), Script);
+        Assert.Equal(r1.Hash, r2.Hash, "два запуска одного зерна — один хэш");
+        Assert.True(r1.Hash != r3.Hash, "другое зерно — другая игра");
+    }
+
+    [Test("закон 5")]
+    public static void Save_in_the_middle_on_a_generated_map()
+    {
+        var b = TestWorld.B;
+        var s = new Settings(7, b.Map.Size.Normal.Value.Whole32, Season.Winter);
+        var whole = CommandScript.Run(Game.New(b, s), Script);
+        var a = Game.New(b, s);
+        CommandScript.Run(a, "wait 2h\ncheat give log 7\nwait 9h");
+        var c = Game.Load(b, a.Save());
+        var rest = CommandScript.Run(c, "wait 15h\ncheat take bread 3\nwait 5h");
+        Assert.Equal(whole.Hash, rest.Hash, "сохранение посередине на карте по зерну — тот же хэш");
+    }
+}

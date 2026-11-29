@@ -151,17 +151,17 @@ internal static partial class SaveIO
         return Convert.ToBase64String(bytes);
     }
 
-    static string B64(ushort[] a)
+    static string B64(int[] a)
     {
-        var bytes = new byte[a.Length * 2];
-        for (int i = 0; i < a.Length; i++) BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(2 * i), a[i]);
+        var bytes = new byte[a.Length * 4];
+        for (int i = 0; i < a.Length; i++) BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4 * i), a[i]);
         return Convert.ToBase64String(bytes);
     }
 
-    static void FromB64(string s, ushort[] into, string what)
+    static void FromB64(string s, int[] into, string what)
     {
-        byte[] bytes = Bytes(s, into.Length * 2, what);
-        for (int i = 0; i < into.Length; i++) into[i] = BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(2 * i));
+        byte[] bytes = Bytes(s, into.Length * 4, what);
+        for (int i = 0; i < into.Length; i++) into[i] = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4 * i));
     }
 
     static void FromB64(string s, short[] into, string what)

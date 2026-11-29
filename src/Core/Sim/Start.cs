@@ -69,24 +69,29 @@ internal static class Start
 
     static int Places(Game g, MapBuilding house) => g.B.BuildingOrThrow(house.Type).Places?.Whole32 ?? 0;
 
-    /// <summary>Место под постройку старта: ближе к середине старта, на годной земле, без деревьев, с клеткой прохода вокруг.</summary>
+    /// <summary>
+    /// Место под постройку старта: ближе к середине старта, на годной земле, без деревьев, с клеткой прохода вокруг,
+    /// перед входом суша, все входы достижимы от амбара (14.5). Кандидаты — по порядку (ближе, выше, левее), заливка — только
+    /// для того, кто прошёл дешёвые проверки.
+    /// </summary>
     static (int X, int Y)? FindSpot(Game g, Building def)
     {
         var map = g.W.Map;
         int w = def.Size[0], h = def.Size[1];
         int r = g.B.Map.Honest.StartClearingCells.Value.Whole32;
         int cx2 = 2 * map.StartX + 1, cy2 = 2 * map.StartY + 1;
-        (int X, int Y)? best = null;
-        long bestKey = long.MaxValue;
+        var cands = new List<(long Key, int X, int Y)>();
         for (int y = map.StartY - r; y <= map.StartY + r; y++)
             for (int x = map.StartX - r; x <= map.StartX + r; x++)
             {
                 if (!Fits(g, map, x, y, w, h)) continue;
                 long d2 = MapData.Dist2(2 * x + w, 2 * y + h, cx2, cy2);
-                long key = (d2 * map.Size + y) * map.Size + x; // ближе, потом выше, потом левее — порядок без равных
-                if (key < bestKey) { bestKey = key; best = (x, y); }
+                cands.Add(((d2 * map.Size + y) * map.Size + x, x, y)); // ключ без равных
             }
-        return best;
+        cands.Sort((p, q) => p.Key.CompareTo(q.Key));
+        foreach (var (_, x, y) in cands)
+            if (Reachable(g, map, x, y, w, h)) return (x, y);
+        return null;
     }
 
     static bool Fits(Game g, MapData map, int x, int y, int w, int h)
@@ -96,7 +101,17 @@ internal static class Start
                 if (!map.In(xx, yy) || !map.BuildableLand(xx, yy) || map.HasTree(xx, yy)) return false;
         foreach (var o in g.W.Buildings)
             if (o.Overlaps(x - 1, y - 1, w + 2, h + 2)) return false;
-        return true;
+        var e = new MapBuilding { Id = 0, Settlement = 0, Type = "", X = x, Y = y, W = w, H = h }.Entry;
+        return map.In(e.X, e.Y) && map.Walkable(e.X, e.Y) && !map.HasTree(e.X, e.Y); // перед входом — суша (14.5)
+    }
+
+    static bool Reachable(Game g, MapData map, int x, int y, int w, int h)
+    {
+        var barn = g.W.Buildings.Find(o => o.Stock is not null);
+        if (barn is null) return true;
+        var e = new MapBuilding { Id = 0, Settlement = 0, Type = "", X = x, Y = y, W = w, H = h }.Entry;
+        var seen = Reach.From(map, g.W.Buildings, barn.Entry, (x, y, w, h));
+        return Reach.Has(map, seen, e) && g.W.Buildings.TrueForAll(o => Reach.Has(map, seen, o.Entry));
     }
 }
 

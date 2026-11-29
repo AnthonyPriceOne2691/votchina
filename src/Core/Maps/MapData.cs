@@ -87,8 +87,8 @@ public sealed class MapData
     public byte[] WaterLayer { get; }
     /// <summary>Покрытие клетки (<see cref="Surface"/>).</summary>
     public byte[] SurfaceLayer { get; }
-    /// <summary>Счёт хождения по клетке: растёт от шагов, падает со временем (правила — этап 1).</summary>
-    public ushort[] Wear { get; }
+    /// <summary>Счёт хождения по клетке в тысячных прохода: вход человека — +1000, раз в час — доля из данных (правила троп, этап 1).</summary>
+    public int[] Wear { get; }
     public List<WaterBody> Waters { get; } = [];
 
     public MapData(int size)
@@ -104,7 +104,7 @@ public sealed class MapData
         ItemLayer = new byte[n];
         WaterLayer = new byte[n];
         SurfaceLayer = new byte[n];
-        Wear = new ushort[n];
+        Wear = new int[n];
     }
 
     public int Cells => Size * Size;

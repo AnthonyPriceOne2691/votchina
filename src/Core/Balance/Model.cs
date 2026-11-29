@@ -362,7 +362,6 @@ public sealed class BuildingsFile
 public sealed class ConstructionSection : Section
 {
     public required P HoursPerLoad { get; init; }
-    public required P RoadDirtHours { get; init; }
     public required P RoadPavedHours { get; init; }
     public required P RoadPavedPlanks { get; init; }
     public required P DemolishReturn { get; init; }

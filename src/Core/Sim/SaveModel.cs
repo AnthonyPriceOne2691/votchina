@@ -19,7 +19,7 @@ public static class SaveFormat
     /// <summary>История: номер → отпечаток схемы. Новая схема — новый номер и строка в конец.</summary>
     public static readonly ImmutableArray<(int Number, string Fingerprint)> History =
     [
-        (1, "528b1201e4e76ed7"),
+        (1, "3024276aed01e762"),
     ];
 
     /// <summary>Отпечаток схемы сохранения: имена и типы полей всех записей файла и номера видов в слоях карты.</summary>
@@ -32,6 +32,9 @@ public static class SaveFormat
         var seen = new HashSet<Type>();
         Describe(root, sb, seen);
         foreach (var e in new[] { typeof(Land), typeof(TreeKind), typeof(Item), typeof(Surface) }) DescribeEnum(e, sb);
+        // слои карты идут в файл base64 — их ширина в байтах тоже схема (2 байта → 4 — другой файл)
+        foreach (var p in typeof(MapData).GetProperties().Where(p => p.PropertyType.IsArray).OrderBy(p => p.Name, StringComparer.Ordinal))
+            sb.Append("layer ").Append(p.Name).Append(':').Append(p.PropertyType.GetElementType()!.Name).Append(';');
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..16];
     }
 
@@ -143,7 +146,7 @@ public sealed class MapDto
     public required string Items { get; init; }
     public required string Water { get; init; }
     public required string Surface { get; init; }
-    /// <summary>Счёт хождения — по 2 байта без знака, младший первым.</summary>
+    /// <summary>Счёт хождения — в тысячных прохода, по 4 байта, младший первым.</summary>
     public required string Wear { get; init; }
     public required WaterDto[] Waters { get; init; }
 }
