@@ -1,0 +1,130 @@
+namespace Votchina.Core.Balance;
+
+// Схема map.json и regions.json: карта, честность, край (механика §3). Классы и есть схема — как в Model.cs.
+
+// ---------- map.json ----------
+
+public sealed class MapFile
+{
+    public required MapSizeSection Size { get; init; }
+    public required LandSection Land { get; init; }
+    public required HonestSection Honest { get; init; }
+    public required NatureSection Nature { get; init; }
+}
+
+public sealed class MapSizeSection : Section
+{
+    public required P CellM { get; init; }
+    public required P Small { get; init; }
+    public required P Normal { get; init; }
+    public required P War { get; init; }
+}
+
+public sealed class LandSection : Section
+{
+    public required PR Fertility { get; init; }
+    public required P ForestDensity { get; init; }
+    public required PR AshSites { get; init; }
+}
+
+/// <summary>Честность карты (механика 3.5, 3.6): всё — в радиусе radius от середины старта, по достижимой суше.</summary>
+public sealed class HonestSection : Section
+{
+    public required P Radius { get; init; }
+    public required P Trees { get; init; }
+    public required P FarmCells { get; init; }
+    public required P FarmFertility { get; init; }
+    /// <summary>3.6 Поляна старта: высоких деревьев нет ближе стольких клеток от середины старта.</summary>
+    public required P StartClearingCells { get; init; }
+    /// <summary>Воды с рыбой не меньше.</summary>
+    public required P FishWaterCells { get; init; }
+    /// <summary>Мест глины или камня не меньше.</summary>
+    public required P ClayStoneSpots { get; init; }
+    /// <summary>Мест ягод и грибов не меньше.</summary>
+    public required P ForageSpots { get; init; }
+    /// <summary>Бортей не меньше.</summary>
+    public required P BeeTrees { get; init; }
+    /// <summary>Сплошного леса для дичи не меньше (лес у охотничьей избы).</summary>
+    public required P GameForestCells { get; init; }
+}
+
+public sealed class NatureSection : Section
+{
+    public required P FishStock { get; init; }
+    public required P FishRegen { get; init; }
+    public required P GameStock { get; init; }
+    public required P GameRegen { get; init; }
+    public required P TreeRegrowDays { get; init; }
+}
+
+// ---------- regions.json ----------
+
+/// <summary>Края (механика 3.1): ключ края выбирается при создании партии; другой край — ещё одна запись, без кода.</summary>
+public sealed class RegionsFile
+{
+    public required Region[] Regions { get; init; }
+}
+
+public sealed class Region
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required string Stage { get; init; }
+    public required St St { get; init; }
+    public string? Ref { get; init; }
+    public string? Note { get; init; }
+    /// <summary>Доли пород в лесу карты, сумма — 1.</summary>
+    public required ForestMix Forest { get; init; }
+    /// <summary>Порода, что встаёт на вырубке у города (этап 2).</summary>
+    public required IdList Regrowth { get; init; }
+    /// <summary>Вид камня — имена для текста и вида.</summary>
+    public required NameList Stone { get; init; }
+    /// <summary>Что даёт болото — ключи товаров.</summary>
+    public required IdList Bog { get; init; }
+    public required Beast[] Beasts { get; init; }
+    public required Raider[] Raiders { get; init; }
+    public required BadYear[] BadYears { get; init; }
+}
+
+/// <summary>Породы леса (механика 3.3): ель, сосна, берёза, дуб.</summary>
+public sealed class ForestMix
+{
+    public required P Spruce { get; init; }
+    public required P Pine { get; init; }
+    public required P Birch { get; init; }
+    public required P Oak { get; init; }
+}
+
+/// <summary>Зверь края: kind — «опасный», «дичь», «пушной», можно несколько.</summary>
+public sealed class Beast
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required string[] Kind { get; init; }
+    public required St St { get; init; }
+    public string? Note { get; init; }
+}
+
+/// <summary>Налётчики края (§17): путь «суша» или «вода», сезоны карты, что берут, доля набегов.</summary>
+public sealed class Raider
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required string Way { get; init; }
+    public required string[] Seasons { get; init; }
+    public required string[] Takes { get; init; }
+    public required P Share { get; init; }
+    public required St St { get; init; }
+    public string? Note { get; init; }
+}
+
+/// <summary>Причина плохого года (погода внутри сезона, §4): в каких сезонах и доля среди плохих лет.</summary>
+public sealed class BadYear
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public required string[] Seasons { get; init; }
+    public required P Share { get; init; }
+    public required St St { get; init; }
+    public string? Note { get; init; }
+}

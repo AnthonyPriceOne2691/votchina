@@ -59,7 +59,6 @@ public sealed class P : Param
 {
     public Fx? V { get; init; }
     [JsonIgnore] public Fx Value => V ?? throw new MissingNumberException(Path);
-    [JsonIgnore] public double D => Value.ToDouble();
     [JsonIgnore] public bool IsOpen => V is null;
 }
 
@@ -80,7 +79,6 @@ public sealed class PS : Param
     };
 
     public Fx this[Season s] => Get(s) ?? throw new MissingNumberException($"{Path}.{s.Key()}");
-    public double D(Season s) => this[s].ToDouble();
 }
 
 /// <summary>Промежуток «от и до»: {"lo": 12, "hi": 24}.</summary>
@@ -90,14 +88,18 @@ public sealed class PR : Param
     public Fx? Hi { get; init; }
     [JsonIgnore] public Fx LoValue => Lo ?? throw new MissingNumberException(Path + ".lo");
     [JsonIgnore] public Fx HiValue => Hi ?? throw new MissingNumberException(Path + ".hi");
-    [JsonIgnore] public double DLo => LoValue.ToDouble();
-    [JsonIgnore] public double DHi => HiValue.ToDouble();
 }
 
 /// <summary>Список имён из таблиц (товары или постройки) с пометкой: {"ids": ["fish", "furs"], "st": "решено"}.</summary>
 public sealed class IdList : Entry
 {
     public required string[] Ids { get; init; }
+}
+
+/// <summary>Список имён для текста и вида (не ключи таблиц): {"names": ["плитняк", "валуны"], "st": "прикидка"}.</summary>
+public sealed class NameList : Entry
+{
+    public required string[] Names { get; init; }
 }
 
 /// <summary>Список по сезону карты (набор огорода).</summary>

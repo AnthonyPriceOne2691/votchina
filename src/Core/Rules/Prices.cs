@@ -30,8 +30,8 @@ public static class Prices
         var list = new List<Source>();
         foreach (var bl in b.AllBuildings)
         {
-            if (bl.Field && good == "grain") list.Add(new Source(bl, null));
-            foreach (var r in bl.Recipes.Where(r => r.When is null && r.Per == "работник" && r.Out.ContainsKey(good)))
+            if (bl.Field && good == Field.Crop) list.Add(new Source(bl, null));
+            foreach (var r in bl.Recipes.Where(r => r.When is null && r.ByWorker && r.Out.ContainsKey(good)))
                 list.Add(new Source(bl, r));
         }
         return list;
@@ -69,7 +69,7 @@ public static class Prices
     public static Unit? From(BalanceData b, Source src, string good, Func<string, Unit?> market)
     {
         var p = b.Trade.Prices;
-        Fx carry = p.CarryHoursPerLoad.Value / b.Good(good)!.Carry;
+        Fx carry = p.CarryHoursPerLoad.Value / b.GoodOrThrow(good).Carry;
         Fx work, inKuna = Fx.Zero, inHours = Fx.Zero;
         if (src.Recipe is not { } r)
         {

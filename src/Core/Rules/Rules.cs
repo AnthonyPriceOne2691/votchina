@@ -112,6 +112,9 @@ public static class Conditions
 /// <summary>Поле (механика §11).</summary>
 public static class Field
 {
+    /// <summary>Что даёт поле гумна: зерно одно, как кукуруза в «ВиМ» (журнал решений 29.11). Одно место на всё ядро и стенд.</summary>
+    public const string Crop = "grain";
+
     /// <summary>11 Человеко-часы пахаря на клин за цикл: пахота, сев, жатва, молотьба.</summary>
     public static Fx LaborHours(BalanceData b)
     {

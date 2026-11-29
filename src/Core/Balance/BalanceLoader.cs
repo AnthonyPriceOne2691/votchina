@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Collections;
 using System.Reflection;
 using System.Text.Json;
@@ -22,6 +23,7 @@ public sealed class BalanceData
     public required TradeFile Trade { get; init; }
     public required MoneyFile Money { get; init; }
     public required ThreatsFile Threats { get; init; }
+    public required RegionsFile Regions { get; init; }
 
     /// <summary>Все числа с путём, пометкой и этапом — по порядку обхода.</summary>
     [JsonIgnore] public IReadOnlyList<Entry> Entries { get; internal set; } = [];
@@ -35,6 +37,11 @@ public sealed class BalanceData
     public Building? Building(string id) => Buildings.Buildings.FirstOrDefault(b => b.Id == id);
     public Building BuildingOrThrow(string id) =>
         Building(id) ?? throw new KeyNotFoundException($"нет постройки «{id}» в buildings.json");
+    public Region? Region(string id) => Regions.Regions.FirstOrDefault(r => r.Id == id);
+    public Region RegionOrThrow(string id) =>
+        Region(id) ?? throw new KeyNotFoundException($"нет края «{id}» в regions.json");
+    public Good GoodOrThrow(string id) =>
+        Good(id) ?? throw new KeyNotFoundException($"нет товара «{id}» в goods.json");
 }
 
 public sealed record LoadError(string File, string Path, long? Line, string Text);
@@ -46,8 +53,8 @@ public sealed record LoadResult(BalanceData? Data, IReadOnlyList<LoadError> Erro
 
 public static class BalanceLoader
 {
-    public static readonly string[] Files =
-        ["time", "map", "seasons", "start", "people", "farming", "goods", "roles", "buildings", "logistics", "trade", "money", "threats"];
+    public static readonly ImmutableArray<string> Files =
+        ["time", "map", "seasons", "start", "people", "farming", "goods", "roles", "buildings", "logistics", "trade", "money", "threats", "regions"];
 
     public static JsonSerializerOptions Options { get; } = MakeOptions();
 
@@ -93,6 +100,7 @@ public static class BalanceLoader
         var trade = One<TradeFile>("trade");
         var money = One<MoneyFile>("money");
         var threats = One<ThreatsFile>("threats");
+        var regions = One<RegionsFile>("regions");
 
         if (errors.Count > 0) return new(null, errors);
 
@@ -100,7 +108,7 @@ public static class BalanceLoader
         {
             Time = time!, Map = map!, Seasons = seasons!, Start = start!, People = people!, Farming = farming!,
             Goods = goods!, Roles = roles!, Buildings = buildings!, Logistics = logistics!, Trade = trade!,
-            Money = money!, Threats = threats!,
+            Money = money!, Threats = threats!, Regions = regions!,
         };
         data.Entries = EntryIndex.Build(data);
         return new(data, errors);

@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Votchina.Core;
 
 /// <summary>Сезон карты: выбирается при создании и в партии не меняется (решено 29.11).</summary>
@@ -5,7 +7,7 @@ public enum Season { Spring, Summer, Autumn, Winter }
 
 public static class Seasons
 {
-    public static readonly Season[] All = [Season.Spring, Season.Summer, Season.Autumn, Season.Winter];
+    public static readonly ImmutableArray<Season> All = [Season.Spring, Season.Summer, Season.Autumn, Season.Winter];
 
     public static string Key(this Season s) => s switch
     {

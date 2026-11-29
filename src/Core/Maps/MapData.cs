@@ -1,0 +1,118 @@
+namespace Votchina.Core.Maps;
+
+/// <summary>Вид земли клетки (механика 3.3). Номера — в сохранении: новый вид — только в конец.</summary>
+public enum Land : byte
+{
+    Meadow = 0,
+    Forest = 1,
+    Arable = 2,
+    Sand = 3,
+    Bog = 4,
+    Stone = 5,
+    Water = 6,
+}
+
+/// <summary>Порода дерева (механика 3.3). None — дерева нет. Номера — в сохранении.</summary>
+public enum TreeKind : byte
+{
+    None = 0,
+    Spruce = 1,
+    Pine = 2,
+    Birch = 3,
+    Oak = 4,
+}
+
+/// <summary>Предмет на клетке (механика 3.3): одно на клетку. Номера — в сохранении.</summary>
+public enum Item : byte
+{
+    None = 0,
+    /// <summary>Ягодник (на болоте — клюква).</summary>
+    Berries = 1,
+    /// <summary>Грибное место.</summary>
+    Mushrooms = 2,
+    /// <summary>Борть — дупло с пчёлами в дереве; на клетке с деревом.</summary>
+    BeeTree = 3,
+    /// <summary>Глина: у берегов и на склонах.</summary>
+    Clay = 4,
+    /// <summary>Болотная руда: на болоте.</summary>
+    Ore = 5,
+    /// <summary>Камень для ломки: на каменистой земле и холмах.</summary>
+    StoneDeposit = 6,
+    /// <summary>«Старое пепелище» для кладов (механика §16).</summary>
+    AshSite = 7,
+}
+
+/// <summary>Водоём: река или озеро. Запас рыбы — состояние (рыбаки его тратят, он восстанавливается — 3.8).</summary>
+public sealed class WaterBody
+{
+    public required int Id { get; init; }
+    public required bool River { get; init; }
+    public required int Cells { get; init; }
+    public required Fx Fish { get; set; }
+}
+
+/// <summary>
+/// Карта партии — слои массивами (разведка 03, «Раскладка данных»): клетка (x, y) — индекс y × Size + x.
+/// Высота — в сантиметрах; вода — одна плоскость на высоте 0, суша выше, дно ниже.
+/// Плодородие — в тысячных (как Fx), только у пашенной земли, у остальной — 0.
+/// Рост дерева — 0…100 (100 — взрослое); у клетки без дерева — 0.
+/// Номер водоёма — 0 у суши, иначе Id из <see cref="Waters"/>.
+/// </summary>
+public sealed class MapData
+{
+    public int Size { get; }
+    /// <summary>Середина старта: от неё считаются поляна (3.6) и честность (3.5).</summary>
+    public int StartX { get; set; }
+    public int StartY { get; set; }
+
+    public short[] Height { get; }
+    public byte[] LandLayer { get; }
+    public short[] Fertility { get; }
+    public byte[] TreeLayer { get; }
+    public byte[] Growth { get; }
+    public byte[] ItemLayer { get; }
+    public byte[] WaterLayer { get; }
+    public List<WaterBody> Waters { get; } = [];
+
+    public MapData(int size)
+    {
+        if (size is < 16 or > 512) throw new ArgumentOutOfRangeException(nameof(size), size, "карта от 16 до 512 клеток");
+        Size = size;
+        int n = size * size;
+        Height = new short[n];
+        LandLayer = new byte[n];
+        Fertility = new short[n];
+        TreeLayer = new byte[n];
+        Growth = new byte[n];
+        ItemLayer = new byte[n];
+        WaterLayer = new byte[n];
+    }
+
+    public int Cells => Size * Size;
+    public bool In(int x, int y) => (uint)x < (uint)Size && (uint)y < (uint)Size;
+    public int Index(int x, int y) => In(x, y) ? y * Size + x : throw new ArgumentOutOfRangeException(nameof(x), $"клетка ({x}, {y}) вне карты {Size}×{Size}");
+
+    public Land LandAt(int x, int y) => (Land)LandLayer[Index(x, y)];
+    public TreeKind TreeAt(int x, int y) => (TreeKind)TreeLayer[Index(x, y)];
+    public Item ItemAt(int x, int y) => (Item)ItemLayer[Index(x, y)];
+    public int HeightAt(int x, int y) => Height[Index(x, y)];
+    public Fx FertilityAt(int x, int y) => new(Fertility[Index(x, y)]);
+    public int GrowthAt(int x, int y) => Growth[Index(x, y)];
+    /// <summary>Водоём клетки; номера водоёмов идут подряд с 1: Waters[i].Id == i + 1.</summary>
+    public WaterBody? WaterAt(int x, int y)
+    {
+        int id = WaterLayer[Index(x, y)];
+        return id == 0 ? null : Waters[id - 1];
+    }
+
+    public bool HasTree(int x, int y) => TreeLayer[Index(x, y)] != 0;
+
+    /// <summary>Квадрат расстояния между клетками: «в радиусе R» — это dx² + dy² ≤ R², без корней и дробей.</summary>
+    public static int Dist2(int x1, int y1, int x2, int y2) => (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2);
+
+    /// <summary>По суше можно пройти: не вода и не болото (заявка «край и карта», 29.11).</summary>
+    public bool Walkable(int x, int y) => LandAt(x, y) is not (Land.Water or Land.Bog);
+
+    /// <summary>Под постройку годится по виду земли: не вода, не болото, не камень (заявка «край и карта», 29.11).</summary>
+    public bool BuildableLand(int x, int y) => LandAt(x, y) is not (Land.Water or Land.Bog or Land.Stone);
+}
