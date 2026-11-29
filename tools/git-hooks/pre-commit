@@ -1,17 +1,108 @@
 #!/bin/bash
-# Гейт коммита: личных путей в коммите нет; сборка, тесты и слой 0 зелёные.
+# Гейт коммита: личных путей в коммите нет; сборка, тесты и слой 0 зелёные — на том, что коммитится.
+# В одной рабочей папке правят несколько сессий, поэтому гейт проверяет не её, а снимок индекса в своей папке:
+# коммит не проходит за счёт чужих незакоммиченных файлов и не падает из-за чужих недописанных. git stash не нужен —
+# рабочую папку и индекс гейт не трогает. Папка гейта своя у каждой рабочей копии (.git/…/stand-gate), сборка в ней
+# идёт с кэша: checkout переписывает только изменившиеся файлы. checkout и clean идут только в проверенную папку гейта
+# (gate_ok): своя git-копия в git-папке этой рабочей копии, HEAD отвязана. Проверка — GateTests.
 set -u
-root="$(git rev-parse --show-toplevel)"
+root="$(git rev-parse --show-toplevel)" || exit 1
+
 # Репозиторий публичный: личные пути (папка пользователя, временные папки сессий) в коммит не идут.
 bad=""
 while IFS= read -r -d '' f; do
-  if git show ":$f" 2>/dev/null | grep -q -I -E '/Users/[A-Za-z]|-Users-[A-Za-z]'; then
+  if git show ":$f" 2>/dev/null | grep -q -a -E '/Users/[A-Za-z]|-Users-[A-Za-z]'; then # -a: и в двоичных (png, glb)
     bad="$bad
   $f"
   fi
-done < <(git diff --cached --name-only -z --diff-filter=ACM)
+done < <(git diff --cached --name-only -z --no-renames --diff-filter=d) # всё, кроме удалений; git mv — как новый файл
 if [ -n "$bad" ]; then
   echo "В коммите личные пути (/Users/…): замени на <корень проекта> или <временная папка сессии>:$bad" >&2
   exit 1
 fi
-exec "$root/stand.sh" check
+
+# Окно игры: правка в game/ — гейт соберёт и C# проекта Godot. Считаем до перехода в папку гейта: индекс коммита — отсюда.
+game=$(git diff --cached --name-only --no-renames -- game/ | head -n 1)
+
+# Снимок того, что коммитится: дерево индекса (у «git commit -a» и частичного коммита свой индекс — GIT_INDEX_FILE)
+# и коммит-однодневка на нём, без подписи. На него встаёт папка гейта; в историю он не попадает.
+tree=$(git write-tree) || { echo "гейт: индекс не записать в дерево (конфликт слияния?)" >&2; exit 1; }
+snap=$(git commit-tree --no-gpg-sign "$tree" -m "гейт: снимок индекса") || exit 1
+
+# Папка гейта: git-папка этой рабочей копии (путь без ссылок) и в ней буквально stand-gate. Ссылку на этом месте
+# не раскрываем: она не папка гейта, и её снесёт пересборка, не тронув то, куда она ведёт.
+gitdir=$(cd "$(git rev-parse --absolute-git-dir)" && pwd -P) || exit 1
+common=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)" && pwd -P) || exit 1
+gate="$gitdir/stand-gate"
+[ "$gate" != "$root" ] || exit 1
+
+# Git папки гейта и стенд в ней — без переменных git из хука (индекс коммита, GIT_DIR, GIT_WORK_TREE…): им они чужие.
+clean_env() { env $(compgen -e | grep '^GIT_' | sed 's/^/-u /') "$@"; }
+# Папка гейта своя и в порядке: настоящая папка с файлом .git; её git-папка — <common>/worktrees/<id> с обратной
+# ссылкой на неё; git видит в ней её саму; HEAD отвязана. Иначе её не трогаем (чужой .git, ветка), а собираем заново.
+gate_ok() {
+  [ -d "$gate" ] && [ ! -L "$gate" ] && [ -f "$gate/.git" ] && [ ! -L "$gate/.git" ] || return 1
+  local gd back
+  gd=$(clean_env git -C "$gate" rev-parse --absolute-git-dir 2>/dev/null) && gd=$(cd "$gd" && pwd -P) || return 1
+  [ "$(dirname "$gd")" = "$common/worktrees" ] || return 1
+  back=$(cat "$gd/gitdir" 2>/dev/null) && back="$(cd "$(dirname "$back")" 2>/dev/null && pwd -P)/$(basename "$back")" || return 1
+  [ "$back" = "$gate/.git" ] || return 1
+  [ "$(clean_env git -C "$gate" rev-parse --show-toplevel 2>/dev/null)" = "$gate" ] || return 1
+  ! clean_env git -C "$gate" symbolic-ref -q HEAD >/dev/null 2>&1
+}
+
+# Замок: два коммита из одной рабочей копии разом папку гейта не делят. Замок умершего гейта снимается сам:
+# его pid не живёт или pid нет дольше минуты (гейт прервали сразу после mkdir).
+lock="$gate.lock"
+unlock() { rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; }
+while ! mkdir "$lock" 2>/dev/null; do
+  owner=$(cat "$lock/pid" 2>/dev/null || true)
+  if { [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; } || { [ -z "$owner" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
+    # снимаем только тот замок, что видели мёртвым: свежий замок другого ждущего не трогаем
+    [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$owner" ] && unlock
+    continue
+  fi
+  [ -n "${waited:-}" ] || echo "гейт занят другим коммитом (pid ${owner:-?}) — жду…" >&2
+  waited=1
+  sleep 1
+done
+trap unlock EXIT
+trap 'exit 130' INT TERM
+echo $$ > "$lock/pid"
+
+# Стенд-сирота: гейт убили (kill -9), а стенд или сборка окна в папке гейта ещё идут — ждём их конца, файлы не трогаем.
+for l in "$gate/.stand.lock" "$gate/game/.godot/run.lock"; do
+  while o=$(cat "$l/pid" 2>/dev/null) && [ -n "$o" ] && kill -0 "$o" 2>/dev/null; do
+    [ -n "${orphan:-}" ] || echo "гейт: в папке гейта ещё идёт прошлый прогон (pid $o) — жду…" >&2
+    orphan=1
+    sleep 1
+  done
+done
+
+# Папка гейта на снимке (checkout --detach: ветку не двигает никогда). Нет её, сломана, чужая — собирается заново.
+if ! { gate_ok && clean_env git -C "$gate" checkout -q --detach -f "$snap"; }; then
+  echo "гейт: папка гейта $(basename "$gate") собирается заново — дольше обычного" >&2
+  rm -rf "$gate"
+  clean_env git worktree add -q -f --detach "$gate" "$snap" && gate_ok || { echo "гейт: папку гейта не подготовить" >&2; exit 1; }
+fi
+clean_env git -C "$gate" clean -fdq || exit 1 # лишнее неигнорируемое; artifacts/ и .godot/ — кэш сборки, остаются
+
+cd "$gate" || exit 1
+clean_env ./stand.sh check || exit 1
+# Сборка C# окна — без импорта и кадров: их гоняет game/godot.sh check у программиста клиента.
+if [ -n "$game" ] && [ -x game/godot.sh ]; then
+  if [ -d /Applications/Godot_mono.app ]; then
+    echo "гейт: правка в game/ — сборка C# окна" >&2
+    clean_env game/godot.sh build || exit 1
+  else
+    echo "гейт: правка в game/, а Godot не стоит — сборку окна пропускаю" >&2
+  fi
+fi
+
+# Индекс мог поменяться, пока шла проверка (чужой git add, mv, rm): git коммитит индекс на конец хука, и это ушло бы
+# непроверенным. Сверяем из рабочей папки: GIT_INDEX_FILE у хука бывает относительным (.git/index).
+now=$(cd "$root" && git write-tree) || exit 1
+if [ "$now" != "$tree" ]; then
+  echo "гейт: индекс поменялся, пока шла проверка (чужой git add, mv или rm) — проверено не то, что ушло бы в коммит; повтори коммит" >&2
+  exit 1
+fi
