@@ -1,0 +1,1521 @@
+{
+ "source": "SkeletonProfileHumanoid из Godot 4.7.2.stable.mono (ed1daf0bf), снято 29.11.2026 командой godot --headless --script с выводом get_bone_name/get_bone_parent/is_required/get_reference_pose",
+ "space": "Godot: Y вверх, лицом к +Z, левая сторона +X; basis_x/y/z — столбцы базиса (оси кости в системе родителя), origin — сдвиг от родителя в позе-образце",
+ "root_bone": "Root",
+ "scale_base_bone": "Hips",
+ "bone_count": 56,
+ "bones": [
+  {
+   "index": 0,
+   "name": "Root",
+   "parent": "",
+   "required": false,
+   "group": "Body",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "index": 1,
+   "name": "Hips",
+   "parent": "Root",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.75,
+    0.0
+   ]
+  },
+  {
+   "index": 2,
+   "name": "Spine",
+   "parent": "Hips",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.1,
+    0.0
+   ]
+  },
+  {
+   "index": 3,
+   "name": "Chest",
+   "parent": "Spine",
+   "required": false,
+   "group": "Body",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.1,
+    0.0
+   ]
+  },
+  {
+   "index": 4,
+   "name": "UpperChest",
+   "parent": "Chest",
+   "required": false,
+   "group": "Body",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.1,
+    0.0
+   ]
+  },
+  {
+   "index": 5,
+   "name": "Neck",
+   "parent": "UpperChest",
+   "required": false,
+   "group": "Body",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.1,
+    0.0
+   ]
+  },
+  {
+   "index": 6,
+   "name": "Head",
+   "parent": "Neck",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.1,
+    0.0
+   ]
+  },
+  {
+   "index": 7,
+   "name": "LeftEye",
+   "parent": "Head",
+   "required": false,
+   "group": "Face",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "basis_z": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "origin": [
+    0.05,
+    0.15,
+    0.0
+   ]
+  },
+  {
+   "index": 8,
+   "name": "RightEye",
+   "parent": "Head",
+   "required": false,
+   "group": "Face",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "basis_z": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "origin": [
+    -0.05,
+    0.15,
+    0.0
+   ]
+  },
+  {
+   "index": 9,
+   "name": "Jaw",
+   "parent": "Head",
+   "required": false,
+   "group": "Face",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "basis_z": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "origin": [
+    0.0,
+    0.05,
+    0.05
+   ]
+  },
+  {
+   "index": 10,
+   "name": "LeftShoulder",
+   "parent": "UpperChest",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "basis_y": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "origin": [
+    0.05,
+    0.1,
+    0.0
+   ]
+  },
+  {
+   "index": 11,
+   "name": "LeftUpperArm",
+   "parent": "LeftShoulder",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "origin": [
+    0.0,
+    0.05,
+    0.0
+   ]
+  },
+  {
+   "index": 12,
+   "name": "LeftLowerArm",
+   "parent": "LeftUpperArm",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "origin": [
+    0.0,
+    0.25,
+    0.0
+   ]
+  },
+  {
+   "index": 13,
+   "name": "LeftHand",
+   "parent": "LeftLowerArm",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "origin": [
+    0.0,
+    0.25,
+    0.0
+   ]
+  },
+  {
+   "index": 14,
+   "name": "LeftThumbMetacarpal",
+   "parent": "LeftHand",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "basis_y": [
+    -0.577,
+    0.816,
+    0.0
+   ],
+   "basis_z": [
+    0.816,
+    0.577,
+    0.0
+   ],
+   "origin": [
+    -0.025,
+    0.025,
+    0.0
+   ]
+  },
+  {
+   "index": 15,
+   "name": "LeftThumbProximal",
+   "parent": "LeftThumbMetacarpal",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.043,
+    0.0
+   ]
+  },
+  {
+   "index": 16,
+   "name": "LeftThumbDistal",
+   "parent": "LeftThumbProximal",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.043,
+    0.0
+   ]
+  },
+  {
+   "index": 17,
+   "name": "LeftIndexProximal",
+   "parent": "LeftHand",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    -0.025,
+    0.075,
+    0.0
+   ]
+  },
+  {
+   "index": 18,
+   "name": "LeftIndexIntermediate",
+   "parent": "LeftIndexProximal",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.05,
+    0.0
+   ]
+  },
+  {
+   "index": 19,
+   "name": "LeftIndexDistal",
+   "parent": "LeftIndexIntermediate",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.025,
+    0.0
+   ]
+  },
+  {
+   "index": 20,
+   "name": "LeftMiddleProximal",
+   "parent": "LeftHand",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.075,
+    0.0
+   ]
+  },
+  {
+   "index": 21,
+   "name": "LeftMiddleIntermediate",
+   "parent": "LeftMiddleProximal",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.075,
+    0.0
+   ]
+  },
+  {
+   "index": 22,
+   "name": "LeftMiddleDistal",
+   "parent": "LeftMiddleIntermediate",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.025,
+    0.0
+   ]
+  },
+  {
+   "index": 23,
+   "name": "LeftRingProximal",
+   "parent": "LeftHand",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.025,
+    0.075,
+    0.0
+   ]
+  },
+  {
+   "index": 24,
+   "name": "LeftRingIntermediate",
+   "parent": "LeftRingProximal",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.05,
+    0.0
+   ]
+  },
+  {
+   "index": 25,
+   "name": "LeftRingDistal",
+   "parent": "LeftRingIntermediate",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.025,
+    0.0
+   ]
+  },
+  {
+   "index": 26,
+   "name": "LeftLittleProximal",
+   "parent": "LeftHand",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.05,
+    0.05,
+    0.0
+   ]
+  },
+  {
+   "index": 27,
+   "name": "LeftLittleIntermediate",
+   "parent": "LeftLittleProximal",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.05,
+    0.0
+   ]
+  },
+  {
+   "index": 28,
+   "name": "LeftLittleDistal",
+   "parent": "LeftLittleIntermediate",
+   "required": false,
+   "group": "LeftHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.025,
+    0.0
+   ]
+  },
+  {
+   "index": 29,
+   "name": "RightShoulder",
+   "parent": "UpperChest",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "basis_y": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "origin": [
+    -0.05,
+    0.1,
+    0.0
+   ]
+  },
+  {
+   "index": 30,
+   "name": "RightUpperArm",
+   "parent": "RightShoulder",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "origin": [
+    0.0,
+    0.05,
+    0.0
+   ]
+  },
+  {
+   "index": 31,
+   "name": "RightLowerArm",
+   "parent": "RightUpperArm",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "origin": [
+    0.0,
+    0.25,
+    0.0
+   ]
+  },
+  {
+   "index": 32,
+   "name": "RightHand",
+   "parent": "RightLowerArm",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "origin": [
+    0.0,
+    0.25,
+    0.0
+   ]
+  },
+  {
+   "index": 33,
+   "name": "RightThumbMetacarpal",
+   "parent": "RightHand",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "basis_y": [
+    0.577,
+    0.816,
+    0.0
+   ],
+   "basis_z": [
+    -0.816,
+    0.577,
+    0.0
+   ],
+   "origin": [
+    0.025,
+    0.025,
+    0.0
+   ]
+  },
+  {
+   "index": 34,
+   "name": "RightThumbProximal",
+   "parent": "RightThumbMetacarpal",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.043,
+    0.0
+   ]
+  },
+  {
+   "index": 35,
+   "name": "RightThumbDistal",
+   "parent": "RightThumbProximal",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.043,
+    0.0
+   ]
+  },
+  {
+   "index": 36,
+   "name": "RightIndexProximal",
+   "parent": "RightHand",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.025,
+    0.075,
+    0.0
+   ]
+  },
+  {
+   "index": 37,
+   "name": "RightIndexIntermediate",
+   "parent": "RightIndexProximal",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.05,
+    0.0
+   ]
+  },
+  {
+   "index": 38,
+   "name": "RightIndexDistal",
+   "parent": "RightIndexIntermediate",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.025,
+    0.0
+   ]
+  },
+  {
+   "index": 39,
+   "name": "RightMiddleProximal",
+   "parent": "RightHand",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.075,
+    0.0
+   ]
+  },
+  {
+   "index": 40,
+   "name": "RightMiddleIntermediate",
+   "parent": "RightMiddleProximal",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.075,
+    0.0
+   ]
+  },
+  {
+   "index": 41,
+   "name": "RightMiddleDistal",
+   "parent": "RightMiddleIntermediate",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.025,
+    0.0
+   ]
+  },
+  {
+   "index": 42,
+   "name": "RightRingProximal",
+   "parent": "RightHand",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    -0.025,
+    0.075,
+    0.0
+   ]
+  },
+  {
+   "index": 43,
+   "name": "RightRingIntermediate",
+   "parent": "RightRingProximal",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.05,
+    0.0
+   ]
+  },
+  {
+   "index": 44,
+   "name": "RightRingDistal",
+   "parent": "RightRingIntermediate",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.025,
+    0.0
+   ]
+  },
+  {
+   "index": 45,
+   "name": "RightLittleProximal",
+   "parent": "RightHand",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    -0.05,
+    0.05,
+    0.0
+   ]
+  },
+  {
+   "index": 46,
+   "name": "RightLittleIntermediate",
+   "parent": "RightLittleProximal",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.05,
+    0.0
+   ]
+  },
+  {
+   "index": 47,
+   "name": "RightLittleDistal",
+   "parent": "RightLittleIntermediate",
+   "required": false,
+   "group": "RightHand",
+   "basis_x": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.0,
+    0.025,
+    0.0
+   ]
+  },
+  {
+   "index": 48,
+   "name": "LeftUpperLeg",
+   "parent": "Hips",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    0.1,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "index": 49,
+   "name": "LeftLowerLeg",
+   "parent": "LeftUpperLeg",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "origin": [
+    0.0,
+    0.375,
+    0.0
+   ]
+  },
+  {
+   "index": 50,
+   "name": "LeftFoot",
+   "parent": "LeftLowerLeg",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "basis_z": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "origin": [
+    0.0,
+    0.375,
+    0.0
+   ]
+  },
+  {
+   "index": 51,
+   "name": "LeftToes",
+   "parent": "LeftFoot",
+   "required": false,
+   "group": "Body",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "origin": [
+    0.0,
+    0.15,
+    0.0
+   ]
+  },
+  {
+   "index": 52,
+   "name": "RightUpperLeg",
+   "parent": "Hips",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "origin": [
+    -0.1,
+    0.0,
+    0.0
+   ]
+  },
+  {
+   "index": 53,
+   "name": "RightLowerLeg",
+   "parent": "RightUpperLeg",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "origin": [
+    0.0,
+    0.375,
+    0.0
+   ]
+  },
+  {
+   "index": 54,
+   "name": "RightFoot",
+   "parent": "RightLowerLeg",
+   "required": true,
+   "group": "Body",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "basis_z": [
+    0.0,
+    -1.0,
+    0.0
+   ],
+   "origin": [
+    0.0,
+    0.375,
+    0.0
+   ]
+  },
+  {
+   "index": 55,
+   "name": "RightToes",
+   "parent": "RightFoot",
+   "required": false,
+   "group": "Body",
+   "basis_x": [
+    -1.0,
+    0.0,
+    0.0
+   ],
+   "basis_y": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "basis_z": [
+    0.0,
+    0.0,
+    -1.0
+   ],
+   "origin": [
+    0.0,
+    0.15,
+    0.0
+   ]
+  }
+ ]
+}
