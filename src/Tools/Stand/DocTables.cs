@@ -45,8 +45,9 @@ public static class DocTables
         [typeof(Recipe)] = (["In", "Out", "Kuna", "Hours", "Per", "Season", "Rotate", "When", "Stage", "Note"], ["Id"]),
         [typeof(Worker)] = (["Role", "N", "Max"], []),
         [typeof(TradeLevel)] = (["Building", "VisitDays", "Toll", "Sells", "Stage", "St", "Note"], ["Ref"]),
-        // таблица сытности: вид товара у еды всегда «еда»; ноша и единица — логистика, им место в своей таблице
-        [typeof(Good)] = (["Name", "Nutrition", "FoodKind", "Stage", "St", "Note"], ["Id", "Kind", "Unit", "Carry", "Equipment", "Ref"]),
+        // таблица сытности: вид товара у еды всегда «еда»; ноша и единица — логистика, им место в своей таблице;
+        // признак голодной еды показывает столбец «вид еды»
+        [typeof(Good)] = (["Name", "Nutrition", "FoodKind", "Stage", "St", "Note"], ["Id", "Kind", "Unit", "Carry", "Equipment", "Famine", "Ref"]),
     };
 
     /// <summary>Что есть в данных таблицы, а таблица не показывает: путь и вид. Пусто — показано всё.</summary>
