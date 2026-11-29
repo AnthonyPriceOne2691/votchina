@@ -11,8 +11,8 @@ public partial class Main : Node3D
     /// <summary>Свет и окружение: сначала профиль техарта, иначе временный свой.</summary>
     static readonly string[] Looks = ["res://art/look/summer.tscn", "res://scenes/look_temp.tscn"];
 
-    /// <summary>Изба: импорт техарта, иначе ВРЕМЕННО GLB из art/out как есть (game/temp, не в git).</summary>
-    static readonly string[] Izbas = ["res://art/models/bld_izba_s1.glb", "res://temp/izba/bld_izba_s1.glb"];
+    /// <summary>Изба — импорт техарта (game/art/models); стройку по кускам открывает его шейдер (pieces_open).</summary>
+    const string IzbaPath = "res://art/models/bld_izba_s1.glb";
 
     Launch launch = new();
     int frames;
@@ -48,16 +48,13 @@ public partial class Main : Node3D
 
         Vector3 site = TempGround.Clearing;
         site.Y = ground.HeightAt(site.X, site.Z);
-        string izbaPath = Izbas.FirstOrDefault(p => ResourceLoader.Exists(p)) ?? "";
+        string izbaPath = ResourceLoader.Exists(IzbaPath) ? IzbaPath : "";
         if (izbaPath.Length > 0)
         {
             var izba = GD.Load<PackedScene>(izbaPath).Instantiate<Node3D>();
             izba.Name = "Izba";
             izba.Position = site;   // дверь (+Z) — на юг, к камере по умолчанию
             AddChild(izba);
-            HideMarks(izba);
-            if (izbaPath.StartsWith("res://temp/", StringComparison.Ordinal))
-                UseVertexColors(izba, []);
         }
 
         var rig = new CameraRig
@@ -128,42 +125,6 @@ public partial class Main : Node3D
         rig.GoalYaw = Mathf.DegToRad(yawDeg);
     }
 
-    /// <summary>ВРЕМЕННО: у готовой избы разметка стройки не видна (json стадий техарта); уйдёт с новым GLB.</summary>
-    static void HideMarks(Node root)
-    {
-        foreach (Node child in root.GetChildren())
-        {
-            if (child is Node3D n3 && child.Name.ToString().EndsWith("_mark", StringComparison.Ordinal))
-                n3.Visible = false;
-            HideMarks(child);
-        }
-    }
-
-    /// <summary>
-    /// ВРЕМЕННО, только для копии из art/out: импорт Godot 4.7.2 не включает цвет вершин в материале GLB,
-    /// и изба выходит белой (вопрос заявки техарта «импорт в Godot»). У импорта техарта материал — его.
-    /// </summary>
-    static void UseVertexColors(Node root, Dictionary<Material, Material> copies)
-    {
-        foreach (Node child in root.GetChildren())
-        {
-            if (child is MeshInstance3D mesh && mesh.Mesh is not null)
-                for (int s = 0; s < mesh.Mesh.GetSurfaceCount(); s++)
-                {
-                    if (mesh.Mesh.SurfaceGetMaterial(s) is not BaseMaterial3D source)
-                        continue;
-                    if (!copies.TryGetValue(source, out Material? copy))
-                    {
-                        var made = (BaseMaterial3D)source.Duplicate();
-                        made.VertexColorUseAsAlbedo = true;
-                        copies[source] = copy = made;
-                    }
-                    mesh.SetSurfaceOverrideMaterial(s, copy);
-                }
-            UseVertexColors(child, copies);
-        }
-    }
-
     public override void _Process(double delta)
     {
         if (launch.CheckFrames <= 0)
@@ -171,7 +132,7 @@ public partial class Main : Node3D
         frames++;
         if (frames < launch.CheckFrames)
             return;
-        GD.Print($"проверка: {frames} кадров без окна, сцена собрана");
+        GD.Print($"проверка: {frames} кадров, сцена собрана");
         GetTree().Quit();
     }
 }

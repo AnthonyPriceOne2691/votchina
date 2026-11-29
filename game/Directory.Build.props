@@ -15,6 +15,17 @@
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
+  <!--
+    Пакеты закреплены lock-файлом (CLAUDE.md, «Безопасность»): версии и суммы содержимого.
+    По файлу на конфигурацию: Godot.NET.Sdk берёт GodotSharpEditor только в Debug, у экспорта граф другой.
+    Restore в закреплённом режиме: пакет не совпал с lock-файлом — сборка падает. Сменить пакеты —
+    только нарочно: game/godot.sh relock, строка в docs/пакеты.md.
+  -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath>$(MSBuildThisFileDirectory)packages.$(Configuration).lock.json</NuGetLockFilePath>
+    <RestoreLockedMode Condition="'$(VotchinaRelock)' != 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
   <ItemGroup>
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)../CodeMetricsConfig.txt" />
   </ItemGroup>

@@ -24,7 +24,8 @@ public partial class CameraSelfTest : Node
         Run();
         if (misses.Count == 0)
         {
-            GD.Print($"самопроверка камеры: {checks} из {checks}");
+            GD.Print($"самопроверка камеры: {checks} из {checks} (окно {DisplayServer.WindowGetSize()}, " +
+                $"масштаб экрана {DisplayServer.ScreenGetScale()}, вьюпорт {GetViewport().GetVisibleRect().Size})");
             GetTree().Quit();
             return;
         }

@@ -11,7 +11,7 @@ public partial class SunClock : Node
 {
     const float Latitude = 58.5f;     // север, пригород Новгородской земли (Руса, Ладога)
     const float Declination = 21f;    // середина июля; профиль сезона уточнит
-    const float ShadowReach = 1.6f;   // дальность теней в расстояниях до точки взгляда
+    const float ShadowMargin = 1.15f; // дальность теней — с запасом за дальний край видимой земли
     const float FirstSplit = 1.0f;    // граница первого каскада — у точки взгляда
 
     public DirectionalLight3D Sun { get; set; } = null!;
@@ -71,7 +71,7 @@ public partial class SunClock : Node
     {
         float d = Rig.Distance;
         float near = Rig.Camera.Near;
-        float reach = ShadowReach * d;
+        float reach = ShadowMargin * FarthestGround(d);
         Sun.DirectionalShadowMaxDistance = reach;
         float range = Mathf.Max(reach - near, 1f);
         float Split(float at) => Mathf.Clamp((at * d - near) / range, 0.02f, 0.98f);
@@ -79,5 +79,17 @@ public partial class SunClock : Node
         Sun.DirectionalShadowSplit2 = Split(FirstSplit);
         Sun.DirectionalShadowSplit3 = Split(1.25f);
         Sun.DirectionalShadowFadeStart = 0.92f;
+    }
+
+    /// <summary>
+    /// Глубина дальнего края видимой земли (верх кадра), м. Камера без крена: у всей строки экрана
+    /// глубина до ровной земли одна. Вблизи камера ниже, и земля уходит до 1,8 расстояния, вдали — до 1,1.
+    /// </summary>
+    public static float FarthestGround(float distance)
+    {
+        float pitch = Mathf.DegToRad(CameraRig.PitchFor(distance));
+        float half = Mathf.DegToRad(CameraRig.FovDegrees / 2f);
+        float height = distance * Mathf.Sin(pitch) + CameraRig.Lift(distance);
+        return height / Mathf.Sin(pitch - half) * Mathf.Cos(half);
     }
 }

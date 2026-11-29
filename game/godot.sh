@@ -11,6 +11,7 @@
 #   game/godot.sh play [ключи]          окно игры; журнал ввода — game/out/input/
 #   game/godot.sh editor                редактор
 #   game/godot.sh tool res://art/tools/ИМЯ.gd [ключи]   скрипт GDScript без окна (проверки техарта), лог строгий
+#   game/godot.sh relock                пересобрать lock-файлы пакетов нарочно (сменились пакеты — и строка в docs/пакеты.md)
 # Сеть закрыта песочницей macOS: выход по IP запрещён всем запускам (сборке, импорту, игре, редактору).
 # Замок: сборка и импорт пишут в game/.godot — два прогона разом его портят, второй ждёт первого.
 set -eu
@@ -75,6 +76,12 @@ case "${1:-help}" in
       fi
     done
     echo "check: сборка, импорт, 120 кадров и самопроверка без окна — чисто; подсадки pan и zoom пойманы" ;;
+  relock)
+    take_lock
+    for config in Debug; do
+      nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration="$config" -p:VotchinaRelock=true --force-evaluate
+      echo "lock-файл: game/packages.$config.lock.json"
+    done ;;
   tool)
     [ $# -ge 2 ] || { echo "нужен скрипт: game/godot.sh tool res://art/tools/ИМЯ.gd [ключи]" >&2; exit 2; }
     script="$2"; shift 2
@@ -103,5 +110,5 @@ case "${1:-help}" in
     take_lock; build; drop_lock
     exec sandbox-exec -p "$nonet" "$godot" --path . -e ;;
   *)
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
