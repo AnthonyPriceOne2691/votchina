@@ -45,7 +45,7 @@ public sealed record Metric(string Id, double Lo, double Hi, string Unit, string
 public static class CheckRegistry
 {
     public static readonly string[] Red =
-        ["А1", "А2", "А3", "А4", "А5", "А7", "Б1", "Б2", "Б3", "Б4", "С1", "С3", "С6", "С7", "Т0", "Т2", "Т3", "О", "В", "Д1", "К0", "К1", "К2", "К4"];
+        ["А1", "А2", "А3", "А4", "А5", "А7", "Б1", "Б2", "Б3", "Б4", "С1", "С3", "С6", "С7", "Т0", "Т2", "Т3", "О", "В", "Д1", "К0", "К1", "К2", "К4", "Д4", "Д10"];
 }
 
 /// <summary>

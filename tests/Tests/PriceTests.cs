@@ -1,0 +1,99 @@
+using System.Text.Json.Nodes;
+using Votchina.Core;
+using Votchina.Core.Balance;
+using Votchina.Core.Rules;
+using Votchina.Tools.Stand;
+
+namespace Votchina.Tests;
+
+/// <summary>
+/// 15.1 Цена от труда и проверки цен Д4, Д10. Сверяем устройство правила соотношениями,
+/// а не сегодняшними ценами: геймдизайнер двигает часы рецептов, а правило должно держаться.
+/// </summary>
+public static class PriceTests
+{
+    static string Stand(string name) => File.ReadAllText(Path.Combine(Repo.Root, "stand", name + ".json"));
+
+    static string Patch(string json, Action<JsonNode> act)
+    {
+        var root = JsonNode.Parse(json)!;
+        act(root);
+        return root.ToJsonString();
+    }
+
+    static BalanceData Data(string? file = null, Action<JsonNode>? act = null) =>
+        BalanceLoader.Load(n => n == file && act is not null ? Patch(Repo.ReadBalance(n), act) : Repo.ReadBalance(n)).Data
+        ?? throw new InvalidOperationException("таблицы не загрузились");
+
+    static Layer0Result Run(string file, Action<JsonNode> act) =>
+        Layer0.Run(n => n == file ? Patch(Repo.ReadBalance(n), act) : Repo.ReadBalance(n), Stand);
+
+    static JsonNode Recipe(JsonNode root, string building, string recipe) =>
+        root["buildings"]!.AsArray().First(x => (string?)x!["id"] == building)!["recipes"]!.AsArray().First(r => (string?)r!["id"] == recipe)!;
+
+    static double K(IReadOnlyDictionary<string, Prices.Unit?> m, string good) => m[good]!.Value.Kuna.ToDouble();
+
+    [Test("15.1")]
+    public static void Price_15_1_joint_output_shares_hours_and_inputs()
+    {
+        var b = Data();
+        var m = Prices.Market(b);
+        // мясник: мясо и шкура делят поровну часы и скот; разница цены — только в носке (ноша мяса больше)
+        var p = b.Trade.Prices;
+        double carryGap = p.CarryHoursPerLoad.D / b.Good("hides")!.Carry.ToDouble() - p.CarryHoursPerLoad.D / b.Good("meat")!.Carry.ToDouble();
+        Assert.Near(carryGap * p.HourKuna.D, K(m, "hides") - K(m, "meat"), 0.002, "шкура дороже мяса ровно на разницу носки");
+    }
+
+    [Test("15.1")]
+    public static void Price_15_1_market_source_and_natural_mult()
+    {
+        var b = Data();
+        Assert.Equal("butcher", Prices.MarketSource(b, "meat")?.Building.Id, "мясо идёт на рынок по мяснику — источнику зрелого города");
+        Assert.Equal(Fx.One, Prices.Mult(b, b.Building("butcher")!, "meat"), "мясо мясника — не природное");
+        Assert.Equal(b.Trade.Prices.NaturalMult.Value, Prices.Mult(b, b.Building("hunters")!, "meat"), "дичь охотников — природное");
+        Assert.True(Prices.Market(b)["salt"] is null, "у привоза нет рецепта — нет и цены, а не ноль");
+        Assert.True(Prices.Market(b)["famine"] is null, "голодная еда — рецепт с условием, это не источник цены");
+    }
+
+    [Test("15.1")]
+    public static void Price_15_1_inputs_go_at_market_price()
+    {
+        var b = Data();
+        var m = Prices.Market(b);
+        var r = b.Building("carpentry")!.Recipes.First(x => x.Out.ContainsKey("plank"));
+        var p = b.Trade.Prices;
+        double units = r.Out["plank"].ToDouble();
+        double expect = (r.Hours.ToDouble() / units + p.CarryHoursPerLoad.D / b.Good("plank")!.Carry.ToDouble()) * p.HourKuna.D
+                        + r.In["log"].ToDouble() / units * K(m, "log");
+        Assert.Near(expect, K(m, "plank"), 0.002, "тёс: свой труд плюс брёвна по цене рынка (с поправкой ×1,1)");
+        var slow = Prices.Market(Data("buildings", root => Recipe(root, "woodcutters", "logs")["hours"] = 4));
+        Assert.True(K(slow, "plank") > K(m, "plank"), "бревно дороже — тёс дороже");
+    }
+
+    [Test("15.1")]
+    public static void Price_15_1_cycle_in_recipes_is_a_finding_not_a_hang()
+    {
+        var r = Run("buildings", root => Recipe(root, "woodcutters", "logs")["in"] = new JsonObject { ["plank"] = 1 });
+        Assert.True(r.Findings.Any(f => f.Key == "Т0:price" && f.Verdict == Verdict.Miss), "круг «бревно ← тёс ← бревно» — находка Т0, а не зависание");
+    }
+
+    [Probe("Д4")]
+    [Test("15.1")]
+    public static void D4_anchor_catches_cheap_firewood()
+    {
+        var r = Run("buildings", root => Recipe(root, "cattle_yard", "raise")["hours"] = 80);
+        Assert.Equal(Verdict.Miss, r.Findings.FirstOrDefault(f => f.Key == "Д4:cart_to_head")?.Verdict,
+            "голова скота в десять раз дороже — воз дров против неё вчетверо дешевле, чем у Правды");
+    }
+
+    [Probe("Д10")]
+    [Test("15.1")]
+    public static void D10_catches_a_money_pump()
+    {
+        var open = Layer0.Run(Repo.ReadBalance, Stand);
+        Assert.Equal(Verdict.NoNumber, open.Findings.FirstOrDefault(f => f.Key == "Д10:honey")?.Verdict, "надбавка открыта — «нет числа», а не «в норме»");
+        var r = Run("trade", root => root["prices"]!["export_mult"]!["v"] = 3);
+        Assert.Equal(Verdict.Miss, r.Findings.FirstOrDefault(f => f.Key == "Д10:honey:beekeepers")?.Verdict,
+            "мёд у гостей втрое дороже — час бортника приносит больше двух цен часа");
+    }
+}

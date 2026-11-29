@@ -104,13 +104,17 @@ public sealed class ChecksFile : Section
     public required RuleEntry TargetEdge { get; init; }
     public required StageGate StageGate { get; init; }
     public required Levels Levels { get; init; }
+    /// <summary>Д4: наши цены против «уроков» Правды — воз дров к голове скота, делённое на то же у Правды.</summary>
+    public required BandParam PriceAnchor { get; init; }
+    /// <summary>Д10: сколько цен часа приносит гостям час труда, вложенный в товар.</summary>
+    public required BandParam PricePerHour { get; init; }
 
     /// <summary>Чего строгий загрузчик не ловит: этапы из списка, полосы по порядку.</summary>
     public IEnumerable<string> Problems()
     {
         foreach (var (name, s) in new[] { ("stage_gate.current", StageGate.Current), ("stage_gate.gate", StageGate.Gate) })
             if (!Stages.IsKnown(s)) yield return $"{name}: неизвестный этап «{s}» (этапы — {string.Join(", ", Stages.Order)})";
-        foreach (var (name, bp) in new[] { ("chain_ratio", ChainRatio), ("start_food_margin", StartFoodMargin) })
+        foreach (var (name, bp) in new[] { ("chain_ratio", ChainRatio), ("start_food_margin", StartFoodMargin), ("price_anchor", PriceAnchor), ("price_per_hour", PricePerHour) })
         {
             if (bp.Norm.Lo is null && bp.Norm.Hi is null) yield return $"{name}.norm: у полосы нет ни «lo», ни «hi»";
             foreach (var (part, band) in new[] { ("norm", bp.Norm), ("edge", bp.Edge) })

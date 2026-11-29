@@ -94,6 +94,12 @@ public sealed class PR : Param
     [JsonIgnore] public double DHi => HiValue.ToDouble();
 }
 
+/// <summary>Список имён из таблиц (товары или постройки) с пометкой: {"ids": ["fish", "furs"], "st": "решено"}.</summary>
+public sealed class IdList : Entry
+{
+    public required string[] Ids { get; init; }
+}
+
 /// <summary>Список по сезону карты (набор огорода).</summary>
 public sealed class SeasonList : Entry
 {

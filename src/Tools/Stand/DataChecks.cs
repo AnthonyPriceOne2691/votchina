@@ -72,16 +72,26 @@ public static class DataChecks
         foreach (var r in b.Start.Bootstrap) Need(goods, r.Good, "start.bootstrap", "товара");
         foreach (var s in Seasons.All)
             foreach (string g in b.Seasons.GardenSet[s]) Need(goods, g, $"seasons.garden_set.{s.Key()}", "товара");
-        foreach (var lv in b.Trade.Levels)
-        {
-            Need(blds, lv.Building, "trade.levels", "постройки");
-            foreach (string g in lv.Sells) Need(goods, g, $"trade.levels.{lv.Building}.sells", "товара");
-        }
-        foreach (string g in b.Trade.GuestsBuy.Goods) Need(goods, g, "trade.guests_buy", "товара");
-        foreach (string g in b.Trade.Always.Goods) Need(goods, g, "trade.always", "товара");
+        TradeRefs(b, goods, blds, Need);
 
         if (f.Count == before)
             f.Add(new("А2", "А2", Verdict.Ok, "0а", "ссылки целы", $"товаров {goods.Count}, ролей {roles.Count}, построек {blds.Count}; все имена найдены"));
+    }
+
+    /// <summary>Имена в торге: ступени, что покупают и продают гости, списки поправок цены (механика §15).</summary>
+    static void TradeRefs(BalanceData b, HashSet<string> goods, HashSet<string> blds, Action<HashSet<string>, string, string, string> need)
+    {
+        foreach (var lv in b.Trade.Levels)
+        {
+            need(blds, lv.Building, "trade.levels", "постройки");
+            foreach (string g in lv.Sells) need(goods, g, $"trade.levels.{lv.Building}.sells", "товара");
+        }
+        foreach (string g in b.Trade.GuestsBuy.Goods) need(goods, g, "trade.guests_buy", "товара");
+        foreach (string g in b.Trade.Always.Goods) need(goods, g, "trade.always", "товара");
+        var pr = b.Trade.Prices;
+        foreach (string id in pr.NaturalFrom.Ids) need(blds, id, "trade.prices.natural_from", "постройки");
+        foreach (var (list, key) in new[] { (pr.WoodGoods, "wood_goods"), (pr.ExportGoods, "export_goods"), (pr.ValuedVeg, "valued_veg") })
+            foreach (string id in list.Ids) need(goods, id, $"trade.prices.{key}", "товара");
     }
 
     // ---------- А3. Единицы и виды ----------

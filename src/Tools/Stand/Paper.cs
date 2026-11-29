@@ -15,7 +15,7 @@ static class FxD
 /// из допущений стенда (stand/assumptions.json), пороги своих находок (Т2, Б5, Т14) — из stand/checks.json.
 /// Нет числа — метрика не считается, а путь числа попадает в список недостающих.
 /// </summary>
-public sealed class Paper
+public sealed partial class Paper
 {
     readonly BalanceData b;
     readonly Assumptions a;
@@ -55,6 +55,7 @@ public sealed class Paper
         Cattle();
         Pantry();
         BuildHours();
+        PricesM();
     }
 
     // ---------- помощники ----------

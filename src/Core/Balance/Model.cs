@@ -527,6 +527,16 @@ public sealed class PricesSection : Section
     public required P VegValuedMult { get; init; }
     public required P AnchorPig { get; init; }
     public required P AnchorFirewoodCart { get; init; }
+    /// <summary>15.1 Природное ×natural_mult: постройки, чей выход берут у природы.</summary>
+    public required IdList NaturalFrom { get; init; }
+    /// <summary>15.1 Брёвна и дрова ×wood_mult.</summary>
+    public required IdList WoodGoods { get; init; }
+    /// <summary>15.1 Вывозная надбавка ×export_mult — у гостей.</summary>
+    public required IdList ExportGoods { get; init; }
+    /// <summary>15.1 Овощи, что ценятся выше, ×veg_valued_mult.</summary>
+    public required IdList ValuedVeg { get; init; }
+    /// <summary>Вязанок в возе — для «урока» Правды anchor_firewood_cart.</summary>
+    public required P CartBundles { get; init; }
 }
 
 public sealed class TradeLevel
