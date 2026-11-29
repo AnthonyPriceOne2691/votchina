@@ -6,9 +6,11 @@
 #                                       ошибка или предупреждение — провал; подсадки pan и zoom самопроверка обязана поймать
 #   game/godot.sh snap ИМЯ [ключи]      снимок PNG: окно открывается, ждёт прогрева, сохраняет кадр и закрывается само
 #                                       ключи игры после имени: --view mid|izba|far|close  --hour 16  --seed 1
-#                                       --shadows 1|2|4  --keep (малая копия в game/snapshots — владельцу, в git)
+#                                       --shadows 1|2|4  --aa РЕЖИМ  --yaw Г  --village N  --keep (малая копия в game/snapshots)
+#                                       --full сразу после имени — окно во весь экран, кадр в настоящих пикселях
 #   game/godot.sh compare A.png B.png   отличие двух снимков: среднеквадратичное и наибольшее, из 255
 #   game/godot.sh sheet ВЫХОД.png A.png B.png …   лист для владельца: середины снимков по два в ряд
+#   game/godot.sh screen ШИРИНА A.png B.png ВЫХОД.png   два кадра, ужатые до ширины экрана: лист и отличие
 #   game/godot.sh play [ключи]          окно игры; журнал ввода — game/out/input/
 #   game/godot.sh bench СЕКУНД [--uncapped]  проба «Нагрев»: пролёт камеры во весь экран, время кадров — game/out/bench/
 #   game/godot.sh editor                редактор
@@ -152,8 +154,10 @@ XML
   snap)
     [ $# -ge 2 ] || { echo "нужно имя снимка: game/godot.sh snap ИМЯ [ключи]" >&2; exit 2; }
     name="$2"; shift 2
+    window="--windowed --resolution 1920x1080 --position 40,60"
+    if [ "${1:-}" = "--full" ]; then window="--maximized"; shift; fi   # во весь экран, в настоящих пикселях окна
     take_lock; build; import
-    strict "snap-$name" "$godot" --path . --windowed --resolution 1920x1080 --position 40,60 --always-on-top \
+    strict "snap-$name" "$godot" --path . $window --always-on-top \
       --disable-vsync --fixed-fps 60 -- --snap "$name" "$@"
     echo "снимок: game/out/snap/$name.png и $name.json" ;;
   compare)
@@ -176,6 +180,14 @@ XML
     pmset -g therm > "$log_dir/bench-$stamp-therm-after.txt" 2>&1 || true
     grep -h "нагрев" "$log_dir/bench-$stamp.log"
     echo "замер: game/out/bench/$stamp.csv и .json; тепло до и после — game/out/log/bench-$stamp-therm-*.txt" ;;
+  screen)
+    [ $# -eq 5 ] || { echo "нужно: game/godot.sh screen ШИРИНА A.png B.png ВЫХОД.png — как покажет экран" >&2; exit 2; }
+    shift
+    mkdir -p "$log_dir"
+    _code=0
+    nonet "$godot" --headless --path . -- --screen "$@" > "$log_dir/screen.log" 2>&1 || _code=$?
+    sed -e "s/${esc}\[[0-9;]*m//g" "$log_dir/screen.log" | grep -v -E '^Godot Engine|^$' || true
+    exit "$_code" ;;
   sheet)
     [ $# -ge 3 ] || { echo "нужно: game/godot.sh sheet ВЫХОД.png A.png [B.png …]" >&2; exit 2; }
     shift
@@ -192,5 +204,5 @@ XML
     take_lock; build; drop_lock
     exec sandbox-exec -p "$nonet" "$godot" --path . -e ;;
   *)
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

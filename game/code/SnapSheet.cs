@@ -8,6 +8,28 @@ namespace Votchina.Game;
 /// </summary>
 public static class SnapSheet
 {
+    /// <summary>
+    /// Как кадр покажет экран: оба снимка ужимаются до ширины экрана (Ланцош — приближение к ужатию macOS),
+    /// копии ИМЯ.screen.png ложатся рядом, лист — середины в точках экрана, отличие — тем же счётом, что compare.
+    /// </summary>
+    public static int Screen(int width, string a, string b, string output)
+    {
+        string sa = Path.ChangeExtension(a, ".screen.png"), sb = Path.ChangeExtension(b, ".screen.png");
+        foreach ((string from, string to) in new[] { (a, sa), (b, sb) })
+        {
+            Image? image = File.Exists(from) ? Image.LoadFromFile(from) : null;
+            if (image is null || image.IsEmpty())
+            {
+                GD.PrintErr($"экран: не прочитан {from}");
+                return 2;
+            }
+            image.Resize(width, (int)Math.Round((double)image.GetHeight() * width / image.GetWidth()), Image.Interpolation.Lanczos);
+            image.SavePng(to);
+        }
+        int code = Run([sa, sb], output);
+        return code != 0 ? code : SnapCompare.Run(sa, sb) == 2 ? 2 : 0;
+    }
+
     public static int Run(IReadOnlyList<string> inputs, string output)
     {
         ArgumentNullException.ThrowIfNull(inputs);
