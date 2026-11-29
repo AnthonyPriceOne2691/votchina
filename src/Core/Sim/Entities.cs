@@ -13,40 +13,33 @@ public sealed class Settlement
     internal Flows Flows { get; set; } = null!;
 }
 
-/// <summary>Постройка на карте или стройка (определение — Building). Номер поселения — с первого дня (производство §6).</summary>
+/// <summary>
+/// Постройка на карте или стройка (определение — Balance.Building). Номер поселения — с первого дня (производство §6).
+/// Место — повёрнутый прямоугольник (механика 14.5): середина в сантиметрах, любой целый угол. Занятые клетки и клетка входа
+/// считаются из места при закладке и при загрузке — в сохранение идут только середина и угол.
+/// </summary>
 public sealed class MapBuilding
 {
     public required int Id { get; init; }
     public required int Settlement { get; init; }
     /// <summary>Ключ постройки из buildings.json.</summary>
     public required string Type { get; init; }
-    /// <summary>Левый верхний угол и размер в клетках.</summary>
-    public required int X { get; init; }
-    public required int Y { get; init; }
-    public required int W { get; init; }
-    public required int H { get; init; }
-    /// <summary>Поворот при закладке — четверти оборота по часовой (слово владельца 29.11); W и H — уже повёрнутые.</summary>
-    public int Rot { get; init; }
+    /// <summary>Середина (см), угол (градусы 0–359), размер в клетках до поворота.</summary>
+    public required Footprint Shape { get; init; }
+    /// <summary>Занятые клетки — индексы карты по возрастанию: по ним не ходят, тропы на них не встают.</summary>
+    public required int[] Cells { get; init; }
+    /// <summary>Клетка входа (14.5): суша без постройки и дерева, до неё можно дойти от амбара.</summary>
+    public required (int X, int Y) Entry { get; init; }
     /// <summary>Готова (иначе — стройка).</summary>
     public bool Built { get; internal set; }
     /// <summary>Запас в постройке (амбар); у остальных — null. Меняется только через <see cref="Ledger"/>.</summary>
     public Inventory? Stock { get; internal set; }
 
-    public bool Covers(int x, int y) => x >= X && x < X + W && y >= Y && y < Y + H;
+    public int Cx => Shape.Cx;
+    public int Cy => Shape.Cy;
+    public int Angle => Shape.Angle;
 
-    /// <summary>
-    /// Клетка входа — посередине передней стороны, снаружи: без поворота — снизу (юг), дальше по часовой — запад, север, восток.
-    /// Где вход у каждой постройки на самом деле — данные вида и геймдизайнера (этап 1); пока середина стороны.
-    /// </summary>
-    public (int X, int Y) Entry => Rot switch
-    {
-        1 => (X - 1, Y + H / 2),
-        2 => (X + W / 2, Y - 1),
-        3 => (X + W, Y + H / 2),
-        _ => (X + W / 2, Y + H),
-    };
-
-    public bool Overlaps(int x, int y, int w, int h) => x < X + W && X < x + w && y < Y + H && Y < y + h;
+    public bool Covers(int cellIndex) => Array.BinarySearch(Cells, cellIndex) >= 0;
 }
 
 /// <summary>

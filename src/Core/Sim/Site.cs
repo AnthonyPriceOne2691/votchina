@@ -1,0 +1,141 @@
+using Votchina.Core.Balance;
+using Votchina.Core.Maps;
+
+namespace Votchina.Core.Sim;
+
+/// <summary>
+/// Где можно строить (механика 14.1, 14.5, 14.9) — одна проверка для команды стройки и для старта.
+/// Всё считается по занятым клеткам и по прямоугольнику постройки в сантиметрах, в целых.
+/// </summary>
+public sealed partial class Game
+{
+    /// <summary>Клетка в сантиметрах (map.size.cell_m).</summary>
+    public int CellCm => (B.Map.Size.CellM.Value * 100L).Whole32;
+
+    static int Cm(P metres) => (metres.Value * 100L).Whole32;
+
+    internal int NewIdPeek() => W.NextId;
+
+    /// <summary>Постройка в месте (середина в см, угол): занятые клетки и клетка входа — по правилам 14.5.</summary>
+    internal MapBuilding MakeBuilding(int id, int settlement, Building def, int cx, int cy, int angle)
+    {
+        var c = B.Buildings.Construction;
+        var shape = new Footprint(cx, cy, angle, def.Size[0], def.Size[1]);
+        int[] cells = shape.Cells(W.Map, CellCm);
+        var entry = shape.Entry(CellCm, Cm(c.DoorAhead), Cm(c.DoorStep), cells, W.Map.Size);
+        return new MapBuilding { Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Entry = entry };
+    }
+
+    /// <summary>Годится ли место: края и зазоры, клетки, перепад высот, вход, «у воды», «у леса», достижимость от амбара.</summary>
+    internal Outcome? CheckSite(int settlement, Building def, MapBuilding nb) =>
+        CheckBounds(nb) ?? CheckCells(nb) ?? CheckEntry(nb) ?? CheckNear(def, nb) ?? CheckReach(settlement, nb);
+
+    Outcome? CheckBounds(MapBuilding nb)
+    {
+        int gap = Cm(B.Buildings.Construction.Gap);
+        if (nb.Cells.Length == 0 || !nb.Shape.InsideMap(CellCm, W.Map.Size * CellCm, gap / 2))
+            return Outcome.No("edge", $"до края карты меньше {B.Buildings.Construction.Gap.Value} м (14.9)");
+        return null;
+    }
+
+    Outcome? CheckCells(MapBuilding nb)
+    {
+        var map = W.Map;
+        int lo = int.MaxValue, hi = int.MinValue;
+        foreach (int i in nb.Cells)
+        {
+            int x = i % map.Size, y = i / map.Size;
+            var land = map.LandAt(x, y);
+            if (!map.BuildableLand(x, y)) return Outcome.No(LandCode(land), $"клетка ({x}, {y}): {LandRu(land)} — здесь не строят");
+            if (map.HasTree(x, y)) return Outcome.No("tree", $"клетка ({x}, {y}): дерево — место сначала расчистят лесорубы (14.1)");
+            foreach (var o in W.Buildings)
+                if (o.Covers(i)) return Outcome.No("occupied", $"клетка ({x}, {y}) занята: «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
+            lo = Math.Min(lo, map.Height[i]);
+            hi = Math.Max(hi, map.Height[i]);
+        }
+        int gap = Cm(B.Buildings.Construction.Gap);
+        foreach (var o in W.Buildings)
+            if (Footprint.Overlap(nb.Shape, o.Shape, CellCm, gap / 2))
+                return Outcome.No("too_close", $"до «{B.BuildingOrThrow(o.Type).Name}» №{o.Id} меньше {B.Buildings.Construction.Gap.Value} м от стены до стены (14.9)");
+        if (hi - lo > Cm(B.Buildings.Construction.SlopeMax))
+            return Outcome.No("slope", $"перепад высот под постройкой {Ru.Num((decimal)(hi - lo) / 100)} м, можно не больше {B.Buildings.Construction.SlopeMax.Value} (14.9)");
+        return null;
+    }
+
+    Outcome? CheckEntry(MapBuilding nb)
+    {
+        var map = W.Map;
+        var (ex, ey) = nb.Entry;
+        if (!map.In(ex, ey) || !map.Walkable(ex, ey) || map.HasTree(ex, ey) || nb.Covers(map.Index(ex, ey))
+            || W.Buildings.Exists(o => o.Covers(map.Index(ex, ey))))
+            return Outcome.No("entry_blocked", $"перед входом ({ex}, {ey}) должна быть суша без постройки и без дерева (14.5)");
+        foreach (var o in W.Buildings)
+            if (map.In(o.Entry.X, o.Entry.Y) && nb.Covers(map.Index(o.Entry.X, o.Entry.Y)))
+                return Outcome.No("blocks_entry", $"постройка закрыла бы вход «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
+        return null;
+    }
+
+    /// <summary>«У воды» — хоть одна занятая клетка граничит стороной с водой, где есть рыба; «у леса» — деревья в радиусе работы от середины.</summary>
+    Outcome? CheckNear(Building def, MapBuilding nb)
+    {
+        if (def.Place == Building.PlaceWater && !NearFishWater(nb))
+            return Outcome.No("not_near_water", $"«{def.Name}» ставят у воды: хоть одна клетка постройки должна граничить с водой, где есть рыба");
+        if (def.Place == Building.PlaceForest)
+        {
+            int need = B.Buildings.Construction.ForestPlaceTrees.Value.Whole32;
+            int have = TreesAround(nb.Cx, nb.Cy, def.Radius?.Whole32 ?? 0);
+            if (have < need) return Outcome.No("not_near_forest", $"«{def.Name}» ставят у леса: в радиусе работы деревьев {have}, нужно {need}");
+        }
+        return null;
+    }
+
+    bool NearFishWater(MapBuilding nb)
+    {
+        var map = W.Map;
+        foreach (int i in nb.Cells)
+        {
+            int x = i % map.Size, y = i / map.Size;
+            if (Fish(x + 1, y) || Fish(x - 1, y) || Fish(x, y + 1) || Fish(x, y - 1)) return true;
+        }
+        return false;
+        bool Fish(int x, int y) => map.In(x, y) && map.WaterAt(x, y) is { Fish.Raw: > 0 };
+    }
+
+    /// <summary>Деревья, чьи клетки серединой в радиусе r клеток от точки (cx, cy) в см.</summary>
+    int TreesAround(int cx, int cy, int r)
+    {
+        var map = W.Map;
+        int cell = CellCm, n = 0;
+        long r2 = (long)r * cell * r * cell;
+        int x0 = Math.Max(0, Footprint.FloorDiv(cx - (long)r * cell, cell)), x1 = Math.Min(map.Size - 1, Footprint.FloorDiv(cx + (long)r * cell, cell));
+        int y0 = Math.Max(0, Footprint.FloorDiv(cy - (long)r * cell, cell)), y1 = Math.Min(map.Size - 1, Footprint.FloorDiv(cy + (long)r * cell, cell));
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                long dx = (long)x * cell + cell / 2 - cx, dy = (long)y * cell + cell / 2 - cy;
+                if (map.HasTree(x, y) && dx * dx + dy * dy <= r2) n++;
+            }
+        return n;
+    }
+
+    /// <summary>
+    /// До входа новой постройки можно дойти по суше от амбара, и закладка не отрезает вход ни одной другой (14.5).
+    /// Заливка от входа амбара — с новой постройкой на месте. Пока амбара нет (первая постройка старта) — нечего проверять.
+    /// </summary>
+    Outcome? CheckReach(int settlement, MapBuilding nb)
+    {
+        var barn = W.Buildings.Find(o => o.Settlement == settlement && o.Built && o.Stock is not null);
+        if (barn is null) return null;
+        var seen = Reach.From(W.Map, W.Buildings, barn.Entry, nb.Cells);
+        if (!Reach.Has(W.Map, seen, nb.Entry))
+            return Outcome.No("unreachable", "до входа не дойти по суше от амбара");
+        foreach (var o in W.Buildings)
+            if (o.Settlement == settlement && !Reach.Has(W.Map, seen, o.Entry))
+                return Outcome.No("locks_entry", $"закладка отрезала бы «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: к его входу не дойти от амбара");
+        return null;
+    }
+
+    static string LandCode(Land l) => l switch { Land.Water => "water", Land.Bog => "bog", Land.Stone => "stone", _ => "land" };
+
+    static string LandRu(Land l) => l switch { Land.Water => "вода", Land.Bog => "болото", Land.Stone => "камень", _ => "земля" };
+}

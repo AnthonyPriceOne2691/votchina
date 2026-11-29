@@ -44,10 +44,10 @@ internal static partial class SaveIO
         CheckId(g, x.Id, ref last, "постройки");
         var def = g.B.Building(x.Type) ?? throw new SaveException($"в сохранении постройка «{x.Type}», которой нет в buildings.json");
         if (x.Settlement < 1 || x.Settlement > g.W.Settlements.Count) throw new SaveException($"постройка №{x.Id}: нет поселения {x.Settlement}");
-        if (x.Rot is < 0 or > 3) throw new SaveException($"постройка №{x.Id}: поворот {x.Rot}");
-        int w = x.Rot % 2 == 0 ? def.Size[0] : def.Size[1], h = x.Rot % 2 == 0 ? def.Size[1] : def.Size[0];
-        if (x.W != w || x.H != h) throw new SaveException($"постройка №{x.Id}: размер {x.W}×{x.H}, а в таблицах с поворотом {w}×{h}");
-        var bl = new MapBuilding { Id = x.Id, Settlement = x.Settlement, Type = x.Type, X = x.X, Y = x.Y, W = x.W, H = x.H, Rot = x.Rot, Built = x.Built };
+        if (x.Angle is < 0 or > 359) throw new SaveException($"постройка №{x.Id}: угол {x.Angle}");
+        var bl = g.MakeBuilding(x.Id, x.Settlement, def, x.Cx, x.Cy, x.Angle);
+        if (bl.Cells.Length == 0) throw new SaveException($"постройка №{x.Id}: середина ({x.Cx}, {x.Cy}) см — вне карты");
+        bl.Built = x.Built;
         if (x.Stock is { } stock)
         {
             bl.Stock = new Inventory(g.GoodCount);

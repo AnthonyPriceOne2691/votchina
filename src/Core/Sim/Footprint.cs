@@ -1,0 +1,147 @@
+using Votchina.Core.Maps;
+
+namespace Votchina.Core.Sim;
+
+/// <summary>
+/// Целые синус и косинус на целые градусы (механика 14.5): значения × 65 536 из таблицы, без дробей —
+/// одна и та же постройка ложится на те же клетки на любой машине.
+/// </summary>
+public static class Trig
+{
+    public const int One = 65536;
+
+    // sin 0°…90° × 65 536, округлено; остальное — по симметрии.
+    static ReadOnlySpan<int> Quarter =>
+    [
+        0, 1144, 2287, 3430, 4572, 5712, 6850, 7987, 9121, 10252, 11380, 12505, 13626, 14742, 15855, 16962, 18064, 19161,
+        20252, 21336, 22415, 23486, 24550, 25607, 26656, 27697, 28729, 29753, 30767, 31772, 32768, 33754, 34729, 35693,
+        36647, 37590, 38521, 39441, 40348, 41243, 42126, 42995, 43852, 44695, 45525, 46341, 47143, 47930, 48703, 49461,
+        50203, 50931, 51643, 52339, 53020, 53684, 54332, 54963, 55578, 56175, 56756, 57319, 57865, 58393, 58903, 59396,
+        59870, 60326, 60764, 61183, 61584, 61966, 62328, 62672, 62997, 63303, 63589, 63856, 64104, 64332, 64540, 64729,
+        64898, 65048, 65177, 65287, 65376, 65446, 65496, 65526, 65536,
+    ];
+
+    public static int Sin(int deg)
+    {
+        int d = ((deg % 360) + 360) % 360;
+        return d switch
+        {
+            <= 90 => Quarter[d],
+            <= 180 => Quarter[180 - d],
+            <= 270 => -Quarter[d - 180],
+            _ => -Quarter[360 - d],
+        };
+    }
+
+    public static int Cos(int deg) => Sin(deg + 90);
+}
+
+/// <summary>
+/// Постройка как повёрнутый прямоугольник (механика 14.5): середина (Cx, Cy) в сантиметрах от угла карты, угол в градусах 0–359,
+/// размер W × H в клетках до поворота. Оси: u — вдоль ширины (на восток при 0°), n — наружу от передней стороны
+/// (на юг при 0°, как вход в каркасе 0б). Угол растёт по часовой на карте, где x — восток, y — юг.
+/// </summary>
+public readonly record struct Footprint(int Cx, int Cy, int Angle, int W, int H)
+{
+    long Ux => Trig.Cos(Angle);
+    long Uy => Trig.Sin(Angle);
+    long Nx => -Trig.Sin(Angle);
+    long Ny => Trig.Cos(Angle);
+
+    /// <summary>Точка строго внутри прямоугольника, раздутого на grow см с каждой стороны.</summary>
+    public bool Inside(long px, long py, int cell, long grow = 0)
+    {
+        long dx = px - Cx, dy = py - Cy;
+        long du = dx * Ux + dy * Uy, dn = dx * Nx + dy * Ny;
+        long hu = ((long)W * cell / 2 + grow) * Trig.One, hn = ((long)H * cell / 2 + grow) * Trig.One;
+        return Math.Abs(du) < hu && Math.Abs(dn) < hn;
+    }
+
+    /// <summary>
+    /// Занятые клетки: середина клетки или одна из четырёх точек на полпути к её углам (± четверть клетки) — строго внутри.
+    /// Порядок — по индексу клетки.
+    /// </summary>
+    public int[] Cells(MapData map, int cell)
+    {
+        long reach = (long)(W + H) * cell / 2 + cell;
+        int x0 = Math.Max(0, FloorDiv(Cx - reach, cell)), x1 = Math.Min(map.Size - 1, FloorDiv(Cx + reach, cell));
+        int y0 = Math.Max(0, FloorDiv(Cy - reach, cell)), y1 = Math.Min(map.Size - 1, FloorDiv(Cy + reach, cell));
+        var list = new List<int>();
+        int q = cell / 4;
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                long mx = (long)x * cell + cell / 2, my = (long)y * cell + cell / 2;
+                if (Inside(mx, my, cell) || Inside(mx - q, my - q, cell) || Inside(mx + q, my - q, cell)
+                    || Inside(mx - q, my + q, cell) || Inside(mx + q, my + q, cell))
+                    list.Add(y * map.Size + x);
+            }
+        return [.. list];
+    }
+
+    /// <summary>
+    /// Клетка входа: точка в ahead см перед серединой передней стороны, по нормали наружу; клетка — где лежит точка
+    /// (деление вниз). Если эту клетку заняла сама постройка — точка ещё на step см дальше.
+    /// </summary>
+    public (int X, int Y) Entry(int cell, int ahead, int step, int[] own, int mapSize)
+    {
+        long cx = Cx, cy = Cy, nx = Nx, ny = Ny;
+        (int X, int Y) At(long d) => (FloorDiv(cx + FloorDiv(d * nx, Trig.One), cell), FloorDiv(cy + FloorDiv(d * ny, Trig.One), cell));
+        long d0 = (long)H * cell / 2 + ahead;
+        var e = At(d0);
+        bool mine = e.X >= 0 && e.Y >= 0 && e.X < mapSize && e.Y < mapSize && Array.IndexOf(own, e.Y * mapSize + e.X) >= 0;
+        return mine ? At(d0 + step) : e;
+    }
+
+    /// <summary>Прямоугольник, раздутый на grow см, целиком в карте mapCm × mapCm (касание края — можно).</summary>
+    public bool InsideMap(int cell, int mapCm, long grow)
+    {
+        for (int su = -1; su <= 1; su += 2)
+            for (int sn = -1; sn <= 1; sn += 2)
+            {
+                var (x, y) = Corner(cell, su, sn, grow);
+                if (x < 0 || y < 0 || x > mapCm || y > mapCm) return false;
+            }
+        return true;
+    }
+
+    /// <summary>Угол прямоугольника, раздутого на grow см: su, sn — ±1 по осям u и n.</summary>
+    (long X, long Y) Corner(int cell, int su, int sn, long grow)
+    {
+        long hu = (long)W * cell / 2 + grow, hn = (long)H * cell / 2 + grow;
+        long x = Cx + FloorDiv(su * hu * Ux + sn * hn * Nx, Trig.One);
+        long y = Cy + FloorDiv(su * hu * Uy + sn * hn * Ny, Trig.One);
+        return (x, y);
+    }
+
+    /// <summary>
+    /// Пересекаются ли прямоугольники, раздутые каждый на grow см (зазор 14.9: стены ближе 2 × grow). Разделяющие оси —
+    /// стороны обоих прямоугольников; всё в целых. Касание — не пересечение.
+    /// </summary>
+    public static bool Overlap(Footprint a, Footprint b, int cell, long grow)
+    {
+        long dx = b.Cx - a.Cx, dy = b.Cy - a.Cy;
+        Span<(long X, long Y)> axes = [(a.Ux, a.Uy), (a.Nx, a.Ny), (b.Ux, b.Uy), (b.Nx, b.Ny)];
+        foreach (var (lx, ly) in axes)
+        {
+            long dist = Math.Abs(dx * lx + dy * ly);
+            if (dist >= Radius(a, lx, ly, cell, grow) + Radius(b, lx, ly, cell, grow)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>Полупроекция прямоугольника на ось (lx, ly), × One.</summary>
+    static long Radius(Footprint f, long lx, long ly, int cell, long grow)
+    {
+        long hu = (long)f.W * cell / 2 + grow, hn = (long)f.H * cell / 2 + grow;
+        long pu = Math.Abs(f.Ux * lx + f.Uy * ly), pn = Math.Abs(f.Nx * lx + f.Ny * ly);
+        return (hu * pu + hn * pn) / Trig.One;
+    }
+
+    public static int FloorDiv(long a, long b)
+    {
+        long q = a / b;
+        if ((a % b != 0) && ((a < 0) != (b < 0))) q--;
+        return checked((int)q);
+    }
+}

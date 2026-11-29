@@ -9,12 +9,14 @@ namespace Votchina.Core.Sim;
 /// </summary>
 internal static class Reach
 {
-    /// <summary>Какие клетки достижимы от start; extra — постройка, которую только собираются заложить.</summary>
-    public static bool[] From(MapData map, List<MapBuilding> buildings, (int X, int Y) start, (int X, int Y, int W, int H)? extra = null)
+    /// <summary>Какие клетки достижимы от start; extra — занятые клетки постройки, которую только собираются заложить.</summary>
+    public static bool[] From(MapData map, List<MapBuilding> buildings, (int X, int Y) start, int[]? extra = null)
     {
         var blocked = new bool[map.Cells];
-        foreach (var b in buildings) Mark(map, blocked, b.X, b.Y, b.W, b.H);
-        if (extra is { } e) Mark(map, blocked, e.X, e.Y, e.W, e.H);
+        foreach (var b in buildings)
+            foreach (int i in b.Cells) blocked[i] = true;
+        if (extra is not null)
+            foreach (int i in extra) blocked[i] = true;
         var seen = new bool[map.Cells];
         if (!Open(map, blocked, start.X, start.Y)) return seen;
         var queue = new int[map.Cells];
@@ -45,10 +47,4 @@ internal static class Reach
 
     static bool Open(MapData map, bool[] blocked, int x, int y) => map.In(x, y) && map.Walkable(x, y) && !blocked[map.Index(x, y)];
 
-    static void Mark(MapData map, bool[] blocked, int x0, int y0, int w, int h)
-    {
-        for (int y = y0; y < y0 + h; y++)
-            for (int x = x0; x < x0 + w; x++)
-                if (map.In(x, y)) blocked[map.Index(x, y)] = true;
-    }
 }
