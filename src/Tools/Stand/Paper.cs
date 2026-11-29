@@ -12,27 +12,29 @@ static class FxD
 /// <summary>
 /// Бумажная модель (слой 0): числа игры, посчитанные по таблицам без запуска ядра.
 /// Формулы правил берёт из Core.Rules — те же, что будут в игре. Чего нет в документах, берёт
-/// из допущений стенда (stand/assumptions.json). Нет числа — метрика не считается, а путь числа
-/// попадает в список недостающих.
+/// из допущений стенда (stand/assumptions.json), пороги своих находок (Т2, Б5, Т14) — из stand/checks.json.
+/// Нет числа — метрика не считается, а путь числа попадает в список недостающих.
 /// </summary>
 public sealed class Paper
 {
     readonly BalanceData b;
     readonly Assumptions a;
+    readonly ChecksFile rules;
 
     public Dictionary<string, Metric> Metrics { get; } = new(StringComparer.Ordinal);
     public List<(string Metric, string Param, string Stage)> Missing { get; } = [];
     public List<Finding> Findings { get; } = [];
 
-    Paper(BalanceData b, Assumptions a)
+    Paper(BalanceData b, Assumptions a, ChecksFile c)
     {
         this.b = b;
         this.a = a;
+        this.rules = c;
     }
 
-    public static Paper Compute(BalanceData b, Assumptions a)
+    public static Paper Compute(BalanceData b, Assumptions a, ChecksFile c)
     {
-        var p = new Paper(b, a);
+        var p = new Paper(b, a, c);
         p.Run();
         return p;
     }
@@ -76,6 +78,22 @@ public sealed class Paper
     double W(Season s) => b.Time.Day.WorkHours.D(s);
     double CellsPerHour => b.Time.Walk.Speed.D * b.Time.Clock.TickSeconds.D * b.Time.Clock.HourTicks.D;
     double RoadCellsPerHour => CellsPerHour * b.Time.Walk.RoadMult.D;
+
+    // ---------- ходьба пахаря (механика 11.5) ----------
+
+    /// <summary>11.5 Ходок со снопами за цикл: чистый урожай ÷ ноша снопов. Среднее: в игре последняя неполная ноша — тоже ходка.</summary>
+    double SheafTrips => Field.NetYield(b, a.Fertility.Value).D() / b.Farming.Field.SheafLoad.D;
+
+    /// <summary>11.5 Одна ходка «гумно — клин» туда и обратно, по полю (дороги на пашне нет); путь — допущение модели.</summary>
+    double FieldTripHours => 2 * a.FieldWalkCells.D / CellsPerHour;
+
+    /// <summary>11.5 Ходьба пахаря за цикл клина: раз на пахоту и сев и ходки со снопами.</summary>
+    double WalkHours => (1 + SheafTrips) * FieldTripHours;
+
+    /// <summary>Труд пахаря на клин за цикл: работа 11.2 и ходьба 11.5. Ядро ходьбу не считает — там пахарь ходит сам.</summary>
+    double PlotLabor => Field.LaborHours(b).D() + WalkHours;
+
+    string WalkHow => $"путь «гумно — клин» {Ru.Num(a.FieldWalkCells.D)} клеток (допущение), ноша снопов {Ru.Num(b.Farming.Field.SheafLoad.D)} меры";
 
     /// <summary>Расстояние из вывода механики 13.4 («20 клеток по дороге — около 1,2 часа», stand/claims.json, 13.4-road).</summary>
     const int ClaimRoadCells = 20;
@@ -146,7 +164,7 @@ public sealed class Paper
         double flourPerBread = br.In["flour"].D() / br.Out["bread"].D();
         double flourPerMiller = W(s) / mr.Hours.D() * mr.Out["flour"].D();
         double grainPerFlour = mr.In["grain"].D() / mr.Out["flour"].D();
-        double grainPerPlowman = W(s) * Field.NetYield(b, a.Fertility.Value).D() / Field.LaborHours(b).D();
+        double grainPerPlowman = W(s) * Field.NetYield(b, a.Fertility.Value).D() / PlotLabor;
         return 1 / breadPerBaker + flourPerBread / flourPerMiller + flourPerBread * grainPerFlour / grainPerPlowman;
     }
 
@@ -234,13 +252,14 @@ public sealed class Paper
                 double Calc(double arrival)
                 {
                     double t0 = Math.Max(built, arrival) / 24;
-                    if (ripe > 0) return t0 + (f.ReapHours.D + f.ThreshHours.D) / w + millBake;
+                    double harvest = (f.ReapHours.D + SheafTrips * FieldTripHours + f.ThreshHours.D) / w; // жатва, ходки со снопами, молотьба
+                    if (ripe > 0) return t0 + harvest + millBake;
                     var grow = Field.GrowDays(b, s);
                     if (grow is null || (!seedsAlways && Stock("grain", s) < f.Seeds.D)) return double.PositiveInfinity;
-                    return t0 + (f.PlowHours.D + f.SowHours.D) / w + grow.Value.D() + (f.ReapHours.D + f.ThreshHours.D) / w + millBake;
+                    return t0 + (f.PlowHours.D + f.SowHours.D + FieldTripHours) / w + grow.Value.D() + harvest + millBake;
                 }
                 Put($"start.first_bread_days.{k}", Calc(first.DLo), Calc(first.DHi), "сутки", $"{Rh(s)}: первый свой хлеб с поля (лучший случай)", st,
-                    $"гумно ставят строители старта ({Builders}); пахарь — первый пришедший (через {Ru.Range(first.DLo, first.DHi, 0)} ч); первый клин: пахота и сев, рост, жатва и молотьба, помол и выпечка (мукомольня и хлебня готовы к сроку)");
+                    $"гумно ставят строители старта ({Builders}); пахарь — первый пришедший (через {Ru.Range(first.DLo, first.DHi, 0)} ч); первый клин: пахота и сев, рост, жатва, ходки со снопами и молотьба, помол и выпечка (мукомольня и хлебня готовы к сроку); {WalkHow}");
             });
         }
     }
@@ -254,9 +273,12 @@ public sealed class Paper
             var f = b.Farming.Field;
             var gumno = b.AllBuildings.First(x => x.Field);
             double net = Field.NetYield(b, a.Fertility.Value).D();
-            double labor = Field.LaborHours(b).D();
+            double labor = PlotLabor;
             Put("field.net_per_plot", net, "мера", "урожай клина за цикл за вычетом семян", "2", $"урожай × плодородие {a.Fertility.Value} (допущение) − семена");
-            Put("field.labor_hours", labor, "человеко-час", "труд пахаря на клин за цикл", "2", "пахота + сев + жатва + молотьба");
+            Put("field.labor_hours", Field.LaborHours(b).D(), "человеко-час", "работа пахаря на клин за цикл, без ходьбы", "2", "пахота + сев + жатва + молотьба (механика 11.2)");
+            Put("field.sheaf_trips", SheafTrips, "раз", "ходок со снопами с клина за цикл", "2", "чистый урожай ÷ ноша снопов (механика 11.5)");
+            Put("field.walk_hours", WalkHours, "ч", "ходьба пахаря за цикл клина", "2",
+                $"(1 + ходки со снопами) × туда и обратно по полю ÷ шаг в игровой час (механика 11.5); {WalkHow}");
             foreach (var s in Seasons.All)
             {
                 string st = s.FirstStage(), k = s.Key();
@@ -271,7 +293,7 @@ public sealed class Paper
                 Put($"field.cycle_days.{k}", cycle, "сутки", $"{Rh(s)}: цикл клина", st, $"рост + {a.FieldLaborDays.Value} сут. полевых работ (допущение)");
                 Put($"field.grain_per_plot_day.{k}", net / cycle, "мера", $"{Rh(s)}: зерна с клина в сутки", st, "урожай ÷ цикл");
                 Put($"field.plots_per_plowman.{k}", W(s) * cycle / labor, "клин", $"{Rh(s)}: клиньев на пахаря", st,
-                    "рабочие часы × цикл ÷ труд клина; ходьба и носка снопов не учтены — их чисел нет");
+                    $"рабочие часы × цикл ÷ (работа клина + ходьба); {WalkHow}");
                 Put($"field.gumno_grain_day.{k}", Math.Min(f.PlotsPerGumno.D * net / cycle, maxPlow * W(s) * net / labor), "мера",
                     $"{Rh(s)}: зерна с одного гумна в сутки", st, "меньшее из «все клинья гумна» и «все пахари гумна»");
             }
@@ -308,12 +330,13 @@ public sealed class Paper
                 ["fishery"] = [b.Map.Nature.FishStock, b.Map.Nature.FishRegen],
                 ["hunters"] = [b.Map.Nature.GameStock, b.Map.Nature.GameRegen],
             };
+            double from = rules.OneBuilding.D;
             foreach (var bl in FoodProducers.Where(x => Stages.AtMost(x.Stage, "2")))
             {
                 double v = BreadEqPerWorkerDay(bl, s) / FoodAvg(s);
                 bool open = limits.TryGetValue(bl.Id, out var ps) && ps.Any(p => p.IsOpen);
-                if (v >= bread && open)
-                    Findings.Add(new("Б5", $"Б5:{bl.Id}", Verdict.Edge, "2", $"{bl.Name} кормят не хуже хлебной цепочки, а предела в таблицах нет",
+                if (v >= bread * from && open)
+                    Findings.Add(new("Б5", $"Б5:{bl.Id}", rules.Levels.Of(l => l.OneBuilding), "2", $"{bl.Name} кормят не хуже хлебной цепочки, а предела в таблицах нет",
                         $"летом один работник кормит {Ru.Num(v, 1)} жителей против {Ru.Num(bread, 1)} у хлеба, и постройка одна вместо трёх. " +
                         "Запас и восстановление в водоёме или лесу открыты — пока их нет, рыба или дичь могут «решать всё» (план, «Каждая постройка нужна»)"));
             }
@@ -337,9 +360,11 @@ public sealed class Paper
                 double need = down.Workers.Sum(x => x.N) * W(s) / rd.Hours.D() * rd.In[upGood].D();
                 double ratio = make / need;
                 Put(id, ratio, "раз", title, "2", "выход верхней постройки ÷ потребность нижней, при полном штате, летом");
-                var v = ratio is >= 0.25 and <= 4 ? Verdict.Ok : ratio is >= 0.125 and <= 8 ? Verdict.Edge : Verdict.Miss;
+                var band = rules.ChainRatio;
+                var v = BandChecks.Judge(ratio, ratio, band.Norm, band.Edge, EdgeRule.Whole);
+                string bands = $"норма {band.Norm.Show()}{(band.Edge is null ? "" : $", на грани {band.Edge.Show()}")} (stand/checks.json, chain_ratio)";
                 Findings.Add(new("Т2", $"Т2:{upId}:{downId}", v, "2", $"{title}: {Ru.Num(ratio, 2)}",
-                    v == Verdict.Ok ? "соотношение в полосе 1:4…4:1" : "одна постройка кормит слишком много или слишком мало других"));
+                    v == Verdict.Ok ? $"соотношение в норме: {bands}" : $"одна постройка кормит слишком много или слишком мало других; {bands}"));
             }
             Ratio("chain.woodcutters_per_carpentry", "woodcutters", "log", "carpentry", "один двор лесорубов даёт брёвен на плотницких дворов");
             Ratio("chain.mill_per_bakery", "mill", "flour", "bakery", "одна мукомольня даёт муки на хлебен");
@@ -394,15 +419,19 @@ public sealed class Paper
                 double d = a.HaulBaseCells.D + a.HaulPerResidentCells.D * n;
                 double trip = 2 * d / RoadCellsPerHour + a.HaulOverheadHours.D;
                 double perCarrier = W(s) / trip;
+                // Носильщик занят ношами только часть дня: чем меньше доля, тем больше носильщиков (Hi — при нижней доле).
+                double busyLo = a.CarrierBusy.DLo, busyHi = a.CarrierBusy.DHi;
+                string busy = $"занят ношами {Ru.Range(busyLo * 100, busyHi * 100, 0)} % дня (допущение carrier_busy)";
                 string st = "2";
                 Put($"city.food_workers_share.{n}.summer", workers / n * 100, "%", $"лето, город {n}: доля жителей на добыче еды", st,
                     "смесь еды — допущение (хлеб, рыба, мясо, овощи); работники по выходу из таблиц");
                 Put($"city.plots.{n}.summer", plots, "клин", $"лето, город {n}: клиньев под хлеб", st, "зерно на хлеб ÷ зерно с клина в сутки");
                 Put($"haul.loads_day.city{n}.summer", loads, "ноша", $"лето, город {n}: нош в сутки", st,
                     "еда избам, зерно на мельницу и мука в хлебню (ноша по таблице товаров), шкуры в амбар, стройка для пришедших");
-                Put($"haul.carriers_share.city{n}.summer", loads / perCarrier / n * 100, "%", $"лето, город {n}: носильщиков от жителей", st,
-                    $"ноши ÷ ходок носильщика за день; ходка — туда и обратно по {Ru.Num(d, 0)} клеток по дороге (допущение)");
-                Put($"haul.carriers_share_sack.city{n}.summer", loadsSack / perCarrier / n * 100, "%",
+                Put($"haul.carriers_share.city{n}.summer", loads / (perCarrier * busyHi) / n * 100, loads / (perCarrier * busyLo) / n * 100, "%",
+                    $"лето, город {n}: носильщиков от жителей", st,
+                    $"ноши ÷ ходок носильщика за день; ходка — туда и обратно по {Ru.Num(d, 0)} клеток по дороге (допущение); носильщик {busy}");
+                Put($"haul.carriers_share_sack.city{n}.summer", loadsSack / (perCarrier * busyHi) / n * 100, loadsSack / (perCarrier * busyLo) / n * 100, "%",
                     $"лето, город {n}: носильщиков от жителей, если зерно и мука — мешком, как еда", st, "то же, ноша зерна и муки = ноше хлеба");
             }
             double food100 = 100 * FoodAvg(s);
@@ -410,8 +439,8 @@ public sealed class Paper
             var (_, mr) = Producer("flour");
             Put("city.bread_only.100.summer.bakers", food100 / (W(s) / br.Hours.D() * br.Out["bread"].D()), "чел", "лето, город 100 на одном хлебе: хлебников", "2", "хлеб ÷ выход хлебника");
             Put("city.bread_only.100.summer.millers", food100 * fpb / (W(s) / mr.Hours.D() * mr.Out["flour"].D()), "чел", "лето, город 100 на одном хлебе: мукомолов", "2", "мука ÷ выход мукомола");
-            Put("city.bread_only.100.summer.plowmen", food100 * gpb / (W(s) * Field.NetYield(b, a.Fertility.Value).D() / Field.LaborHours(b).D()), "чел",
-                "лето, город 100 на одном хлебе: пахарей", "2", "зерно ÷ выход пахаря (без ходьбы)");
+            Put("city.bread_only.100.summer.plowmen", food100 * gpb / (W(s) * Field.NetYield(b, a.Fertility.Value).D() / PlotLabor), "чел",
+                "лето, город 100 на одном хлебе: пахарей", "2", $"зерно ÷ выход пахаря с ходьбой; {WalkHow}");
         });
     }
 
@@ -554,12 +583,14 @@ public sealed class Paper
         Try("build.hours", "1", () =>
         {
             double perLoad = b.Buildings.Construction.HoursPerLoad.D;
+            var band = rules.BuildHoursPerLoad;
+            double lo = band.DLo, hi = band.DHi;
             foreach (var bl in b.AllBuildings.Where(x => x.BuildHours is not null && x.Cost.Count > 0))
             {
-                double loads = bl.Cost.Sum(c => c.Value.D() / Carry(c.Key));
+                double loads = bl.Cost.Sum(x => x.Value.D() / Carry(x.Key));
                 double ratio = bl.BuildHours!.Value.D() / (loads * perLoad);
-                if (ratio is < 0.75 or > 1.5)
-                    Findings.Add(new("Т14", $"Т14:{bl.Id}", Verdict.Info, bl.Stage, $"{bl.Name}: {Ru.Num(bl.BuildHours.Value.D(), 0)} ч стройки на {Ru.Num(loads, 0)} нош",
+                if (ratio < lo || ratio > hi)
+                    Findings.Add(new("Т14", $"Т14:{bl.Id}", rules.Levels.Of(l => l.T14BuildHours), bl.Stage, $"{bl.Name}: {Ru.Num(bl.BuildHours.Value.D(), 0)} ч стройки на {Ru.Num(loads, 0)} нош",
                         $"правило «около часа на ношу» даёт {Ru.Num(loads * perLoad, 0)} ч"));
             }
         });

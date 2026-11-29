@@ -335,6 +335,8 @@ public sealed class FieldSection : Section
     public required P GrowDays { get; init; }
     public required P Yield { get; init; }
     public required P Seeds { get; init; }
+    /// <summary>11.5 Ноша снопов: зерна в одной ходке пахаря с клина на гумно.</summary>
+    public required P SheafLoad { get; init; }
 }
 
 public sealed class WeatherSection : Section

@@ -14,7 +14,7 @@ public static class Thresholds
 {
     public static readonly string[] Files =
     [
-        "stand/targets.json", "stand/claims.json", "stand/assumptions.json", "stand/accepted.json",
+        "stand/targets.json", "stand/claims.json", "stand/assumptions.json", "stand/accepted.json", "stand/checks.json",
         "stand/code_form.json", "CodeMetricsConfig.txt", ".editorconfig",
     ];
 

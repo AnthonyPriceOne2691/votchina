@@ -7,9 +7,6 @@ namespace Votchina.Tools.Stand;
 /// <summary>Отчёты слоя 0: сводка для сессии (до 40 строк), страница владельцу, данные для «до и после».</summary>
 public static class Report
 {
-    /// <summary>Этап 0а держат «мимо» этапов 0–2 (план, «Ступени и этапы»).</summary>
-    public const string GateStage = "2";
-
     static string Sentence(string t)
     {
         t = t.Trim();
@@ -28,12 +25,13 @@ public static class Report
     public static string Digest(Layer0Result r)
     {
         var sb = new StringBuilder();
-        var gate = r.Gate(GateStage).ToList();
+        var gate = r.InGate.ToList();
+        string upTo = UpTo(r);
         sb.AppendLine($"СТЕНД · слой 0 · {DateTime.Now:dd.MM.yyyy HH:mm} · таблицы {r.TablesHash} · {Ru.Num(r.Seconds, 2)} с ");
         if (r.ThresholdsLine.Length > 0) sb.AppendLine(r.ThresholdsLine);
         sb.AppendLine($"проверено   {r.Coverage}");
         sb.AppendLine($"всего       {Counts(r.Findings)}");
-        sb.AppendLine($"этапы 0–2   {Counts(gate)}");
+        sb.AppendLine($"этапы {upTo}{new string(' ', Math.Max(1, 6 - upTo.Length))}{Counts(gate)}");
         void Block(string title, IEnumerable<Finding> fs, int max)
         {
             var l = fs.ToList();
@@ -42,13 +40,13 @@ public static class Report
             foreach (var x in l.Take(max)) sb.AppendLine($"  {x.Check,-3} эт.{x.Stage,-2} {x.Title}");
             if (l.Count > max) sb.AppendLine($"  … ещё {l.Count - max}");
         }
-        Block("МИМО, этапы 0–2", gate.Where(x => x.Verdict == Verdict.Miss), 12);
-        Block("НА ГРАНИ, этапы 0–2", gate.Where(x => x.Verdict == Verdict.Edge), 8);
+        Block($"МИМО, этапы {upTo}", gate.Where(x => x.Verdict == Verdict.Miss), 12);
+        Block($"НА ГРАНИ, этапы {upTo}", gate.Where(x => x.Verdict == Verdict.Edge), 8);
         var open = gate.Where(x => x.Verdict == Verdict.NoNumber).ToList();
         if (open.Count > 0)
-            sb.AppendLine($"НЕТ ЧИСЛА, этапы 0–2 ({open.Count}): " + string.Join("; ", open.Take(10).Select(x => x.Title.Replace("нет числа: ", "", StringComparison.Ordinal))) + (open.Count > 10 ? "; …" : ""));
-        var later = r.Findings.Where(x => !x.UpTo(GateStage)).ToList();
-        sb.AppendLine($"ПОЗЖЕ, этапы {LaterStages}: мимо {later.Count(x => x.Verdict == Verdict.Miss)} · на грани {later.Count(x => x.Verdict == Verdict.Edge)} · нет числа {later.Count(x => x.Verdict == Verdict.NoNumber)} — подробно в owner.md");
+            sb.AppendLine($"НЕТ ЧИСЛА, этапы {upTo} ({open.Count}): " + string.Join("; ", open.Take(10).Select(x => x.Title.Replace("нет числа: ", "", StringComparison.Ordinal))) + (open.Count > 10 ? "; …" : ""));
+        var later = r.Findings.Where(x => !x.UpTo(r.GateStage)).ToList();
+        sb.AppendLine($"ПОЗЖЕ, этапы {LaterStages(r)}: мимо {later.Count(x => x.Verdict == Verdict.Miss)} · на грани {later.Count(x => x.Verdict == Verdict.Edge)} · нет числа {later.Count(x => x.Verdict == Verdict.NoNumber)} — подробно в owner.md");
         return sb.ToString().TrimEnd();
     }
 
@@ -59,8 +57,15 @@ public static class Report
         NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
     };
 
+    /// <summary>Этапы до ворот включительно: «0–2» (ворота — stand/checks.json, stage_gate).</summary>
+    static string UpTo(Layer0Result r) => $"0–{r.GateStage}";
+
     /// <summary>Этапы после ворот: «2а–8» (свежая проверка 29.11: находки 2а и 2б шли под подписью «3–8»).</summary>
-    static string LaterStages => $"{Stages.Order[Stages.Index(GateStage) + 1]}–{Stages.Order[^1]}";
+    static string LaterStages(Layer0Result r)
+    {
+        int next = Stages.Index(r.GateStage) + 1;
+        return next < Stages.Order.Length ? $"{Stages.Order[next]}–{Stages.Order[^1]}" : "—";
+    }
 
     static readonly string[] ReportFiles = ["digest.txt", "owner.md", "layer0.json"];
 
@@ -95,13 +100,14 @@ public static class Report
     static string Owner(Layer0Result r)
     {
         var sb = new StringBuilder();
-        var gate = r.Gate(GateStage).ToList();
+        var gate = r.InGate.ToList();
+        string upTo = UpTo(r);
         sb.AppendLine($"# Стенд, слой 0 — {DateTime.Now:dd.MM.yyyy}");
         sb.AppendLine();
         sb.AppendLine($"Таблицы `{r.TablesHash}`. Счёт за {Ru.Num(r.Seconds, 2)} с. {r.ThresholdsLine}.");
         sb.AppendLine();
         sb.AppendLine($"- Всего: {Counts(r.Findings)}.");
-        sb.AppendLine($"- Этапы 0–2 (их «мимо» держит этап 0а): {Counts(gate)}.");
+        sb.AppendLine($"- Этапы {upTo} (их «мимо» держит этап {r.CurrentStage}): {Counts(gate)}.");
         sb.AppendLine();
 
         void Section(string title, IEnumerable<Finding> fs)
@@ -117,9 +123,9 @@ public static class Report
             sb.AppendLine();
         }
 
-        Section("Мимо — этапы 0–2", gate.Where(x => x.Verdict == Verdict.Miss));
-        Section("На грани — этапы 0–2", gate.Where(x => x.Verdict == Verdict.Edge));
-        Section("Нет числа — нужно к этапам 0–2", gate.Where(x => x.Verdict == Verdict.NoNumber));
+        Section($"Мимо — этапы {upTo}", gate.Where(x => x.Verdict == Verdict.Miss));
+        Section($"На грани — этапы {upTo}", gate.Where(x => x.Verdict == Verdict.Edge));
+        Section($"Нет числа — нужно к этапам {upTo}", gate.Where(x => x.Verdict == Verdict.NoNumber));
         Section("Толкования сборщика — подтвердить", r.Findings.Where(x => x.Verdict == Verdict.Info && x.Key.StartsWith("А7:guess", StringComparison.Ordinal)));
         Section("Принято владельцем", r.Findings.Where(x => x.Verdict == Verdict.Accepted));
 
@@ -158,8 +164,8 @@ public static class Report
             }
         }
 
-        var later = r.Findings.Where(x => !x.UpTo(GateStage)).ToList();
-        sb.AppendLine($"## Позже — этапы {LaterStages}, коротко");
+        var later = r.Findings.Where(x => !x.UpTo(r.GateStage)).ToList();
+        sb.AppendLine($"## Позже — этапы {LaterStages(r)}, коротко");
         sb.AppendLine();
         foreach (var g in later.Where(x => x.Verdict is Verdict.Miss or Verdict.Edge or Verdict.NoNumber).GroupBy(x => x.Stage))
             sb.AppendLine($"- Этап {g.Key}: " + string.Join("; ", g.Select(x => $"{x.Title} ({x.Verdict.Ru()})")) + ".");

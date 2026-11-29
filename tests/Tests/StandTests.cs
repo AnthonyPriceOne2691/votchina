@@ -208,20 +208,23 @@ public static class StandTests
             root["arrival"]!["interval_hours"]!["hi"] = 96;
             return root;
         });
-        Red(r, "О:growth", "сотня жителей за 19–37 часов игры");
+        // Пояснение без итоговых чисел: «19–37 часов игры» устарело молча, когда ориентир роста перешёл в сутки (судья, 29.11).
+        Red(r, "О:growth", "приход раз в 48–96 ч — сотня жителей далеко за полосой роста");
     }
 
     [Test]
     public static void Accepted_by_owner_changes_verdict()
     {
-        var r = Run(standFile: "accepted", standPatch: root =>
+        // Подсаженное «мимо» (12 человек в избах на 8 мест), а не настоящая находка: настоящая может сама уйти в норму
+        // (29.11: вывод «пахарь ведёт 4–5 клиньев» стал «в норме», когда в расчёт пришла ходьба, и тест потерял опору).
+        var r = Run("start", root => { root["people"]![1]!["n"] = 10; return root; }, "accepted", root =>
         {
-            root["accepted"]!.AsArray().Add(JsonNode.Parse("""{ "key": "В:11-plowman", "date": "29.11.2026", "why": "проба" }"""));
-            root["accepted"]!.AsArray().Add(JsonNode.Parse("""{ "key": "В:11-plowman", "date": "29.11.2026", "why": "проба, повтор" }"""));
+            root["accepted"]!.AsArray().Add(JsonNode.Parse("""{ "key": "С1", "date": "29.11.2026", "why": "проба" }"""));
+            root["accepted"]!.AsArray().Add(JsonNode.Parse("""{ "key": "С1", "date": "29.11.2026", "why": "проба, повтор" }"""));
             return root;
         });
-        Assert.Equal(Verdict.Accepted, Get(r, "В:11-plowman")?.Verdict, "принятое владельцем");
-        Assert.Equal(Verdict.Edge, Get(r, "А2:accepted-dup:В:11-plowman")?.Verdict, "повтор ключа — находка, а не падение");
+        Assert.Equal(Verdict.Accepted, Get(r, "С1")?.Verdict, "принятое владельцем");
+        Assert.Equal(Verdict.Edge, Get(r, "А2:accepted-dup:С1")?.Verdict, "повтор ключа — находка, а не падение (уровень из stand/checks.json)");
     }
 
     // ---------- подсадки остальных проверок ----------

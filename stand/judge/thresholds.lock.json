@@ -1,11 +1,12 @@
 {
-  "date": "29.11.2026 22:39",
-  "decision": "stand/judge/decisions/2026-11-29-рост-в-сутках.md",
+  "date": "29.11.2026 23:02",
+  "decision": "stand/judge/decisions/2026-11-29-пороги-из-кода.md",
   "files": {
-    "stand/targets.json": "48b93c61",
-    "stand/claims.json": "8ff2c128",
-    "stand/assumptions.json": "85c4f46e",
+    "stand/targets.json": "1ea69965",
+    "stand/claims.json": "e8b01c84",
+    "stand/assumptions.json": "e6bfa797",
     "stand/accepted.json": "5352caf3",
+    "stand/checks.json": "284b734b",
     "stand/code_form.json": "2a3206cf",
     "CodeMetricsConfig.txt": "b2070df1",
     ".editorconfig": "4a9dbb86"

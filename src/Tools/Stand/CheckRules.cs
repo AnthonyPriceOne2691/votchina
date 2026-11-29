@@ -1,0 +1,141 @@
+using System.Text.Json.Serialization;
+using Votchina.Core;
+using Votchina.Core.Balance;
+
+namespace Votchina.Tools.Stand;
+
+// Пороги проверок слоя 0 — stand/checks.json. До 29.11.2026 они жили в коде стенда, и их можно было
+// поменять без судьи: отпечатки видят только файлы (решение судьи 29.11, «Сборщику — долги»).
+// Здесь только форма файла; числа, правила и уровни меняет сессия-судья.
+
+/// <summary>
+/// Уровень находки, которая не закон: держит ли она этап. Законы («мимо» всегда) в этот список не входят —
+/// их не ослабить ни судье, ни сборщику, их держат подсадки.
+/// </summary>
+[JsonConverter(typeof(LevelJson))]
+public enum Level
+{
+    [JsonStringEnumMemberName("мимо")] Miss,
+    [JsonStringEnumMemberName("на грани")] Edge,
+    [JsonStringEnumMemberName("справочно")] Info,
+}
+
+/// <summary>Числом уровень не пишется: «мимо», «на грани» или «справочно».</summary>
+public sealed class LevelJson() : JsonStringEnumConverter<Level>(namingPolicy: null, allowIntegerValues: false);
+
+/// <summary>Когда промежуток расчёта «на грани»: хоть одним краем в полосе «на грани» или целиком.</summary>
+[JsonConverter(typeof(EdgeRuleJson))]
+public enum EdgeRule
+{
+    [JsonStringEnumMemberName("краем")] AnyEnd,
+    [JsonStringEnumMemberName("целиком")] Whole,
+}
+
+public sealed class EdgeRuleJson() : JsonStringEnumConverter<EdgeRule>(namingPolicy: null, allowIntegerValues: false);
+
+/// <summary>Полоса проверки, как у ориентира: «в норме», шире — «на грани», дальше — «мимо».</summary>
+public sealed class BandParam : Param
+{
+    public required Band Norm { get; init; }
+    public Band? Edge { get; init; }
+}
+
+/// <summary>Правило суда словом.</summary>
+public sealed class RuleEntry : Entry
+{
+    public required EdgeRule Rule { get; init; }
+}
+
+/// <summary>Этап проекта и ворота слоя 0: этап держат «мимо» этапов до Gate включительно.</summary>
+public sealed class StageGate : Entry
+{
+    /// <summary>Этап, на котором проект сейчас: открытые вопросы со сроком не позже него — находка К2.</summary>
+    public required string Current { get; init; }
+
+    /// <summary>«Мимо» этапов до этого включительно держат этап (план, этап 0а: «нет „мимо“ по этапам 0–2»).</summary>
+    public required string Gate { get; init; }
+}
+
+/// <summary>Уровни находок, которые не законы. Ключ в файле — начало ключа находки в отчёте.</summary>
+public sealed class Levels : Entry
+{
+    [JsonPropertyName("А2:accepted-dup")] public required Level AcceptedDup { get; init; }
+    [JsonPropertyName("А7:openmark")] public required Level OpenMark { get; init; }
+    [JsonPropertyName("Б3:onlystart")] public required Level OnlyStart { get; init; }
+    [JsonPropertyName("Б4:season")] public required Level SeasonIdle { get; init; }
+    [JsonPropertyName("Б5")] public required Level OneBuilding { get; init; }
+    [JsonPropertyName("С1:no-free-place")] public required Level NoFreePlace { get; init; }
+    [JsonPropertyName("Д0")] public required Level AlwaysNotSold { get; init; }
+    [JsonPropertyName("К0")] public required Level K0Unreadable { get; init; }
+    [JsonPropertyName("К1:bad")] public required Level K1Bad { get; init; }
+    [JsonPropertyName("К1:dup")] public required Level K1Dup { get; init; }
+    [JsonPropertyName("К1:missing")] public required Level K1Missing { get; init; }
+    [JsonPropertyName("К1:stage")] public required Level K1Stage { get; init; }
+    [JsonPropertyName("К1:need")] public required Level K1Need { get; init; }
+    [JsonPropertyName("К1:later")] public required Level K1Later { get; init; }
+    [JsonPropertyName("К2:nodate")] public required Level K2NoDate { get; init; }
+    [JsonPropertyName("К2:due")] public required Level K2Due { get; init; }
+    [JsonPropertyName("К3")] public required Level K3Obsolete { get; init; }
+    [JsonPropertyName("К4:stale")] public required Level K4Stale { get; init; }
+    [JsonPropertyName("К4:marker")] public required Level K4Marker { get; init; }
+    [JsonPropertyName("Т14")] public required Level T14BuildHours { get; init; }
+
+    /// <summary>Все уровни с ключом из файла — для тестов устройства.</summary>
+    public IEnumerable<(string Key, Level Level)> All() =>
+        typeof(Levels).GetProperties()
+            .Where(p => p.PropertyType == typeof(Level))
+            .Select(p => (((JsonPropertyNameAttribute)Attribute.GetCustomAttribute(p, typeof(JsonPropertyNameAttribute))!).Name, (Level)p.GetValue(this)!));
+}
+
+/// <summary>stand/checks.json целиком.</summary>
+public sealed class ChecksFile : Section
+{
+    /// <summary>Т2: выход верхней постройки цепочки ÷ потребность нижней.</summary>
+    public required BandParam ChainRatio { get; init; }
+    /// <summary>С3: запас стартового хлеба сверх срока своей еды, сутки.</summary>
+    public required BandParam StartFoodMargin { get; init; }
+    /// <summary>Б5: источник еды кормит не меньше хлебной цепочки во столько раз, а предел природы открыт.</summary>
+    public required P OneBuilding { get; init; }
+    /// <summary>Т14: часы стройки ÷ правило «около часа на ношу»; вне промежутка — находка.</summary>
+    public required PR BuildHoursPerLoad { get; init; }
+    /// <summary>Вывод документа «на грани», пока расхождение не больше допуска × это число.</summary>
+    public required P ClaimEdge { get; init; }
+    /// <summary>Ориентир «на грани»: промежуток расчёта краем или целиком в полосе «на грани».</summary>
+    public required RuleEntry TargetEdge { get; init; }
+    public required StageGate StageGate { get; init; }
+    public required Levels Levels { get; init; }
+
+    /// <summary>Чего строгий загрузчик не ловит: этапы из списка, полосы по порядку.</summary>
+    public IEnumerable<string> Problems()
+    {
+        foreach (var (name, s) in new[] { ("stage_gate.current", StageGate.Current), ("stage_gate.gate", StageGate.Gate) })
+            if (!Stages.IsKnown(s)) yield return $"{name}: неизвестный этап «{s}» (этапы — {string.Join(", ", Stages.Order)})";
+        foreach (var (name, bp) in new[] { ("chain_ratio", ChainRatio), ("start_food_margin", StartFoodMargin) })
+        {
+            if (bp.Norm.Lo is null && bp.Norm.Hi is null) yield return $"{name}.norm: у полосы нет ни «lo», ни «hi»";
+            foreach (var (part, band) in new[] { ("norm", bp.Norm), ("edge", bp.Edge) })
+                if (band is { Lo: { } lo, Hi: { } hi } && lo > hi) yield return $"{name}.{part}: «lo» {lo} больше «hi» {hi}";
+        }
+        if (BuildHoursPerLoad is { Lo: { } l, Hi: { } h } && l > h) yield return "build_hours_per_load: «lo» больше «hi»";
+        // Порог без числа молча выключал проверку (проверка ведущего 29.11: без one_building.v Б5 не считался вовсе,
+        // без claim_edge.v вместо 25 выводов была одна находка). В файле порогов открытых чисел нет — каждое обязано быть.
+        foreach (var e in EntryIndex.Build(this, "stand.checks"))
+        {
+            if (e is P { V: null }) yield return $"{e.Path}: нет числа «v» — порог без числа выключил бы проверку";
+            if (e is PR { Lo: null } or PR { Hi: null }) yield return $"{e.Path}: нужны оба края, «lo» и «hi» — без края проверка выключилась бы";
+        }
+    }
+}
+
+public static class LevelNames
+{
+    public static Verdict ToVerdict(this Level l) => l switch
+    {
+        Level.Miss => Verdict.Miss,
+        Level.Edge => Verdict.Edge,
+        _ => Verdict.Info,
+    };
+
+    /// <summary>Уровень из файла; файл не прочитан — «нет числа»: находка видна, но решить её уровень некому.</summary>
+    public static Verdict Of(this Levels? levels, Func<Levels, Level> pick) => levels is null ? Verdict.NoNumber : pick(levels).ToVerdict();
+}

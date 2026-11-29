@@ -81,6 +81,42 @@ public static class StructureTests
         Assert.True(unlisted.Count == 0, "проверки, которых нет в реестре: " + string.Join(", ", unlisted));
     }
 
+    /// <summary>Файлы, где «на грани» законно: суд по полосе, перевод уровня из файла, подписи и счёт отчёта.</summary>
+    static readonly string[] EdgeAllowed = ["BandChecks.cs", "CheckRules.cs", "Findings.cs", "Report.cs"];
+
+    [Test("решение судьи 29.11: пороги в коде можно поменять без судьи")]
+    public static void Soft_levels_are_not_chosen_in_code()
+    {
+        var files = Directory.EnumerateFiles(Path.Combine(Repo.Root, "src", "Tools", "Stand"), "*.cs").Order(StringComparer.Ordinal).ToList();
+        Assert.True(files.Count > 5, $"файлов стенда {files.Count} — проверка что-то смотрит");
+        var hits = files.Where(f => !EdgeAllowed.Contains(Path.GetFileName(f)))
+            .SelectMany(f => File.ReadAllLines(f).Select((line, i) => (File: Path.GetFileName(f), Line: line, N: i + 1)))
+            .Where(x => SetsEdge(x.Line))
+            .Select(x => $"{x.File}:{x.N}")
+            .ToList();
+        Assert.True(hits.Count == 0, "уровень «на грани» выбран в коде — вынеси его в stand/checks.json (levels), решает судья: " + string.Join(", ", hits));
+        Assert.True(SetsEdge("f.Add(new(\"Б9\", key, Verdict.Edge, st, t, x));"), "проверка ловит уровень, выбранный в коде");
+        Assert.False(SetsEdge("if (x.Verdict == Verdict.Edge || y is Verdict.Miss or Verdict.Edge) n++;"), "сравнение — не выбор уровня");
+    }
+
+    /// <summary>«Verdict.Edge» как значение, а не в сравнении («==», «is», «or») и не ветка switch по вердикту.</summary>
+    static bool SetsEdge(string line) =>
+        Regex.Matches(line, @"Verdict\.Edge(?!\w)").Any(m =>
+            !Regex.IsMatch(line[..m.Index], @"(==|!=|\bis|\bor|\band|\bnot)\s*$") &&
+            !line[(m.Index + m.Length)..].TrimStart().StartsWith("=>", StringComparison.Ordinal));
+
+    [Test("решение судьи 29.11: пороги из кода — в файлы")]
+    public static void Miss_levels_have_probes()
+    {
+        var (_, checks, errors) = StandDataLoader.Load(n => File.ReadAllText(Path.Combine(Repo.Root, "stand", n + ".json")));
+        Assert.True(checks is not null, "stand/checks.json читается: " + string.Join("; ", errors.Select(e => $"{e.File} {e.Path}: {e.Text}")));
+        var levels = checks!.Levels.All().ToList();
+        Assert.True(levels.Count > 10, $"уровней {levels.Count} — проверка что-то смотрит");
+        var noProbe = levels.Where(x => x.Level == Level.Miss).Select(x => x.Key.Split(':')[0]).Distinct()
+            .Where(c => !CheckRegistry.Red.Contains(c)).ToList();
+        Assert.True(noProbe.Count == 0, "уровень «мимо» у проверки без подсадки — добавь её в CheckRegistry.Red и напиши подсадку: " + string.Join(", ", noProbe));
+    }
+
     [Test("решение судьи 29.11: «12–24 ч» в описании осталось, когда приход стал 12–18 ч")]
     public static void Stand_texts_take_numbers_from_tables()
     {

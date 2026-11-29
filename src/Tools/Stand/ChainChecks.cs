@@ -9,18 +9,19 @@ public sealed record Flow(string Good, string Stage, string What, bool Renewable
 /// <summary>Слой 0, семейство Б: достижимость, выход из нуля, источник и сток, нужна ли постройка.</summary>
 public static class ChainChecks
 {
-    public static List<Finding> Run(BalanceData b)
+    /// <summary>lv — уровни находок из stand/checks.json; null — файл не прочитан, у таких находок «нет числа».</summary>
+    public static List<Finding> Run(BalanceData b, Levels? lv)
     {
         var f = new List<Finding>();
         (List<Flow> Sources, List<Flow> Sinks)? flows = null;
         Steps.Run(f, "Б", "потоки", () => flows = Flows(b));
         if (flows is not { } fl) return f; // без потоков дальше считать нечего — сбой уже в отчёте
-        Steps.Run(f, "Б", "источники и стоки", () => SourceSink(b, fl.Sources, fl.Sinks, f));
+        Steps.Run(f, "Б", "источники и стоки", () => SourceSink(b, fl.Sources, fl.Sinks, lv, f));
         Steps.Run(f, "Б", "достижимость", () => Reachable(b, f));
         Steps.Run(f, "Б", "выход из нуля", () => Bootstrap(b, fl.Sources, f));
         Steps.Run(f, "Б", "нужность", () => Needed(b, fl.Sinks, f));
-        Steps.Run(f, "Б", "сезоны", () => SeasonUse(b, f));
-        Steps.Run(f, "Б", "торг", () => TradeLists(b, f));
+        Steps.Run(f, "Б", "сезоны", () => SeasonUse(b, lv, f));
+        Steps.Run(f, "Б", "торг", () => TradeLists(b, lv, f));
         return f;
     }
 
@@ -100,7 +101,7 @@ public static class ChainChecks
 
     // ---------- Б3. У товара есть источник и сток ----------
 
-    static void SourceSink(BalanceData b, List<Flow> src, List<Flow> snk, List<Finding> f)
+    static void SourceSink(BalanceData b, List<Flow> src, List<Flow> snk, Levels? lv, List<Finding> f)
     {
         foreach (var g in b.AllGoods)
         {
@@ -123,7 +124,7 @@ public static class ChainChecks
             string firstSrc = Earliest(so), firstSnk = Earliest(si);
             var renew = so.Where(x => x.Renewable).ToList();
             if (renew.Count == 0)
-                f.Add(new("Б3", $"Б3:onlystart:{g.Id}", Verdict.Edge, g.Stage, $"{g.Name}: только стартовый запас", "своего источника нет: кончится — взять негде"));
+                f.Add(new("Б3", $"Б3:onlystart:{g.Id}", lv.Of(l => l.OnlyStart), g.Stage, $"{g.Name}: только стартовый запас", "своего источника нет: кончится — взять негде"));
             if (Stages.Index(firstSrc) < Stages.Index(firstSnk))
                 f.Add(new("Б3", $"Б3:piles:{g.Id}", Verdict.Miss, firstSrc, $"товар «{g.Name}» копится без пользы с этапа {firstSrc} до этапа {firstSnk}",
                     $"источник: {Names(so.Where(x => x.Stage == firstSrc))}; первое применение: {Names(si.Where(x => x.Stage == firstSnk))}"));
@@ -227,7 +228,7 @@ public static class ChainChecks
     }
 
     /// <summary>Сезон карты не меняется (решено 29.11): постройка, у которой в сезоне всё по нулям, на такой карте бесполезна.</summary>
-    static void SeasonUse(BalanceData b, List<Finding> f)
+    static void SeasonUse(BalanceData b, Levels? lv, List<Finding> f)
     {
         foreach (var s in Seasons.All)
         {
@@ -238,19 +239,19 @@ public static class ChainChecks
                     : bl.Recipes.Any(r => r.Season is null || b.Seasons.Yield(r.Season)?.Get(s) is { Raw: > 0 });
                 if (any || (bl.Recipes.Length == 0 && !bl.Field)) continue;
                 string st = Stages.Later(bl.Stage, s.FirstStage());
-                f.Add(new("Б4", $"Б4:season:{s.Key()}:{bl.Id}", Verdict.Edge, st, $"{s.Ru()}: постройка «{bl.Name}» на такой карте ничего не даёт",
+                f.Add(new("Б4", $"Б4:season:{s.Key()}:{bl.Id}", lv.Of(l => l.SeasonIdle), st, $"{s.Ru()}: постройка «{bl.Name}» на такой карте ничего не даёт",
                     "сезон карты не меняется: прятать из меню стройки, дать другое дело или так и задумано?"));
             }
         }
     }
 
     /// <summary>Торговые списки согласны друг с другом.</summary>
-    static void TradeLists(BalanceData b, List<Finding> f)
+    static void TradeLists(BalanceData b, Levels? lv, List<Finding> f)
     {
         var first = b.Trade.Levels.FirstOrDefault();
         if (first is null) return;
         foreach (string g in b.Trade.Always.Goods.Where(g => !first.Sells.Contains(g)))
-            f.Add(new("Д0", $"Д0:always:{g}", Verdict.Edge, b.Trade.Always.Stage,
+            f.Add(new("Д0", $"Д0:always:{g}", lv.Of(l => l.AlwaysNotSold), b.Trade.Always.Stage,
                 $"«{b.Good(g)?.Name} у гостей есть всегда», а торжок его не продаёт",
                 $"механика §15: «соль и немного железа есть всегда», но в таблице ступеней железо — с торга. Что верно?"));
         var p = b.Trade.Prices;

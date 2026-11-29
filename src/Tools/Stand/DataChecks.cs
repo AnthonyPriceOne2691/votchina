@@ -11,14 +11,15 @@ public static class DataChecks
     public static readonly string[] GoodKinds = ["еда", "сырьё", "материал", "топливо", "товар", "скот", "снаряжение"];
     public static readonly string[] RoleKinds = ["строитель", "носильщик", "мастер", "воин"];
 
-    public static List<Finding> Run(BalanceData b)
+    /// <summary>lv — уровни находок из stand/checks.json; null — файл не прочитан, у таких находок «нет числа».</summary>
+    public static List<Finding> Run(BalanceData b, Levels? lv)
     {
         var f = new List<Finding>();
         Steps.Run(f, "А", "ссылки", () => Refs(b, f));
         Steps.Run(f, "А", "единицы и виды", () => UnitsAndKinds(b, f));
         Steps.Run(f, "А", "диапазоны", () => Ranges(b, f));
         Steps.Run(f, "А", "этапы", () => StageOrder(b, f));
-        Steps.Run(f, "А", "пометки", () => Marks(b, f));
+        Steps.Run(f, "А", "пометки", () => Marks(b, lv, f));
         return f;
     }
 
@@ -285,9 +286,9 @@ public static class DataChecks
     static bool IsGuess(St? st, string? note) =>
         st == St.Interpretation || (note?.Contains("толкование", StringComparison.Ordinal) ?? false);
 
-    static void Marks(BalanceData b, List<Finding> f)
+    static void Marks(BalanceData b, Levels? lv, List<Finding> f)
     {
-        foreach (var e in b.Entries) MarkEntry(e, f);
+        foreach (var e in b.Entries) MarkEntry(e, lv, f);
         foreach (var g in b.AllGoods.Where(g => IsGuess(g.St, g.Note)))
             f.Add(new("А7", $"А7:guess:goods.{g.Id}", Verdict.Info, g.Stage, $"толкование — подтвердить: {g.Name}", g.Note ?? ""));
         foreach (var bl in b.AllBuildings)
@@ -299,7 +300,7 @@ public static class DataChecks
         }
     }
 
-    static void MarkEntry(Entry e, List<Finding> f)
+    static void MarkEntry(Entry e, Levels? lv, List<Finding> f)
     {
         switch (e)
         {
@@ -307,7 +308,7 @@ public static class DataChecks
                 Open(f, p, p.EffectiveStage, p.Path);
                 break;
             case P { St: St.Open } p:
-                f.Add(new("А7", $"А7:openmark:{p.Path}", Verdict.Edge, p.EffectiveStage, $"пометка «открыто», а число стоит: {p.Title}", p.Path));
+                f.Add(new("А7", $"А7:openmark:{p.Path}", lv.Of(l => l.OpenMark), p.EffectiveStage, $"пометка «открыто», а число стоит: {p.Title}", p.Path));
                 break;
             case PS ps:
                 foreach (var s in Seasons.All.Where(s => ps.Get(s) is null))

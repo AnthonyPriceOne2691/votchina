@@ -14,7 +14,7 @@ public static class DocChecks
 
     const string Fix = "./stand.sh docs — пересобрать таблицы документов из balance/*.json";
 
-    public static List<Finding> Run(BalanceData b, Func<string, string[]?>? readDoc)
+    public static List<Finding> Run(BalanceData b, Func<string, string[]?>? readDoc, Levels? lv)
     {
         var f = new List<Finding>();
         if (readDoc is null) return f; // как у К3: без чтения документов сверка не идёт
@@ -28,10 +28,10 @@ public static class DocChecks
             foreach (var x in r.Blocks.Where(x => !x.Fresh))
             {
                 stale++;
-                f.Add(new("К4", $"К4:{doc}:{x.Name}", Verdict.Miss, "0а", $"{doc}: таблица «{x.Name}» разошлась с данными", x.Diff, Fix));
+                f.Add(new("К4", $"К4:stale:{doc}:{x.Name}", lv.Of(l => l.K4Stale), "0а", $"{doc}: таблица «{x.Name}» разошлась с данными", x.Diff, Fix));
             }
             foreach (var p in r.Problems)
-                f.Add(new("К4", $"К4:{doc}:{p.Key}", Verdict.Miss, "0а", $"{doc}, строка {p.Line}: {p.Title}",
+                f.Add(new("К4", $"К4:marker:{doc}:{p.Key}", lv.Of(l => l.K4Marker), "0а", $"{doc}, строка {p.Line}: {p.Title}",
                     "таблицу здесь не собрать: метки ставятся парой, отдельными строками, имя — из списка", Fix));
         }
         f.Add(new("К4", "К4", Verdict.Info, "0а", "таблицы в документах", $"документов {docs}, блоков {blocks}, устарело {stale}"));

@@ -53,11 +53,11 @@ public static class DocsTests
         string fresh = DocBlocks.Render(Sample(), Data()).Text;
         Assert.Equal("", K4(Run(fresh)), "только что собранные таблицы не краснеют");
         var r = Run(fresh, BreadSummer55);
-        var f = Get(r, $"К4:{Doc}:start-stock");
+        var f = Get(r, $"К4:stale:{Doc}:start-stock");
         Assert.True(f is not null, "нет находки К4 по блоку start-stock. Есть: " + K4(r));
         Assert.Equal(Verdict.Miss, f!.Verdict, "хлеб летом 55 вместо 50 — блок устарел");
         Assert.Contains("в документе «50», в данных «55»", f.Text, "находка называет оба числа");
-        Assert.True(Get(r, $"К4:{Doc}:seasons") is null, "блоки, чьи числа не менялись, свежие");
+        Assert.True(Get(r, $"К4:stale:{Doc}:seasons") is null, "блоки, чьи числа не менялись, свежие");
     }
 
     [Test]
@@ -74,11 +74,11 @@ public static class DocsTests
     [Test]
     public static void Unpaired_or_unknown_marker_is_a_finding()
     {
-        Assert.Equal(Verdict.Miss, Get(Run("<!-- stand:table seasons -->\n| старое |\n\nПроза."), $"К4:{Doc}:seasons:unclosed")?.Verdict,
+        Assert.Equal(Verdict.Miss, Get(Run("<!-- stand:table seasons -->\n| старое |\n\nПроза."), $"К4:marker:{Doc}:seasons:unclosed")?.Verdict,
             "открытая метка без закрывающей");
-        Assert.Equal(Verdict.Miss, Get(Run("Проза.\n<!-- /stand:table -->"), $"К4:{Doc}:close:2")?.Verdict, "закрывающая метка без открывающей");
-        Assert.Equal(Verdict.Miss, Get(Run("<!-- stand:table no-such -->\n<!-- /stand:table -->"), $"К4:{Doc}:no-such")?.Verdict, "неизвестное имя блока");
-        Assert.Equal(Verdict.Miss, Get(Run("<!-- stand:table seasons\n-->"), $"К4:{Doc}:bad:1")?.Verdict, "метка не одной строкой");
+        Assert.Equal(Verdict.Miss, Get(Run("Проза.\n<!-- /stand:table -->"), $"К4:marker:{Doc}:close:2")?.Verdict, "закрывающая метка без открывающей");
+        Assert.Equal(Verdict.Miss, Get(Run("<!-- stand:table no-such -->\n<!-- /stand:table -->"), $"К4:marker:{Doc}:no-such")?.Verdict, "неизвестное имя блока");
+        Assert.Equal(Verdict.Miss, Get(Run("<!-- stand:table seasons\n-->"), $"К4:marker:{Doc}:bad:1")?.Verdict, "метка не одной строкой");
         string open = "<!-- stand:table seasons -->\nПроза, которую нельзя потерять.\n";
         Assert.Equal(open, DocBlocks.Render(open, Data()).Text, "блок без закрывающей метки не переписывается");
     }
