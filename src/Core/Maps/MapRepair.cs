@@ -27,6 +27,7 @@ internal sealed class Fixer
     const int PondDepthCm = 120;      // пруд: дно на 1,2 м ниже воды
     const int PondBankCm = 20;        // берег пруда — на 20 см над водой, дальше земля поднимается
     const int PondSlopeCm = 70;       // не круче 70 см на клетку
+    const int BankReach = 16;         // берег опускает землю до 16 клеток от края пруда
     const int GameRounds = 40;        // лес для дичи растёт кольцами, не больше 40 колец
     const int GameMargin = 12;        // пашня берёт край большого леса, оставляя ему запас сверх нормы
     const long SaltSoil = 11, SaltOrder = 12;
@@ -81,6 +82,9 @@ internal sealed class Fixer
         Spots(Honesty.ClayStone, ClayRank, i => map.LandLayer[i] == (byte)Land.Stone ? Item.StoneDeposit : Item.Clay);
         Spots(Honesty.Forage, ForageRank, i => map.LandLayer[i] == (byte)Land.Forest && !Rim(i) ? Item.Mushrooms : Item.Berries);
         Spots(Honesty.Bees, BeeRank, _ => Item.BeeTree);
+        // до нормы не дотянули — так и сказать, а не молчать
+        foreach (var l in Honesty.Check(map, b).Lines.Where(l => !l.Ok))
+            notes.Add($"не дотянуть до нормы: {l.What} {l.Have} из {l.Need}");
         return notes;
     }
 
@@ -106,23 +110,31 @@ internal sealed class Fixer
             }
     }
 
-    /// <summary>Поляна (3.6): деревья ближе нормы — вон, лес там — луг.</summary>
+    /// <summary>Поляна (3.6): деревья ближе нормы — вон, лес там — луг; лесные места (борти, грибы) уходят вместе с лесом.</summary>
     void ClearClearing()
     {
-        int removed = 0;
+        int removed = 0, places = 0;
         for (int i = 0; i < map.Cells; i++)
         {
             if (D2(i) > clear2 || map.TreeLayer[i] == 0) continue;
             map.TreeLayer[i] = 0;
             map.Growth[i] = 0;
-            if (LandOf(i) == Land.Forest) map.LandLayer[i] = (byte)Land.Meadow;
-            if (map.ItemLayer[i] == (byte)Item.BeeTree) map.ItemLayer[i] = (byte)Item.None;
             removed++;
+            var item = (Item)map.ItemLayer[i];
+            // борть без дерева не живёт, грибы на лугу не растут
+            bool forestOnly = item == Item.BeeTree || (item == Item.Mushrooms && LandOf(i) == Land.Forest);
+            if (LandOf(i) == Land.Forest) map.LandLayer[i] = (byte)Land.Meadow;
+            if (!forestOnly) continue;
+            map.ItemLayer[i] = (byte)Item.None;
+            places++;
         }
-        if (removed > 0) notes.Add($"поляна: убрано деревьев {removed}");
+        if (removed > 0) notes.Add(places > 0 ? $"поляна: убрано деревьев {removed}, лесных мест {places}" : $"поляна: убрано деревьев {removed}");
     }
 
-    /// <summary>Мало воды с рыбой — пруд: круг на низком месте, вокруг достижимая суша, до другой воды не меньше клетки.</summary>
+    /// <summary>
+    /// Мало воды с рыбой — пруд: круг на низком месте, вокруг достижимая суша, до другой воды не меньше трёх клеток;
+    /// пологий берег не срезает ни площадку старта, ни вершину холма (<see cref="Keep"/>).
+    /// </summary>
     void DigPond()
     {
         var line = Line(Honesty.Fish);
@@ -133,9 +145,10 @@ internal sealed class Fixer
         int rp = Noise.Sqrt(r2) + 1, inner = Noise.Sqrt(clear2) + rp, outer = Noise.Sqrt(radius2) - rp;
         var spots = ring.Where(i => D2(i) >= inner * inner && D2(i) <= outer * outer)
             .OrderBy(i => map.Height[i]).ThenBy(i => i).ToList();
+        var keep = Keep();
         foreach (int c in spots)
         {
-            if (!PondFits(c, r2)) continue;
+            if (!PondFits(c, r2) || CutsKept(c, r2, keep)) continue;
             Dig(c, r2);
             return;
         }
@@ -166,6 +179,41 @@ internal sealed class Fixer
         return true;
     }
 
+    /// <summary>
+    /// Что пруд не срезает: площадку старта (амбар и избы) и ровную вершину холма под детинец — всю сушу на самой большой
+    /// высоте, если она выше площадки (у ровной карты вершины нет). Берег пруда опускает землю конусом;
+    /// задел бы конус такую клетку — место пруду не годится.
+    /// </summary>
+    List<int> Keep()
+    {
+        int top = int.MinValue, pad2 = MapBuilder.StartPadCells * MapBuilder.StartPadCells, padCm = map.Height[sy * n + sx];
+        for (int i = 0; i < map.Cells; i++)
+            if (LandOf(i) != Land.Water) top = Math.Max(top, map.Height[i]);
+        var keep = new List<int>();
+        for (int i = 0; i < map.Cells; i++)
+            if (LandOf(i) != Land.Water && ((map.Height[i] == top && top > padCm) || D2(i) <= pad2)) keep.Add(i);
+        return keep;
+    }
+
+    /// <summary>Конус берега пруда с серединой c опустил бы клетку из keep.</summary>
+    bool CutsKept(int c, int r2, List<int> keep)
+    {
+        int cx = c % n, cy = c / n, reachCells = Noise.Sqrt(r2) + BankReach;
+        foreach (int i in keep)
+        {
+            int x = i % n, y = i / n;
+            if (Math.Abs(x - cx) <= reachCells && Math.Abs(y - cy) <= reachCells && BankCm(x, y, cx, cy, r2) < map.Height[i]) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Сколько может быть суше у пруда радиуса √r2 с серединой (cx, cy): берег над водой, дальше подъём не круче PondSlopeCm.</summary>
+    static int BankCm(int x, int y, int cx, int cy, int r2)
+    {
+        int over16 = Math.Max(0, Noise.Sqrt(256L * MapData.Dist2(x, y, cx, cy)) - Noise.Sqrt(r2) * 16);
+        return PondBankCm + over16 * PondSlopeCm / 16;
+    }
+
     void Dig(int c, int r2)
     {
         int cx = c % n, cy = c / n, rp = Noise.Sqrt(r2), id = map.Waters.Count + 1, cells = 0;
@@ -186,14 +234,13 @@ internal sealed class Fixer
             }
         map.Waters.Add(new WaterBody { Id = id, River = false, Cells = cells, Fish = b.Map.Nature.FishStock.Value });
         // берег пологий: суша вокруг опускается к воде конусом
-        int reachCells = rp + 16;
+        int reachCells = rp + BankReach;
         for (int y = Math.Max(0, cy - reachCells); y <= Math.Min(n - 1, cy + reachCells); y++)
             for (int x = Math.Max(0, cx - reachCells); x <= Math.Min(n - 1, cx + reachCells); x++)
             {
                 int i = y * n + x;
                 if (LandOf(i) == Land.Water) continue;
-                int over16 = Math.Max(0, Noise.Sqrt(256L * MapData.Dist2(x, y, cx, cy)) - rp * 16);
-                map.Height[i] = (short)Math.Min(map.Height[i], PondBankCm + over16 * PondSlopeCm / 16);
+                map.Height[i] = (short)Math.Min(map.Height[i], BankCm(x, y, cx, cy, r2));
             }
         notes.Add($"вода: выкопан пруд в {cells} клеток");
     }
@@ -324,7 +371,8 @@ internal sealed class Fixer
             .OrderBy(rank).ThenBy(i => Roll(i, SaltOrder, 1 << 20)).ThenBy(i => i)
             .Take((int)Math.Min(want, int.MaxValue)).ToList();
         foreach (int i in chosen) map.ItemLayer[i] = (byte)item(i);
-        notes.Add($"{what}: поставлено {chosen.Count}");
+        // правдиво: сколько прибавилось на деле
+        notes.Add($"{what}: поставлено {Line(what).Have - line.Have}");
     }
 
     int ClayRank(int i) => LandOf(i) switch

@@ -2,8 +2,11 @@ using Votchina.Core.Balance;
 
 namespace Votchina.Core.Maps;
 
-/// <summary>Как строилась карта (механика 3.4): сколько попыток ушло, что чинили и что пошло не по плану.</summary>
-public sealed record MapReport(int Attempts, IReadOnlyList<string> Repairs);
+/// <summary>
+/// Как строилась карта (механика 3.4): сколько попыток ушло, что чинили и что пошло не по плану.
+/// Honest — отданная карта честна (3.5). Нет — это лучшая из нечестных попыток; что с ней делать при старте партии, решает партия.
+/// </summary>
+public sealed record MapReport(int Attempts, IReadOnlyList<string> Repairs, bool Honest);
 
 /// <summary>
 /// Генератор карты от старта по зерну (механика §3; разведка 04, приложение Г): старт у середины, русло через карту,
@@ -34,7 +37,7 @@ public static class MapGen
             var builder = new MapBuilder(b, reg, AttemptSeed(seed, attempt), size);
             var notes = builder.Build();
             var honesty = Honesty.Check(builder.Map, b);
-            if (honesty.Ok) return (builder.Map, new MapReport(attempt + 1, [.. failed, .. notes]));
+            if (honesty.Ok) return (builder.Map, new MapReport(attempt + 1, [.. failed, .. notes], Honest: true));
             failed.Add($"попытка {attempt + 1} не честна: {honesty.Misses}");
             int misses = honesty.Lines.Count(l => !l.Ok);
             if (misses < bestMisses)
@@ -45,7 +48,7 @@ public static class MapGen
             }
         }
         failed.AddRange(bestNotes);
-        return (best!, new MapReport(MaxAttempts, failed));
+        return (best!, new MapReport(MaxAttempts, failed, Honest: false));
     }
 
     /// <summary>
