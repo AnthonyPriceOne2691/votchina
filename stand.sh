@@ -10,6 +10,21 @@ cd "$(dirname "$0")"
 command -v dotnet >/dev/null 2>&1 || PATH="/usr/local/share/dotnet:$PATH"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 build() { dotnet build Votchina.slnx -c Release -nologo -v quiet -tl:off -clp:ErrorsOnly; }
+
+# Замок: сборка одна на всех сессии студии (docs/студия.md, «Сборка»). mkdir атомарен; замок умершего прогона снимается.
+lock="$PWD/.stand.lock"
+while ! mkdir "$lock" 2>/dev/null; do
+  owner=$(cat "$lock/pid" 2>/dev/null || true)
+  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+    rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
+    continue
+  fi
+  [ -n "${waited:-}" ] || echo "стенд занят другим прогоном (pid ${owner:-?}) — жду…" >&2
+  waited=1
+  sleep 1
+done
+echo $$ > "$lock/pid"
+trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT INT TERM
 case "${1:-help}" in
   check)
     build
