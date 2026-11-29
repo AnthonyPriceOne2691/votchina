@@ -31,6 +31,7 @@ public partial class Snapshot : Node
     public string ViewName { get; set; } = "mid";
     public int Seed { get; set; }
     public string IzbaSource { get; set; } = "";
+    public string AaMode { get; set; } = "msaa4";
 
     int frame;
     int quiet;
@@ -113,6 +114,7 @@ public partial class Snapshot : Node
             ["вид"] = ViewName,
             ["зерно_земли"] = Seed,
             ["изба"] = IzbaSource,
+            ["сглаживание"] = AaMode,
             ["камера"] = new JsonObject
             {
                 ["цель_x"] = R(Rig.Target.X, 2),

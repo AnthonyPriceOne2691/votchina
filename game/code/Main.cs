@@ -29,6 +29,11 @@ public partial class Main : Node3D
             GetTree().Quit(2);
             return;
         }
+        if (launch.Sheet is { } sheet)
+        {
+            GetTree().Quit(SnapSheet.Run(sheet.Skip(1).ToList(), sheet[0]));
+            return;
+        }
         if (launch.CompareA is not null && launch.CompareB is not null)
         {
             GetTree().Quit(SnapCompare.Run(launch.CompareA, launch.CompareB));
@@ -75,8 +80,21 @@ public partial class Main : Node3D
             Cascades = launch.Shadows,
         };
         AddChild(clock);
+        RenderModes.Apply(GetViewport(), launch.Aa);
+        AddChild(new ViewPanel
+        {
+            Name = "ViewPanel",
+            AaMode = launch.Aa,
+            Clock = clock,
+            World = look.GetChildren().OfType<WorldEnvironment>().First(),
+            StartOpen = launch.Panel,
+        });
 
-        if (launch.Snap is not null)
+        if (launch.BenchSeconds > 0)
+        {
+            AddChild(new Bench { Name = "Bench", Rig = rig, Center = site, Seconds = launch.BenchSeconds, RunName = launch.BenchName });
+        }
+        else if (launch.Snap is not null)
         {
             AddChild(new Snapshot
             {
@@ -89,6 +107,7 @@ public partial class Main : Node3D
                 ViewName = launch.View,
                 Seed = launch.Seed,
                 IzbaSource = izbaPath,
+                AaMode = launch.Aa,
             });
         }
         else

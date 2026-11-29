@@ -38,6 +38,21 @@ public sealed class Launch
     /// <summary>--fault pan|zoom: подсадка — сломать одно правило ввода, самопроверка обязана поймать.</summary>
     public string? Fault { get; private set; }
 
+    /// <summary>--bench СЕКУНД: проба «Нагрев» — пролёт камеры и время каждого кадра.</summary>
+    public double BenchSeconds { get; private set; }
+
+    /// <summary>--bench-name ИМЯ: имя файлов замера в game/out/bench.</summary>
+    public string BenchName { get; private set; } = "bench";
+
+    /// <summary>--aa: сглаживание (RenderModes): msaa4, msaa4_spatial75, temporal75, temporal100, none.</summary>
+    public string Aa { get; private set; } = "msaa4";
+
+    /// <summary>--panel: панель вида открыта с самого начала (снимок панели, проба).</summary>
+    public bool Panel { get; private set; }
+
+    /// <summary>--sheet ВЫХОД A B …: лист снимков для владельца (последний ключ в строке).</summary>
+    public IReadOnlyList<string>? Sheet { get; private set; }
+
     /// <summary>--compare A B: сравнить два снимка и выйти.</summary>
     public string? CompareA { get; private set; }
 
@@ -45,6 +60,28 @@ public sealed class Launch
     public string? CompareB { get; private set; }
 
     static readonly string[] Views = ["mid", "izba", "far", "close"];
+    static readonly string[] Faults = ["pan", "zoom"];
+
+    /// <summary>Ключи со значением и без: таблица, а не ветвление, — разбор не растёт с каждым ключом.</summary>
+    static readonly Dictionary<string, Action<Launch, Func<string>>> Keys = new(StringComparer.Ordinal)
+    {
+        ["--snap"] = (l, next) => l.Snap = next(),
+        ["--keep"] = (l, _) => l.Keep = true,
+        ["--view"] = (l, next) => l.View = OneOf(next(), Views, "вид"),
+        ["--hour"] = (l, next) => l.Hour = float.Parse(next(), CultureInfo.InvariantCulture),
+        ["--seed"] = (l, next) => l.Seed = Int(next()),
+        ["--shadows"] = (l, next) => l.Shadows = int.Parse(OneOf(next(), ["1", "2", "4"], "каскадов у солнца"), CultureInfo.InvariantCulture),
+        ["--check"] = (l, next) => l.CheckFrames = Int(next()),
+        ["--frames"] = (l, next) => l.MaxFrames = Int(next()),
+        ["--journal"] = (l, _) => l.Journal = true,
+        ["--selftest"] = (l, _) => l.SelfTest = true,
+        ["--fault"] = (l, next) => l.Fault = OneOf(next(), Faults, "подсадка"),
+        ["--panel"] = (l, _) => l.Panel = true,
+        ["--aa"] = (l, next) => l.Aa = OneOf(next(), RenderModes.All.Select(m => m.Key), "сглаживание"),
+        ["--bench"] = (l, next) => l.BenchSeconds = double.Parse(next(), CultureInfo.InvariantCulture),
+        ["--bench-name"] = (l, next) => l.BenchName = next(),
+        ["--compare"] = (l, next) => { l.CompareA = next(); l.CompareB = next(); },
+    };
 
     public static Launch Parse(IReadOnlyList<string> args)
     {
@@ -53,36 +90,22 @@ public sealed class Launch
         for (int i = 0; i < args.Count; i++)
         {
             string a = args[i];
-            string Next() => i + 1 < args.Count ? args[++i] : throw new ArgumentException($"после {a} нужно значение");
-            switch (a)
+            if (a == "--sheet")
             {
-                case "--snap": l.Snap = Next(); break;
-                case "--keep": l.Keep = true; break;
-                case "--view":
-                    l.View = Next();
-                    if (Array.IndexOf(Views, l.View) < 0)
-                        throw new ArgumentException($"вид {l.View} неизвестен, есть: {string.Join(", ", Views)}");
-                    break;
-                case "--hour": l.Hour = float.Parse(Next(), CultureInfo.InvariantCulture); break;
-                case "--seed": l.Seed = int.Parse(Next(), CultureInfo.InvariantCulture); break;
-                case "--shadows":
-                    l.Shadows = int.Parse(Next(), CultureInfo.InvariantCulture);
-                    if (l.Shadows is not (1 or 2 or 4))
-                        throw new ArgumentException("каскадов у солнца бывает 1, 2 или 4");
-                    break;
-                case "--check": l.CheckFrames = int.Parse(Next(), CultureInfo.InvariantCulture); break;
-                case "--frames": l.MaxFrames = int.Parse(Next(), CultureInfo.InvariantCulture); break;
-                case "--journal": l.Journal = true; break;
-                case "--selftest": l.SelfTest = true; break;
-                case "--fault":
-                    l.Fault = Next();
-                    if (l.Fault is not ("pan" or "zoom"))
-                        throw new ArgumentException("подсадки есть: pan, zoom");
-                    break;
-                case "--compare": l.CompareA = Next(); l.CompareB = Next(); break;
-                default: throw new ArgumentException($"ключ {a} неизвестен (game/godot.sh без ключей — подсказка)");
+                l.Sheet = args.Skip(i + 1).ToList();
+                if (l.Sheet.Count < 2)
+                    throw new ArgumentException("для листа нужно: выход и хотя бы один снимок");
+                break;
             }
+            if (!Keys.TryGetValue(a, out var apply))
+                throw new ArgumentException($"ключ {a} неизвестен (game/godot.sh без ключей — подсказка)");
+            apply(l, () => i + 1 < args.Count ? args[++i] : throw new ArgumentException($"после {a} нужно значение"));
         }
         return l;
     }
+
+    static int Int(string v) => int.Parse(v, CultureInfo.InvariantCulture);
+
+    static string OneOf(string v, IEnumerable<string> allowed, string what) =>
+        allowed.Contains(v) ? v : throw new ArgumentException($"{what}: {v} — нет такого, есть: {string.Join(", ", allowed)}");
 }

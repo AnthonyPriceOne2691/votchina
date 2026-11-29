@@ -17,29 +17,56 @@ public partial class SunClock : Node
     public DirectionalLight3D Sun { get; set; } = null!;
     public CameraRig Rig { get; set; } = null!;
 
+    const float SecondsPerHour = 25f; // сутки — 10 минут на ×1 (план, «Время»)
+
     /// <summary>Местное солнечное время, часы; 12 — полдень.</summary>
     public float Hour { get; set; } = 16f;
 
-    /// <summary>Каскадов теней: 1, 2 или 4.</summary>
-    public int Cascades { get; set; } = 2;
+    /// <summary>Каскадов теней: 1, 2 или 4; меняется на лету (проба «Сглаживание и тени»).</summary>
+    public int Cascades
+    {
+        get => cascades;
+        set
+        {
+            cascades = value;
+            if (Sun is not null)
+                Sun.DirectionalShadowMode = value switch
+                {
+                    1 => DirectionalLight3D.ShadowMode.Orthogonal,
+                    4 => DirectionalLight3D.ShadowMode.Parallel4Splits,
+                    _ => DirectionalLight3D.ShadowMode.Parallel2Splits,
+                };
+        }
+    }
+
+    /// <summary>Время идёт: час прибавляется по 1/25 в секунду (×1). Пока ядра нет — для пробы теней.</summary>
+    public bool TimeRuns { get; set; }
+
+    /// <summary>Шаг солнца, с: 0 — плавно; 0,3–1 — мелкими шагами, если края теней «кипят» (визуальный стиль §3).</summary>
+    public float StepSeconds { get; set; }
 
     /// <summary>Высота солнца над горизонтом и азимут от севера по часовой, градусы.</summary>
     public (float Elevation, float Azimuth) Position { get; private set; }
 
+    int cascades = 2;
+    float sinceStep;
+
     public override void _Ready()
     {
-        Sun.DirectionalShadowMode = Cascades switch
-        {
-            1 => DirectionalLight3D.ShadowMode.Orthogonal,
-            4 => DirectionalLight3D.ShadowMode.Parallel4Splits,
-            _ => DirectionalLight3D.ShadowMode.Parallel2Splits,
-        };
+        Cascades = cascades;
         Aim();
     }
 
     public override void _Process(double delta)
     {
-        Aim();
+        if (TimeRuns)
+            Hour = (Hour + (float)delta / SecondsPerHour) % 24f;
+        sinceStep += (float)delta;
+        if (StepSeconds <= 0f || sinceStep >= StepSeconds)
+        {
+            sinceStep = 0f;
+            Aim();
+        }
         FitShadows();
     }
 

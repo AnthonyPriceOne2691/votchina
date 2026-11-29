@@ -25,6 +25,8 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <NuGetLockFilePath>$(MSBuildThisFileDirectory)packages.$(Configuration).lock.json</NuGetLockFilePath>
     <RestoreLockedMode Condition="'$(VotchinaRelock)' != 'true'">true</RestoreLockedMode>
+    <!-- Экспорт берёт только пакет среды .NET под osx-arm64; среду ASP.NET Core «на всякий случай» не качаем. -->
+    <DisableTransitiveFrameworkReferenceDownloads>true</DisableTransitiveFrameworkReferenceDownloads>
   </PropertyGroup>
   <ItemGroup>
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)../CodeMetricsConfig.txt" />

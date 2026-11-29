@@ -12,7 +12,7 @@ uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, re
 uniform sampler2D flow_tex : hint_anisotropy, filter_linear_mipmap, repeat_enable;
 uniform float roughness_val : hint_range(0.0, 1.0) = 0.75;
 uniform float normal_depth : hint_range(0.0, 2.0) = 1.0;
-uniform float anisotropy_val : hint_range(-1.0, 1.0) = 0.5;  // плюс — блик вдоль бревна, минус — поперёк
+uniform float anisotropy_val : hint_range(-1.0, 1.0) = -0.5;  // минус — блик поперёк волокна, как у дерева; плюс — нитка вдоль бревна
 uniform float drop_m = 0.6;
 uniform float stakes = 4.0;
 uniform float stakes_until = 76.0;

@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bhggbi1ch6sol"
 path.bptc="res://.godot/imported/wood_g050_nrm.png-36bcdafae0c265e32fc3718eab5b1f0b.bptc.ctex"
+path.astc="res://.godot/imported/wood_g050_nrm.png-36bcdafae0c265e32fc3718eab5b1f0b.astc.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://art/models/tex/wood_g050_nrm.png"
-dest_files=["res://.godot/imported/wood_g050_nrm.png-36bcdafae0c265e32fc3718eab5b1f0b.bptc.ctex"]
+dest_files=["res://.godot/imported/wood_g050_nrm.png-36bcdafae0c265e32fc3718eab5b1f0b.bptc.ctex", "res://.godot/imported/wood_g050_nrm.png-36bcdafae0c265e32fc3718eab5b1f0b.astc.ctex"]
 
 [params]
 
