@@ -69,11 +69,14 @@ class MB:
         self.F = []
         self.S = []
         self.UV = []
+        self.P = []                       # номер куска стройки у каждой вершины (бревно, доска, колышек)
+        self.cur = 0                      # кусок, к которому идут новые вершины
         self._q = (int(salt) * 2654435761 + 97) & 0xFFFFFFFF
 
     def v(self, p, col_srgb):
         self.V.append(Vector(p))
         self.C.append(lin(col_srgb))
+        self.P.append(self.cur)
         return len(self.V) - 1
 
     def f(self, *idx, smooth=True, uv=None):
@@ -413,7 +416,21 @@ def make_material(name="mat_vcol", rough=0.85):
     return m
 
 
-def make_object(name, mb, mat, parent=None, uv=False):
+def merge_mb(groups):
+    """Склейка сеток в одну (вершины, цвета, грани, гладкость, развёртка, номера кусков)."""
+    out = MB()
+    for m in groups:
+        off = len(out.V)
+        out.V += m.V
+        out.C += m.C
+        out.P += m.P
+        out.F += [tuple(i + off for i in f) for f in m.F]
+        out.S += m.S
+        out.UV += m.UV
+    return out
+
+
+def make_object(name, mb, mat, parent=None, uv=False, piece_uv=False):
     me = bpy.data.meshes.new(name)
     me.from_pydata([tuple(p) for p in mb.V], [], [tuple(f) for f in mb.F])
     me.polygons.foreach_set("use_smooth", mb.S)
@@ -423,9 +440,14 @@ def make_object(name, mb, mat, parent=None, uv=False):
         flat += [c[0], c[1], c[2], 1.0]
     attr.data.foreach_set("color", flat)
     me.color_attributes.active_color = attr
-    if uv:      # развёртка по углам граней: U — вдоль волокна, V — поперёк (касательные пойдут вдоль U)
+    if uv or piece_uv:  # развёртка по углам граней: U — вдоль волокна, V — поперёк (касательные пойдут вдоль U)
         lay = me.uv_layers.new(name="UVMap")
-        lay.data.foreach_set("uv", [x for fc in mb.UV for p in fc for x in p])
+        lay.data.foreach_set("uv", [x for fc in mb.UV for p in fc for x in p] if uv else [0.0] * (2 * sum(map(len, mb.F))))
+    if piece_uv:  # второй UV: u — номер куска стройки (в glTF TEXCOORD_1, в Godot UV2), v — 0
+        lay2 = me.uv_layers.new(name="Piece")
+        lay2.data.foreach_set("uv", [x for f in mb.F for i in f for x in (float(mb.P[i]), 0.0)])
+        me.uv_layers.active = me.uv_layers["UVMap"]
+        me.uv_layers["UVMap"].active_render = True
     me.update()
     me.materials.append(mat)
     ob = bpy.data.objects.new(name, me)
@@ -655,6 +677,46 @@ def render_png(path, target, half_width, az=28.0, el=55.0, fov=30.0, res=(1200, 
     bpy.ops.render.render(write_still=True)
     if small:
         save_png_small(load_png(path), path)
+
+
+def piece_material(base, name="mat_pieces", n_stakes=4, open_pieces=1e6, stakes_on=0.0):
+    """Копия материала, которая открывает куски стройки, как шейдер в игре: видно куски с номером
+    (UV «Piece».u) меньше порога «thr»; колышки (первые n_stakes кусков) — пока «stakes_on» = 1.
+    Узлы «thr» и «stakes_on» меняются от кадра к кадру."""
+    m = base.copy()
+    m.name = name
+    nt = m.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    uvn = nt.nodes.new("ShaderNodeUVMap")
+    uvn.uv_map = "Piece"
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(uvn.outputs["UV"], sep.inputs[0])
+
+    def val(nm, v):
+        n = nt.nodes.new("ShaderNodeValue")
+        n.name = nm
+        n.outputs[0].default_value = v
+        return n.outputs[0]
+
+    def op(kind, a, b):
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation = kind
+        nt.links.new(a, n.inputs[0])
+        if isinstance(b, float):
+            n.inputs[1].default_value = b
+        else:
+            nt.links.new(b, n.inputs[1])
+        return n.outputs[0]
+
+    shown = op("LESS_THAN", sep.outputs[0], val("thr", open_pieces))
+    keep = op("MAXIMUM", op("GREATER_THAN", sep.outputs[0], n_stakes - 0.5), val("stakes_on", stakes_on))
+    nt.links.new(op("MULTIPLY", shown, keep), bsdf.inputs["Alpha"])
+    for attr, v in (("surface_render_method", "DITHERED"), ("blend_method", "CLIP")):
+        try:
+            setattr(m, attr, v)
+        except Exception:
+            pass
+    return m
 
 
 def clip_material(base, z_cut, name="mat_clip"):

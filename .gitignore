@@ -17,6 +17,9 @@ reports/cache/
 # Крыло моделей: собранное пересобирается одной командой
 art/out/
 art/anim/out/
+art/ui/out/
+art/sound/out/
+art/sound/src/
 
 # Байткод Python (скрипты Blender): в нём бывают личные пути
 __pycache__/

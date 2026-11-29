@@ -24,7 +24,9 @@
   --smoke on|off       дымник: дощатый короб на скате у конька (изба курная, дым уходит через него)
   --no-render      без превью (для замера времени)
   --closeup izba_closeup.png       ещё снимок первой избы крупно и ниже камеры игры
-  --stages izba_build_stages.png   лист стройки первой избы: все стадии и середины трёх ("" — без него)
+  --stages izba_build_stages.png   лента стройки по кускам, 16 кадров ("" — без неё)
+  --build-closeup izba_build_closeup.png   «стройка крупно»: бревно опускается на место ("" — без неё)
+  --slegi 2        слег (прогонов под тёсом) на скат
   --grain medium   фактура дерева: weak|medium|strong или 0..1; 0 — без фактуры и развёртки (ровно изба шага 1)
   --tex-size 1024  сторона общего листа фактуры (art/blender/woodtex.py); лист — в <out>/tex/, GLB ссылается на него
   --grain-previews превью трёх сил: grain_closeup_3.png, grain_game_3.png и сам лист wood_sheet.png
@@ -49,10 +51,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vgeo as g  # noqa: E402
 import woodtex as wt  # noqa: E402
 import bpy  # noqa: E402
+import numpy as np  # noqa: E402
 from mathutils import Vector  # noqa: E402
 
 MIDS_PROFILE = ((0.0, 0.84), (0.07, 1.0))
-TITLES = {"mark": "разметка: колышки по углам", "base": "основание: окладной венец", "gable": "фронтон",
+TITLES = {"mark": "разметка: колышки по углам", "slegi": "слеги: прогоны под тёсом", "base": "основание: окладной венец", "gable": "фронтон",
           "roof_left": "тёс, левый скат", "roof_right": "тёс, правый скат", "ridge": "конёк: охлупень",
           "door": "дверь", "window": "волоковое окошко", "porch": "крыльцо", "barge": "причелины",
           "smoke": "дымник"}
@@ -71,17 +74,11 @@ def course_key(c):
     return "base" if c == 0 else "course%d" % c
 
 
-def visible_upto(i, mark_until):
-    """Номера стадий, видимых, когда готова стадия i. Разметка (колышки) стоит, пока не готова кровля:
-    как в «Войне и мире», площадку сначала размечают и ровняют, дом растёт на голой земле."""
-    vis = list(range(1, i + 1))
-    return [0] + vis if i <= mark_until else vis
-
-
 def build_izba(A, seed, mat, name):
     t0 = time.perf_counter()
     rng = random.Random(seed * 1000003 + 12345)   # брёвна, дверь, окошко, кровля — тот же поток, что в волне 1
     rng2 = random.Random(seed * 7919 + 424242)    # детали волны 2 — свой поток, прежняя изба не сдвигается
+    rng3 = random.Random(seed * 104729 + 31337)   # слеги — свой поток
     n = A.courses
     s = A.height / n                      # шаг венцов
     r = 0.5 * s * A.overlap               # радиус бревна (брёвна чуть перекрываются, щелей нет)
@@ -105,12 +102,20 @@ def build_izba(A, seed, mat, name):
         roof_a, roof_b = g.mixs(dark, light, 0.08), g.mixs(dark, light, 0.28)
 
     keys = ["mark", "base"] + ["course%d" % c for c in range(1, n)]
-    keys += ["gable", "roof_left", "roof_right", "ridge", "door", "window"]
+    keys += ["gable"] + (["slegi"] if A.slegi > 0 else []) + ["roof_left", "roof_right", "ridge", "door", "window"]
     keys += [k for k in ("porch", "barge", "smoke") if getattr(A, k) == "on"]
     S = {k: Stage(k, TITLES.get(k, "венец %s" % k[6:]), solo=(k == "mark"), salt=seed * 1009 + i)
          for i, k in enumerate(keys)}
 
+    pieces = []                           # куски стройки в порядке создания; порядок стройки — ниже
+
+    def newp(key, kind):
+        pieces.append(dict(key=key, kind=kind, logs=0, log_m=0.0, boards=0, board_m2=0.0))
+        S[key].mb.cur = len(pieces) - 1
+        return pieces[-1]
+
     def put(key, p0, p1, rr, segs, mids, tint, **kw):
+        pc = newp(key, "бревно")
         col = g.mixs(light, dark, tint)
         g.add_log(S[key].mb, p0, p1, rr, rng, segs=segs, profile=kw.pop("profile", MIDS_PROFILE), mids=mids,
                   wobble=A.wobble, lump=0.025, taper=0.05, sag=kw.pop("sag", 0.008),
@@ -118,6 +123,8 @@ def build_izba(A, seed, mat, name):
                   col_ring=g.mixs(dark, end, 0.35), cap_rings=A.cap_rings, dome=0.012, **kw)
         S[key].logs += 1
         S[key].log_m += (Vector(p1) - Vector(p0)).length
+        pc["logs"] += 1
+        pc["log_m"] += (Vector(p1) - Vector(p0)).length
 
     def put_seg(key, ax, c1, z, lo, hi, rr, segs, tint, **kw):
         """Бревно вдоль оси ax ('x' или 'y') на линии c1, от lo до hi; кольца вершин — у пересечений с поперечными."""
@@ -128,14 +135,19 @@ def build_izba(A, seed, mat, name):
         else:
             put(key, P(lo), P(hi), rr, segs, [m - lo for m in ms] + [(hi - lo) / 2], tint, **kw)
 
-    def board(key, center, ex, ey, ez, hx, hy, hz, c, ct, cs, mat=True, nw=1):
+    def board(key, center, ex, ey, ez, hx, hy, hz, c, ct, cs, mat=True, nw=1, piece="new", kind=None):
+        """piece="new" — новый кусок стройки; "same" — та же деталь, что предыдущая доска (проём окошка, нутро)."""
+        pc = newp(key, kind or ("колышек" if key == "mark" else "доска")) if piece == "new" else pieces[S[key].mb.cur]
         g.add_board(S[key].mb, center, ex, ey, ez, hx, hy, hz, c, ct, cs, nw=nw)
         if mat:
             S[key].boards += 1
             S[key].board_m2 += 4 * hx * hy
+            pc["boards"] += 1
+            pc["board_m2"] += 4 * hx * hy
 
     def nlog(key, p0, p1, rr, tint, segs=8):
         """Бревно деталей волны 2: свой поток rng2, без колец посередине (дёшево)."""
+        pc = newp(key, "бревно")
         col = g.mixs(light, dark, tint)
         g.add_log(S[key].mb, p0, p1, rr, rng2, segs=segs, profile=MIDS_PROFILE, mids=(),
                   wobble=A.wobble, lump=0.025, taper=0.05, sag=0.0,
@@ -143,6 +155,8 @@ def build_izba(A, seed, mat, name):
                   col_ring=g.mixs(dark, end, 0.35), cap_rings=0, dome=0.012)
         S[key].logs += 1
         S[key].log_m += (Vector(p1) - Vector(p0)).length
+        pc["logs"] += 1
+        pc["log_m"] += (Vector(p1) - Vector(p0)).length
 
     def cut(x0, x1, gaps):
         segs, cur = [], x0
@@ -224,9 +238,10 @@ def build_izba(A, seed, mat, name):
     # ---- волоковое окошко: тёмный проём и сдвинутая заслонка
     zw = z0 + (A.window_course + 0.5) * s
     board("window", (-a + 0.10, yw, zw), (0, -1, 0), (0, 0, 1), (-1, 0, 0),
-          A.window_w / 2 - 0.02, s * 0.46, 0.03, 0.01, inter, inter, mat=False)
+          A.window_w / 2 - 0.02, s * 0.46, 0.03, 0.01, inter, inter, mat=False, kind="окошко")
     board("window", (-a - 0.04, yw - A.window_w * 0.30, zw), (0, -1, 0), (0, 0, 1), (-1, 0, 0),
-          A.window_w * 0.33, s * 0.46, 0.035, 0.012, g.mixs(dark, light, 0.3), g.mixs(dark, light, 0.1))
+          A.window_w * 0.33, s * 0.46, 0.035, 0.012, g.mixs(dark, light, 0.3), g.mixs(dark, light, 0.1),
+          piece="same")
 
     # ---- кровля: доски тёса вдоль ската со сдвигом по высоте и неровным нижним краем
     Ls = y_out / cp
@@ -246,14 +261,36 @@ def build_izba(A, seed, mat, name):
             col = g.mixs(roof_a, roof_b, rng.uniform(0.0, 1.0))
             board(rkey, ctr, ex, dvec, nrm, bw / 2 * 1.04, (s1 - s0) / 2, hz, 0.016, col, g.mixs(col, dark, 0.5),
                   nw=A.roof_split)            # полосы поперёк: затенение не ложится полосой вдоль доски
+    # слеги: прогоны под тёсом, лежат на брёвнах фронтонов (самцовая кровля), концы видны под причелинами
+    if A.slegi > 0:
+        rs = 0.10
+        for side in (+1, -1):
+            dvec = Vector((0, side * cp, -sp))
+            nrm = Vector((side * 1.0, 0, 0)).cross(dvec)
+            for k in range(A.slegi):
+                c = Vector((0, 0, z_ridge_u)) + dvec * (Ls * (k + 1) / (A.slegi + 1)) - nrm * (rs + 0.005)
+                p0, p1 = (-(Lx / 2 - 0.06), c.y, c.z), (Lx / 2 - 0.06, c.y, c.z)
+                pc = newp("slegi", "бревно")
+                g.add_log(S["slegi"].mb, p0, p1, rs, rng3, segs=8, profile=MIDS_PROFILE, mids=[Lx / 2 - 0.06],
+                          wobble=A.wobble, lump=0.025, taper=0.05, sag=0.02, col_side=g.mixs(light, dark, 0.3),
+                          col_end=end, col_heart=g.mixs(dark, end, 0.45), col_ring=g.mixs(dark, end, 0.35),
+                          cap_rings=0, dome=0.012)
+                S["slegi"].logs += 1
+                S["slegi"].log_m += Lx - 0.12
+                pc["logs"] += 1
+                pc["log_m"] += Lx - 0.12
+
     # охлупень — бревно по коньку, чуть провисшее
     ridge_z = z_ridge_u + 0.09
+    pc_r = newp("ridge", "бревно")
     g.add_log(S["ridge"].mb, (-Lx / 2 - 0.30, 0, ridge_z), (Lx / 2 + 0.30, 0, ridge_z), 0.20, rng,
               segs=max(8, A.segs - 2), profile=MIDS_PROFILE, mids=[Lx * k / 6 - Lx / 2 for k in range(1, 6)],
               wobble=0.008, sag=0.05, col_side=g.mixs(light, dark, 0.15), col_end=end,
               col_heart=g.mixs(dark, end, 0.45), col_ring=g.mixs(dark, end, 0.35), cap_rings=0, dome=0.012)
     S["ridge"].logs += 1
     S["ridge"].log_m += Lx + 0.60
+    pc_r["logs"] += 1
+    pc_r["log_m"] += Lx + 0.60
 
     # ================= волна 2: крыльцо, причелины, дымник, разметка (поток rng2) =================
     porch_roof = False
@@ -320,9 +357,12 @@ def build_izba(A, seed, mat, name):
                     top.append((xb, side * yy, zl + 0.035))
                     bot.append((xb, side * yy, zl - d0 - amp * wv))
                 col = g.mixs(roof_b, light, rng2.uniform(0.15, 0.35))
+                pc_b = newp("barge", "доска")
                 g.add_ribbon(S["barge"].mb, top, bot, (1, 0, 0), 0.018, col, col)
                 S["barge"].boards += 1
                 S["barge"].board_m2 += y_end * (d0 + amp / 2)
+                pc_b["boards"] += 1
+                pc_b["board_m2"] += y_end * (d0 + amp / 2)
 
     if "smoke" in S:                      # дымник: короб из досок на правом скате (к камере игры) у конька
         sd = -1
@@ -342,7 +382,7 @@ def build_izba(A, seed, mat, name):
             board("smoke", (xs + sg * (hb - th), ycs, zc), (0, sg, 0), (0, 0, 1), (sg, 0, 0), hb - 2 * th, hzz, th,
                   0.01, colb, cs_)
         board("smoke", (xs, ycs, z_top - 0.10), (1, 0, 0), (0, 1, 0), (0, 0, 1), hb - 2 * th + 0.005,
-              hb - 2 * th + 0.005, 0.01, 0.004, inter, inter, mat=False)
+              hb - 2 * th + 0.005, 0.01, 0.004, inter, inter, mat=False, piece="same")
 
     # разметка: четыре колышка по углам (снаружи выпусков). Шнура нет: линия в 1–2 пикселя мерцает
     # с камеры игры; границу площадки показывает голая земля (plot) — карта натоптанности земли
@@ -357,6 +397,33 @@ def build_izba(A, seed, mat, name):
 
     keys = [k for k in keys if S[k].mb.F]
     groups = [S[k].mb for k in keys]
+
+    # ---- порядок стройки по кускам, как клали плотники: колышки, окладной венец, венцы снизу вверх
+    # и вкруговую, фронтоны (оба по очереди), слеги, тёс от фронтона к фронтону по обоим скатам,
+    # охлупень, дверь, окошко, крыльцо снизу вверх, причелины, дымник
+    acc = {}
+    for k in keys:
+        for pid, v in zip(S[k].mb.P, S[k].mb.V):
+            q = acc.setdefault(pid, [1e9, -1e9, 0.0, 0.0, 0])
+            q[0], q[1] = min(q[0], v.z), max(q[1], v.z)
+            q[2] += v.x
+            q[3] += v.y
+            q[4] += 1
+    gorder = ["mark", "base"] + ["course%d" % c for c in range(1, n)] + ["gable", "slegi", "roof", "ridge",
+                                                                         "door", "window", "porch", "barge", "smoke"]
+    corner = math.atan2(-1.0, -1.0)
+
+    def okey(pid):
+        q, key = acc[pid], pieces[pid]["key"]
+        cx, cy = q[2] / q[4], q[3] / q[4]
+        if key in ("roof_left", "roof_right"):
+            return (gorder.index("roof"), round(cx, 2), 0 if cy > 0 else 1, pid)
+        return (gorder.index(key), round(q[0] / 0.05), round((math.atan2(cy, cx) - corner) % g.TAU, 3), pid)
+
+    order = sorted(acc, key=okey)
+    final = {pid: i for i, pid in enumerate(order)}
+    for k in keys:
+        S[k].mb.P = [final[pid] for pid in S[k].mb.P]
     for m in groups:                      # поворот на 90° вокруг Z: (x,y) -> (-y,x)
         m.V = [Vector((-v.y, v.x, v.z)) for v in m.V]
 
@@ -373,8 +440,8 @@ def build_izba(A, seed, mat, name):
     t2 = time.perf_counter()
     hpos, hcol = g.geom_hashes(groups)
     root = g.make_root(name)
-    nodes = ["%s_st%02d_%s" % (name, i, k) for i, k in enumerate(keys)]
-    objs = [root] + [g.make_object(nd, S[k].mb, mat, root, uv=tex) for nd, k in zip(nodes, keys)]
+    allmb = g.merge_mb(groups)            # одна сетка: один вызов отрисовки; номер куска — во втором UV
+    objs = [root, g.make_object(name + "_mesh", allmb, mat, root, uv=tex, piece_uv=True)]
 
     fin = [S[k].mb for k in keys if k != "mark"]
     allv = [v for m in fin for v in m.V]
@@ -388,7 +455,7 @@ def build_izba(A, seed, mat, name):
         name=name, seed=seed,
         params={k: v for k, v in vars(A).items() if k not in ("out", "previews", "preview", "seeds", "stages")},
         triangles=sum(m.tris() for m in fin), triangles_with_mark=sum(m.tris() for m in groups),
-        triangles_by_part=by_part, triangles_by_stage={nd: S[k].mb.tris() for nd, k in zip(nodes, keys)},
+        triangles_by_part=by_part, triangles_by_stage={k: S[k].mb.tris() for k in keys}, pieces=len(order),
         porch_roof=porch_roof, vertices=len(allv), gable_logs=gable_logs,
         bbox_size_m=[round(hi[i] - lo[i], 3) for i in range(3)],
         bbox_min_m=[round(x, 3) for x in lo], bbox_max_m=[round(x, 3) for x in hi],
@@ -398,34 +465,41 @@ def build_izba(A, seed, mat, name):
         color_min_linear=round(min(min(c) for m in groups for c in m.C), 4),
         seconds=dict(geometry=round(t1 - t0, 2), ao=round(t2 - t1, 2)))
 
-    tot_lm = sum(S[k].log_m for k in keys) or 1.0
-    tot_bm = sum(S[k].board_m2 for k in keys) or 1.0
+    tot_lm = sum(pc["log_m"] for pc in pieces) or 1.0
+    tot_bm = sum(pc["board_m2"] for pc in pieces) or 1.0
     cl = cb = 0.0
+    plist = []
+    for i, pid in enumerate(order):
+        pc, q = pieces[pid], acc[pid]
+        cl += pc["log_m"]
+        cb += pc["board_m2"]
+        plist.append(dict(n=i, stage=pc["key"], what=pc["kind"], logs=pc["logs"], log_m=round(pc["log_m"], 2),
+                          boards=pc["boards"], board_m2=round(pc["board_m2"], 2), z_m=[round(q[0], 3), round(q[1], 3)],
+                          logs_share_after=round(cl / tot_lm, 4), boards_share_after=round(cb / tot_bm, 4)))
     st_list = []
-    for i, k in enumerate(keys):
+    for k in keys:
+        ns = sorted({x["n"] for x in plist if x["stage"] == k})
         St = S[k]
-        cl += St.log_m
-        cb += St.board_m2
-        zs = [v.z for v in St.mb.V]
-        kind = "+".join(x for x, c in (("брёвна", St.logs), ("доски", St.boards)) if c) or "нет"
-        st_list.append(dict(n=i, node=nodes[i], key=k, title=St.title, material=kind,
-                            logs=St.logs, log_m=round(St.log_m, 2), boards=St.boards, board_m2=round(St.board_m2, 2),
-                            stakes=St.stakes, triangles=St.mb.tris(), z_m=[round(min(zs), 3), round(max(zs), 3)],
-                            logs_share_after=round(cl / tot_lm, 4), boards_share_after=round(cb / tot_bm, 4),
-                            visible=[nodes[j] for j in visible_upto(i, keys.index("ridge") - 1)]))
+        st_list.append(dict(key=k, title=St.title, pieces=[ns[0], ns[-1]], logs=St.logs, log_m=round(St.log_m, 2),
+                            boards=St.boards, board_m2=round(St.board_m2, 2), stakes=St.stakes,
+                            triangles=St.mb.tris()))
+    ridge_n = [x["n"] for x in plist if x["stage"] == "ridge"][0]
     doc = dict(
-        model=name, glb=name + ".glb", seed=seed, porch_roof=porch_roof,
-        rule=("Стадии идут по порядку n. Стадия n готова, когда подвезено и сработано не меньше logs_share_after "
-              "брёвен и boards_share_after досок (доли — по длине брёвен и площади досок самой модели). Видны узлы "
-              "из visible последней готовой стадии. Узел стадии, которая строится сейчас, можно открывать снизу "
-              "вверх в пределах z_m. Разметка (stakes — колышки) — не материал, стоит до кровли. Под стройкой — "
-              "выровненная площадка голой земли (plot), её рисует карта натоптанности земли, а не модель."),
+        model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof,
+        rule=("Изба — одна сетка, у каждой вершины номер куска стройки: второй UV, u = n (glTF TEXCOORD_1, "
+              "в Godot UV2.x). Куски идут по порядку n, как клали плотники. Кусок n открыт, когда подвезено и "
+              "сработано не меньше logs_share_after брёвен и boards_share_after досок (доли — по длине брёвен и "
+              "площади досок самой модели). Шейдер: вершина видна, если её n меньше числа открытых кусков; "
+              "следующий кусок за долю секунды опускается на место с высоты drop_m. Колышки (what = колышек, "
+              "не материал) ставят первыми и убирают, когда открыт кусок stakes_until (охлупень). Под стройкой — "
+              "выровненная площадка голой земли (plot): её рисует карта натоптанности земли, а не модель."),
+        drop_m=0.6, stakes_until=ridge_n,
         plot=dict(half_m=round(plot_half, 2), shape="квадрат со скруглёнными углами вокруг колышков"),
-        totals=dict(logs=sum(S[k].logs for k in keys), log_m=round(tot_lm, 2), boards=sum(S[k].boards for k in keys),
-                    board_m2=round(tot_bm, 2), triangles=stats["triangles"],
-                    triangles_with_mark=stats["triangles_with_mark"]),
-        stages=st_list)
-    return root, objs, stats, doc
+        totals=dict(pieces=len(plist), logs=sum(pc["logs"] for pc in pieces), log_m=round(tot_lm, 2),
+                    boards=sum(pc["boards"] for pc in pieces), board_m2=round(tot_bm, 2),
+                    triangles=stats["triangles"], triangles_with_mark=stats["triangles_with_mark"]),
+        stages=st_list, pieces=plist)
+    return root, objs, stats, doc, allmb.P    # номера кусков вершин — для превью стройки
 
 
 def main():
@@ -476,22 +550,27 @@ def main():
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--closeup", default="",
                     help="ещё снимок: первая изба одна, крупно и ниже камеры игры (стены, дверь, окошко), имя PNG в --previews")
+    ap.add_argument("--slegi", type=int, default=2, help="слег (прогонов под тёсом) на скат; 0 — как в волнах 1–2")
+    ap.add_argument("--build-closeup", dest="build_closeup", default="izba_build_closeup.png",
+                    help="«стройка крупно»: бревно четвёртого венца опускается на место, 4 кадра; пусто — без него")
     ap.add_argument("--stages", default="izba_build_stages.png",
-                    help="лист стройки первой избы с камеры игры: все стадии по порядку и середины трёх стадий "
-                         "(обрезка по высоте), на голой площадке; имя PNG в --previews; пусто — без него")
+                    help="лента стройки первой избы по кускам: 16 кадров с камеры игры, от площадки до готовой "
+                         "избы, в трёх кадрах кусок опускается на место; имя PNG в --previews; пусто — без неё")
     A = ap.parse_args(g.script_args())
     A.grain = wt.LEVELS[A.grain] if A.grain in wt.LEVELS else max(0.0, min(1.0, float(A.grain)))
+    if not A.stages and A.build_closeup == "izba_build_closeup.png":
+        A.build_closeup = ""              # без ленты стройки — и без крупного плана (не затирать превью главной избы)
     os.makedirs(A.out, exist_ok=True)
     os.makedirs(A.previews, exist_ok=True)
     seeds = [int(x) for x in A.seeds.split(",") if x]
     jobs = [(sd, A, "bld_izba_s%d" % sd) for sd in seeds]
     if A.variants:                        # история: снимок решения волны 1 (izba_variants.png)
-        w1 = dict(porch="off", barge="off", smoke="off", grain=0.0, roof_split=1, gable_cut="step")
+        w1 = dict(porch="off", barge="off", smoke="off", grain=0.0, roof_split=1, gable_cut="step", slegi=0)
         presets = [dict(w1, courses=9, height=2.7, pitch=34.0, nboards=10, door_w=0.85, window_w=0.55),
                    dict(w1, roof="silver", courses=10, height=3.0, pitch=30.0, nboards=10),
                    dict(w1)]   # третья — выбранная владельцем 29.11 (тогда — по умолчанию)
         A.grain = 0.0
-        A.stages = ""                     # история: лист стройки главной избы не трогаем
+        A.stages = A.build_closeup = ""   # история: листы стройки главной избы не трогаем
         jobs = []
         for i, pr in enumerate(presets):
             Ai = copy.copy(A)
@@ -509,9 +588,11 @@ def main():
               "contrast", sheet["contrast"], "slope_deg", sheet["slope_deg"], "vram_kib", sheet["vram"])
     else:
         mat = g.make_material("mat_vcol_wood")
-    roots, docs = [], []
+    roots, docs, meshes, pvs = [], [], [], []
     for sd, Ai, name in jobs:
-        root, objs, st, doc = build_izba(Ai, sd, mat, name)
+        root, objs, st, doc, pv = build_izba(Ai, sd, mat, name)
+        meshes.append(objs[1])
+        pvs.append(np.array(pv))
         t = time.perf_counter()
         glb = os.path.join(A.out, name + ".glb")
         g.export_glb(glb, objs, tex=sheet is not None)
@@ -533,14 +614,14 @@ def main():
         print("IZBA", name, "tris", st["triangles"], "+mark", st["triangles_with_mark"], st["triangles_by_part"],
               "porch_roof", st["porch_roof"], "glb", st["glb"]["bytes"], "bytes", "glb_tris", st["glb"]["triangles"],
               "sec", st["seconds"], "bbox", st["bbox_size_m"], "bad_edges", st["manifold_bad_edges"],
-              "minvol", st["min_signed_volume_m3"], "stages", len(doc["stages"]))
+              "minvol", st["min_signed_volume_m3"], "stages", len(doc["stages"]), "pieces", len(doc["pieces"]))
         roots.append(root)
         docs.append(doc)
     if not A.no_render:
         t = time.perf_counter()
-        for ob in bpy.data.objects:       # разметка в готовой избе не видна
-            if ob.name.endswith("_mark"):
-                ob.hide_render = True
+        done = g.piece_material(mat, "mat_done")   # готовая изба: все куски, колышков нет
+        for mo in meshes:
+            mo.data.materials[0] = done
         # расставляем избы рядом, каждую чуть повёрнутой; камера игры: 30°, наклон 55° сверху
         spacing = 9.6
         for i, rt in enumerate(roots):
@@ -560,45 +641,84 @@ def main():
             g.render_png(os.path.join(A.previews, A.closeup), target=(0, 0, 2.2), half_width=7.2,
                          az=32.0, el=18.0, res=(1280, 720), engine=A.engine, samples=32, small=True)
             print("CLOSEUP seconds", round(time.perf_counter() - t, 2))
-        if A.stages:
-            # лист стройки, как в «ВиМ»: площадку размечают и ровняют, дом растёт снизу вверх по стадиям;
-            # у трёх стадий есть и середина — стадия открыта до половины высоты (в игре так режет шейдер)
+        if A.stages or A.build_closeup:
+            # стройка по кускам, как в «ВиМ»: площадку ровняют, дом растёт бревно за бревном, доска за доской;
+            # кусок, который кладут сейчас, опускается на место (в игре так делает шейдер, тут — сдвиг вершин)
             t = time.perf_counter()
-            doc, nc = docs[0], jobs[0][1].courses
-            st = doc["stages"]
-            idx = {x["key"]: x["n"] for x in st}
-            mid = {idx[course_key(max(1, nc // 2 - 1))], idx["gable"], idx["roof_left"]}
+            doc, pv, mo = docs[0], pvs[0], meshes[0]
+            me = mo.data
+            pm = g.piece_material(mat, "mat_build", open_pieces=0.0, stakes_on=1.0)
+            mo.data.materials[0] = pm
+            thr, son = pm.node_tree.nodes["thr"].outputs[0], pm.node_tree.nodes["stakes_on"].outputs[0]
+            co0 = np.empty(len(me.vertices) * 3, np.float32)
+            me.vertices.foreach_get("co", co0)
+            co0 = co0.reshape(-1, 3)
             plot = g.plot_object(doc["plot"]["half_m"])
+            pcs = doc["pieces"]
             fdir = os.path.join(A.out, "stage_frames")
             os.makedirs(fdir, exist_ok=True)
-            seq = []
-            for x in st:
-                seq += ([(x["n"], 0.5)] if x["n"] in mid else []) + [(x["n"], None)]
-            paths = []
-            for fi, (n, frac) in enumerate(seq):
-                vis = set(st[n]["visible"]) if frac is None else set(st[max(0, n - 1)]["visible"]) | {st[n]["node"]}
-                for x in st:
-                    bpy.data.objects[x["node"]].hide_render = x["node"] not in vis
-                ob = bpy.data.objects[st[n]["node"]]
-                keep = ob.data.materials[0]
-                if frac is not None:
-                    z0, z1 = st[n]["z_m"]
-                    ob.data.materials[0] = g.clip_material(keep, z0 + frac * (z1 - z0))
-                pth = os.path.join(fdir, "%s_frame%02d.png" % (doc["model"], fi + 1))
-                g.render_png(pth, target=(0, -0.45, 1.4), half_width=7.4, az=24.0, el=55.0, res=(256, 192),
-                             engine=A.engine, samples=32)
-                ob.data.materials[0] = keep
-                paths.append(pth)
-                print("FRAME", fi + 1, st[n]["node"], "середина" if frac is not None else "готова")
-            info = g.compose_png(paths, 6, os.path.join(A.previews, A.stages))
+
+            def span(*ks):
+                ns = [x["n"] for x in pcs if x["stage"] in ks]
+                return (min(ns), max(ns)) if ns else None
+
+            def frame(path, open_n, drop_t, view):
+                thr.default_value = open_n + (0.5 if drop_t is not None else -0.5)
+                son.default_value = 1.0 if open_n <= doc["stakes_until"] else 0.0
+                co = co0.copy()
+                if drop_t is not None:
+                    co[pv == open_n, 2] += doc["drop_m"] * (1.0 - drop_t)
+                me.vertices.foreach_set("co", co.ravel())
+                me.update()
+                g.render_png(path, engine=A.engine, samples=32, **view)
+
+            nc = jobs[0][1].courses
+            ck = lambda c: course_key(min(c, nc - 1))
+            mid = lambda sp: sp[0] + (sp[1] - sp[0] + 1) // 2
+            if A.stages:
+                plan = [(0, None), (span("mark")[1] + 1, None), (span("base")[1] + 1, None),
+                        (mid(span(ck(2))), 0.5), (span(ck(3))[1] + 1, None), (span(ck(5))[1] + 1, None),
+                        (span(ck(nc - 1))[1] + 1, None), (mid(span("gable")), 0.5), (span("gable")[1] + 1, None)]
+                if span("slegi"):
+                    plan.append((span("slegi")[1] + 1, None))
+                roof = span("roof_left", "roof_right")
+                plan += [(mid(roof), 0.5), (roof[1] + 1, None), (span("ridge")[1] + 1, None),
+                         (span("door", "window")[1] + 1, None)]
+                if span("porch"):
+                    plan.append((span("porch")[1] + 1, None))
+                plan.append((len(pcs), None))
+                view = dict(target=(0, -0.45, 1.4), half_width=7.4, az=24.0, el=55.0, res=(320, 240))
+                paths = []
+                for fi, (open_n, drop_t) in enumerate(plan):
+                    pth = os.path.join(fdir, "%s_build%02d.png" % (doc["model"], fi + 1))
+                    frame(pth, open_n, drop_t, view)
+                    paths.append(pth)
+                info = g.compose_png(paths, 4, os.path.join(A.previews, A.stages))
+                print("BUILD frames", len(paths), [o for o, _ in plan], info)
+            if A.build_closeup:          # крупно: бревно четвёртого венца опускается на место
+                k = span(ck(4))[0]
+                c = co0[pv == k].mean(0)
+                view = dict(target=(float(c[0]), float(c[1]), float(c[2]) + 0.25), half_width=2.8, az=24.0, el=28.0,
+                            res=(480, 320))
+                paths = []
+                for fi, (open_n, drop_t) in enumerate(((k, 0.0), (k, 0.4), (k, 0.75), (k + 1, None))):
+                    pth = os.path.join(fdir, "%s_close%02d.png" % (doc["model"], fi + 1))
+                    frame(pth, open_n, drop_t, view)
+                    paths.append(pth)
+                info = g.compose_png(paths, 2, os.path.join(A.previews, A.build_closeup))
+                print("BUILD closeup piece", k, info)
+            me.vertices.foreach_set("co", co0.ravel())
+            me.update()
+            mo.data.materials[0] = done
             plot.hide_render = True
-            print("STAGES frames", len(paths), info, "seconds", round(time.perf_counter() - t, 2))
+            print("BUILD seconds", round(time.perf_counter() - t, 2))
         if A.grain_previews and sheet is not None:
             # три силы фактуры на первой избе: крупно и с камеры игры; кадры по отдельности — <out>/grain_frames
             t = time.perf_counter()
             lv = (("weak", wt.LEVELS["weak"]), ("medium", wt.LEVELS["medium"]), ("strong", wt.LEVELS["strong"]))
             infos = [wt.build_sheet(os.path.join(A.out, "tex"), A.tex_size, gv) for _, gv in lv]
-            mats = [g.make_material_tex("mat_wood_" + nm, inf["col"], inf["nrm"]) for (nm, _), inf in zip(lv, infos)]
+            mats = [g.piece_material(g.make_material_tex("mat_wood_" + nm, inf["col"], inf["nrm"]), "mat_done_" + nm)
+                    for (nm, _), inf in zip(lv, infos)]
             light, dark = g.hexs(g.PAL["wood_light"]), g.hexs(g.PAL["wood_dark"])
             wt.sheet_preview(infos[1], os.path.join(A.previews, "wood_sheet.png"),
                              dict(log=g.mixs(light, dark, 0.19), board=g.mixs(dark, light, 0.18),
