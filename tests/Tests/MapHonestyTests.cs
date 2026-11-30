@@ -13,8 +13,13 @@ namespace Votchina.Tests;
 public static class MapHonestyTests
 {
     const int Size = 64, S = 32, LandCm = 100;
+    /// <summary>Прежняя норма пашни клетками (30.11, «это 10 клиньев») — если в map.json её уже нет.</summary>
+    const int FarmCells = 160;
 
-    static BalanceData Data => MapTests.Data;
+    static readonly Lazy<BalanceData> cells = new(() => Norms());
+
+    /// <summary>Таблицы как в map.json, пашня — клетками (<see cref="Norms"/>): тесты этого файла — про строку «пашня от нормы плодородия».</summary>
+    static BalanceData Data => cells.Value;
     static long Good => Data.Map.Honest.FarmFertility.Value.Raw;
 
     /// <summary>Карта на норме и где что лежит: лес для дичи, пашня, озеро, глина, ягоды, борти.</summary>
@@ -33,7 +38,7 @@ public static class MapHonestyTests
         Array.Fill(m.Height, (short)LandCm);
         var wood = Fill(m, S + 9, S - 6, 12, game, i => Tree(m, i));
         var copse = Fill(m, S - 18, S - 5, 10, trees - game, i => Tree(m, i));
-        var farm = Fill(m, S - 8, S - 18, 10, h.FarmCells.Value.Whole32, i => Field(m, i, Good));
+        var farm = Fill(m, S - 8, S - 18, 10, h.FarmCells!.Value.Whole32, i => Field(m, i, Good));
         var lake = Fill(m, S - 2, S + 10, 4, h.FishWaterCells.Value.Whole32, i => Wet(m, i));
         m.Waters.Add(new WaterBody { Id = 1, River = false, Cells = lake.Count, Fish = Data.Map.Nature.FishStock.Value });
         var clayAt = Fill(m, S - 6, S + 16, 1, clay, i => m.ItemLayer[i] = (byte)Item.Clay);
@@ -105,7 +110,11 @@ public static class MapHonestyTests
 
     static string Repair(MapData m) => string.Join("; ", MapRepair.Repair(m, Data, MapTests.North, 1));
 
-    /// <summary>Таблицы с другими нормами честности: map.json → honest.ключ (null — поля нет). Файлы не трогаем.</summary>
+    /// <summary>
+    /// Таблицы с другими нормами честности: map.json → honest.ключ (null — поля нет). Файлы не трогаем.
+    /// Пашня — клетками (farm_cells), если вызов сам не назвал farm_plots: здесь тесты своих строк, и строка пашни у них одна,
+    /// что бы ни лежало в map.json; места под клин проверяет MapPlotTests.
+    /// </summary>
     internal static BalanceData Norms(params (string Key, int? V)[] norms)
     {
         var r = BalanceLoader.Load(n =>
@@ -114,6 +123,11 @@ public static class MapHonestyTests
             if (n != "map") return text;
             var root = JsonNode.Parse(text)!;
             var honest = root["honest"]!.AsObject();
+            if (!norms.Any(x => x.Key == "farm_plots"))
+            {
+                honest.Remove("farm_plots");
+                if (honest["farm_cells"] is null) honest["farm_cells"] = new JsonObject { ["name"] = "farm_cells", ["v"] = FarmCells, ["unit"] = "клетка", ["st"] = "прикидка" };
+            }
             foreach (var (key, v) in norms)
             {
                 if (v is null) honest.Remove(key);
@@ -200,16 +214,67 @@ public static class MapHonestyTests
         Assert.True(near >= 9, $"от пруда до озера не меньше трёх клеток, а ближе всего — √{near}");
     }
 
+    /// <summary>
+    /// Место под город ровно на норме таблиц b: камень на свободном лугу в радиусе — через клетку и через ряд, так что каждый
+    /// убирает 4 угла избы, — потом по клетке сразу за радиусом внизу (каждая убирает 1–3 угла), пока углов не станет столько,
+    /// сколько велит норма. Камень не трогает другие строки: он проходим, а глина и камень для ломки — предметы, не земля.
+    /// Изба угла (S + r, S) цела — её срезает подсадка «на единицу ниже».
+    /// </summary>
+    static List<int> TownStones(BalanceData b)
+    {
+        var m = AtNorm().Map;
+        int r = Data.Map.Honest.Radius.Value.Whole32;
+        long need = b.Map.Honest.BuildCells!.Value.Whole, have = TownHave(m, b);
+        Assert.True(have >= need, $"карта на норме: углов избы {have}, меньше нормы {need} — карту на норме так не собрать");
+        var inside = new List<int>();
+        var below = new List<int>();
+        for (int y = 0; y < Size; y++)
+            for (int x = 0; x < Size; x++)
+            {
+                int d2 = MapData.Dist2(x, y, S, S), i = m.Index(x, y);
+                if (m.LandLayer[i] != (byte)Land.Meadow || m.ItemLayer[i] != 0 || (x >= S + r - 2 && Math.Abs(y - S) <= 2)) continue;
+                if (d2 <= r * r && (x - S) % 2 == 0 && (y - S) % 2 == 0) inside.Add(i);
+                else if (d2 > r * r && d2 <= (r + 2) * (r + 2) && y > S + r / 2) below.Add(i);
+            }
+        var stones = new List<int>();
+        foreach (int i in inside.Concat(below))
+        {
+            if (have == need) break;
+            m.LandLayer[i] = (byte)Land.Stone;
+            long now = TownHave(m, b);
+            if (now < need) { m.LandLayer[i] = (byte)Land.Meadow; continue; }
+            have = now;
+            stones.Add(i);
+        }
+        Assert.Equal(need, have, "место под город сведено ровно к норме");
+        return stones;
+    }
+
+    static long TownHave(MapData m, BalanceData b) => Honesty.Check(m, b).Line(Honesty.Town).Have;
+
     [Probe("карта: честность")]
     [Test("3.5")]
     public static void Each_line_passes_at_the_norm_and_misses_one_below()
     {
-        var h = Honesty.Check(AtNorm().Map, Data);
+        // строка «место под город» — с нормой из map.json, а нет там поля — с порогом геймдизайнера (MapTownTests.WithTown)
+        var b = MapTownTests.WithTown;
+        var stones = TownStones(b);
+        int r = Data.Map.Honest.Radius.Value.Whole32;
+        Plot Fresh()
+        {
+            var p = AtNorm();
+            foreach (int i in stones) p.Map.LandLayer[i] = (byte)Land.Stone;
+            return p;
+        }
+        var h = Honesty.Check(Fresh().Map, b);
         Assert.True(h.Ok, "карта на норме честна: " + h.Misses);
+        Assert.True(h.Lines.Any(l => l.What == Honesty.Town), "строка «место под город» в отчёте есть");
         foreach (var l in h.Lines.Where(l => l.What != Honesty.Clearing))
             Assert.Equal(l.Need, l.Have, $"строка «{l.What}» ровно на норме");
         (string What, Action<Plot> Cut)[] cuts =
         [
+            // клетка за радиусом — только в избе угла (r, 0)
+            (Honesty.Town, p => p.Map.LandLayer[p.Map.Index(S + r + 1, S)] = (byte)Land.Stone),
             (Honesty.Trees, p => p.Map.TreeLayer[p.Wood[^1]] = 0),                  // земля — лес, дерева нет
             (Honesty.Farm, p => p.Map.Fertility[p.Farm[^1]] = (short)(Good - 1)),
             (Honesty.Fish, p => { p.Map.LandLayer[p.Lake[^1]] = (byte)Land.Meadow; p.Map.WaterLayer[p.Lake[^1]] = 0; }),
@@ -220,9 +285,9 @@ public static class MapHonestyTests
         ];
         foreach (var (what, cut) in cuts)
         {
-            var p = AtNorm();
+            var p = Fresh();
             cut(p);
-            var line = Line(p.Map, what);
+            var line = Honesty.Check(p.Map, b).Line(what);
             Assert.Equal(line.Need - 1, line.Have, $"«{what}» на единицу ниже нормы");
             Assert.False(line.Ok, $"«{what}» на единицу ниже нормы проходит");
         }
@@ -377,7 +442,9 @@ public static class MapHonestyTests
     {
         var s = new Settings(1, 32, Season.Summer);
         Assert.True(Game.New(Data, s).W.Map.Size == 32, "на честной карте партия начинается");
-        var greedy = Norms(("trees", 99_999)); // в круге радиусом 20 клеток столько деревьев не встанет
+        // в круге радиусом 20 клеток столько деревьев не встанет; место под город снято явно: на карте 32 круг честности
+        // обрезан краями, и у иной попытки промахов было бы два (место под город проверяет MapTownTests)
+        var greedy = Norms(("trees", 99_999), ("build_cells", null));
         var e = Assert.Throws<DishonestMapException>(() => Game.New(greedy, s), "ни одна попытка не честна");
         Assert.False(e.Report.Honest, "отчёт знает, что карта нечестна");
         // разведка 04, шаг 8: «не больше восьми» — число из правила, а не та же константа
@@ -395,14 +462,17 @@ public static class MapHonestyTests
     public static void Game_forest_grows_the_next_wood_when_the_biggest_is_boxed_in()
     {
         // На этих зёрнах самый большой лес зажат сильной пашней на норме, камнем, краем радиуса и недостижимыми клетками.
-        // Раньше починка тут сдавалась и честной выходила только вторая попытка (замер 30.11: 3 карты из 1200).
-        foreach (var (size, seed) in new[] { (64, 364UL), (96, 319UL), (128, 190UL) })
+        // Раньше починка тут сдавалась и честной выходила только вторая попытка (замер 30.11 после берега без обрывов: порча
+        // «растёт только самый большой лес» роняет первую попытку у 4 карт из 1200 — 64/151, 64/364, 96/62, 96/319).
+        // Замер — на картах без места под город: с полем иная карта перестраивается «просторно», и это уже другая карта.
+        var b = Norms(("build_cells", null));
+        foreach (var (size, seed) in new[] { (64, 151UL), (64, 364UL), (96, 62UL), (96, 319UL) })
         {
-            var (m, report) = MapGen.Generate(Data, seed, size, MapTests.North);
+            var (m, report) = MapGen.Generate(b, seed, size, MapTests.North);
             string at = $"карта {size}, зерно {seed}: " + string.Join("; ", report.Repairs);
             Assert.Equal(1, report.Attempts, at + " — честна с первой попытки");
             Assert.True(report.Repairs.Any(s => s.StartsWith("лес для дичи: прирос", StringComparison.Ordinal)), at + " — лес для дичи дорастила починка");
-            Assert.True(Line(m, Honesty.GameForest).Ok, at);
+            Assert.True(Honesty.Check(m, b).Line(Honesty.GameForest).Ok, at);
         }
     }
 
@@ -411,13 +481,17 @@ public static class MapHonestyTests
     {
         // Подсадка «сломана по многим строкам» на 30 зёрнах каждого размера: лес в радиусе стал лугом, предметов нет,
         // пашня слабая, рыбы нет. До 30.11 трём картам из 90 не хватало леса для дичи (64/2, 64/11, 128/26).
-        int r = Data.Map.Honest.Radius.Value.Whole32;
+        // Место под город починка не лечит — его даёт генератор («просторно», новая попытка) — и бережёт: пруд не уводит его
+        // ниже нормы (Pond_does_not_take_the_town_below_the_norm). Поэтому поле здесь снято явно: без рыбы на карте у самой
+        // нормы места пруду честно нет, и это не поломка починки.
+        var b = Norms(("build_cells", null));
+        int r = b.Map.Honest.Radius.Value.Whole32;
         long lo = Data.Map.Land.Fertility.LoValue.Raw;
         var misses = new List<string>();
         foreach (int size in MapTests.Sizes(Data))
             for (ulong seed = 1; seed <= 30; seed++)
             {
-                var m = MapGen.Generate(Data, seed, size, MapTests.North).Map;
+                var m = MapGen.Generate(b, seed, size, MapTests.North).Map;
                 for (int i = 0; i < m.Cells; i++)
                 {
                     if (MapData.Dist2(i % size, i / size, m.StartX, m.StartY) > r * r) continue;
@@ -429,8 +503,8 @@ public static class MapHonestyTests
                     m.Growth[i] = 0;
                 }
                 foreach (var w in m.Waters) w.Fish = Fx.Zero;
-                MapRepair.Repair(m, Data, MapTests.North, seed);
-                var h = Honesty.Check(m, Data);
+                MapRepair.Repair(m, b, MapTests.North, seed);
+                var h = Honesty.Check(m, b);
                 if (!h.Ok) misses.Add($"карта {size}, зерно {seed}: {h.Misses}");
             }
         Assert.True(misses.Count == 0, "после починки нечестны: " + string.Join("; ", misses));
@@ -438,8 +512,8 @@ public static class MapHonestyTests
     [Test("3.4")]
     public static void Map_honest_only_on_the_fifth_attempt_still_starts_a_game()
     {
-        // лес для дичи 700 клеток: у зерна 3 на карте 128 честна только пятая попытка (замер 30.11)
-        var b = Norms(("game_forest_cells", 700));
+        // лес для дичи 700 клеток: у зерна 3 на карте 128 честна только пятая попытка (замер 30.11, без места под город)
+        var b = Norms(("game_forest_cells", 700), ("build_cells", null));
         var (map, report) = MapGen.Generate(b, 3, 128, MapTests.North);
         string at = "карта 128, зерно 3: " + string.Join("; ", report.Repairs);
         Assert.Equal(5, report.Attempts, at + " — попыток");
@@ -454,8 +528,8 @@ public static class MapHonestyTests
     [Test("3.4")]
     public static void Dishonest_map_is_the_attempt_with_the_fewest_misses()
     {
-        // деревьев не хватит ни разу; лес для дичи 700 — только в пятой попытке (зерно 3, карта 128)
-        var b = Norms(("trees", 99_999), ("game_forest_cells", 700));
+        // деревьев не хватит ни разу; лес для дичи 700 — только в пятой попытке (зерно 3, карта 128, без места под город)
+        var b = Norms(("trees", 99_999), ("game_forest_cells", 700), ("build_cells", null));
         var (map, report) = MapGen.Generate(b, 3, 128, MapTests.North);
         Assert.False(report.Honest, "ни одна попытка не честна");
         Assert.True(map is { Size: 128 }, "лучшая из нечестных карт отдана, а не пусто");
@@ -464,6 +538,26 @@ public static class MapHonestyTests
         int fewest = tries.Min(t => t.Split("; ").Length);
         Assert.True(tries.Any(t => t.Split("; ").Length > fewest), "попытки разные по числу промахов: " + string.Join(" | ", tries));
         Assert.Equal(tries.First(t => t.Split("; ").Length == fewest), Honesty.Check(map, b).Misses, "отдана первая попытка с наименьшим числом промахов");
+    }
+
+    [Probe("карта: починка")]
+    [Test("3.4")]
+    public static void Pond_does_not_take_the_town_below_the_norm()
+    {
+        // рыбы нет; норма места под город — ровно столько углов, сколько есть: любой пруд её нарушит — пруда нет, и это сказано.
+        // На 60 углов меньше — пруд встаёт (он съедает около 30), и место под город всё равно в норме
+        long have = Honesty.Check(AtNorm().Map, MapTownTests.WithTown).Line(Honesty.Town).Have;
+        foreach (var (norm, dug) in new[] { (have, false), (have - 60, true) })
+        {
+            var b = Norms(("build_cells", (int)norm));
+            var m = AtNorm().Map;
+            m.Waters[0].Fish = Fx.Zero;
+            string notes = string.Join("; ", MapRepair.Repair(m, b, MapTests.North, 1));
+            var town = Honesty.Check(m, b).Line(Honesty.Town);
+            Assert.True(town.Ok, $"норма {norm}: место под город {town.Have} из {town.Need} — пруд его не уводит ниже нормы · {notes}");
+            Assert.Equal(dug, notes.Contains("выкопан пруд", StringComparison.Ordinal), $"норма {norm}: пруд {(dug ? "выкопан" : "не копали")} · {notes}");
+            if (!dug) Assert.Contains("место под город ушло бы ниже нормы", notes, "заметка говорит, почему пруда нет");
+        }
     }
 
     [Probe("карта: починка")]

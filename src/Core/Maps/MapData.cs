@@ -1,3 +1,5 @@
+using Votchina.Core.Balance;
+
 namespace Votchina.Core.Maps;
 
 /// <summary>Вид земли клетки (механика 3.3). Номера — в сохранении: новый вид — только в конец.</summary>
@@ -144,6 +146,39 @@ public sealed class MapData
     /// <summary>По суше можно пройти: не вода и не болото (заявка «край и карта», 29.11).</summary>
     public bool Walkable(int x, int y) => LandAt(x, y) is not (Land.Water or Land.Bog);
 
+    /// <summary>Под постройку годится по виду земли (<see cref="BuildGround.Buildable"/>).</summary>
+    public bool BuildableLand(int x, int y) => BuildGround.Buildable(LandAt(x, y));
+
+    /// <summary>Перепад высот по клеткам, см (<see cref="BuildGround.Spread"/>) — то же правило через карту: стройке не нужно знать помощника.</summary>
+    public int SpreadCm(ReadOnlySpan<int> cells) => BuildGround.Spread(this, cells);
+}
+
+/// <summary>
+/// Правило места под постройку (механика 14.1, 14.9) — одно для стройки (Game.CheckSite) и для честности карты
+/// (место под город, 3.5): вид земли и перепад высот по занятым клеткам.
+/// </summary>
+public static class BuildGround
+{
     /// <summary>Под постройку годится по виду земли: не вода, не болото, не камень (заявка «край и карта», 29.11).</summary>
-    public bool BuildableLand(int x, int y) => LandAt(x, y) is not (Land.Water or Land.Bog or Land.Stone);
+    public static bool Buildable(Land land) => land is not (Land.Water or Land.Bog or Land.Stone);
+
+    /// <summary>Перепад высот под постройкой не больше (buildings.json, construction.slope_max), в сантиметрах.</summary>
+    public static int SlopeCm(BalanceData b)
+    {
+        ArgumentNullException.ThrowIfNull(b);
+        return (b.Buildings.Construction.SlopeMax.Value * 100L).Whole32;
+    }
+
+    /// <summary>Перепад высот по клеткам (номера клеток карты), в сантиметрах: самая высокая без самой низкой.</summary>
+    public static int Spread(MapData map, ReadOnlySpan<int> cells)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        int lo = int.MaxValue, hi = int.MinValue;
+        foreach (int i in cells)
+        {
+            lo = Math.Min(lo, map.Height[i]);
+            hi = Math.Max(hi, map.Height[i]);
+        }
+        return cells.IsEmpty ? 0 : hi - lo;
+    }
 }
