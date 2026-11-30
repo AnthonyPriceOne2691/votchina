@@ -129,7 +129,10 @@ public static class PathTests
     [Test("закон 5")]
     public static void Path_queue_spends_the_budget_in_order_and_survives_a_save()
     {
-        var g = New(Meadow(64));
+        // стена воды через всю карту с проходом только у нижнего края: каждый путь — в обход, поиск дорог
+        var m = Meadow(64);
+        for (int y = 0; y < 62; y++) m.LandLayer[m.Index(30, y)] = (byte)Land.Water;
+        var g = New(m);
         int n = g.W.Residents.Count;
         foreach (var r in g.W.Residents)
         {
@@ -278,6 +281,7 @@ public static class PathTests
         Assert.Contains("путь рвётся", Load(r => r["state"]!["residents"]![0]!["path"]![0] = -1), "клетка вне карты");
         Assert.Contains("шаг", Load(r => r["state"]!["residents"]![0]!["path_at"] = 99), "шаг за концом пути");
         Assert.Contains("цель", Load(r => r["state"]!["residents"]![0]!["target"] = 5000), "цель вне карты");
+        Assert.Contains("а путь есть", Load(r => r["state"]!["residents"]![0]!["target"] = -1), "путь есть, а цели нет");
         Assert.True(res["path"]!.AsArray().Count > 10, "путь в файле");
     }
 
@@ -431,11 +435,53 @@ public static class PathTests
     [Test("производство §9")]
     public static void Search_spends_few_nodes_on_a_straight_way()
     {
+        // оценка — по самому быстрому шагу на этой карте (на лугу без троп — трава, с ×4 у обычного жителя): точная, и при
+        // равной цене впереди — узел с большей пройденной; так прямая в 20 клеток — 21 узел (было 201, без оценки — круг из тысяч)
+        foreach (bool free in new[] { true, false })
+        {
+            var g = New(Meadow());
+            Walk(g, (2, 5), (22, 5), free);
+            Assert.True(g.PathNodesLastTick is >= 20 and <= 30, $"прямая в 20 клеток, free={free}: узлов {g.PathNodesLastTick}");
+        }
+    }
+
+    [Test("13.7")]
+    public static void Diagonal_step_does_not_cut_the_corner_of_a_new_building()
+    {
         var g = New(Meadow());
-        Walk(g, (2, 5), (22, 5), free: true);
-        int nodes = g.PathNodesLastTick;
-        // сейчас 201: оценка — по самому быстрому шагу (мостовая), он в 1,6 раза быстрее травы; без оценки — весь круг, больше тысячи
-        Assert.True(nodes is > 20 and <= 400, $"прямая в 20 клеток: узлов {nodes} — оценка остатка ведёт поиск, а не обход всего круга");
+        var r = g.W.Residents[0];
+        Walk(g, (2, 2), (12, 12), free: true);
+        // изба (6–7, 4–5): её угол (6, 5) — боковая клетка шага (5, 5) → (6, 6) по диагонали
+        var o = g.Submit(TestWorld.Build("house", 6, 4));
+        Assert.True(o.Ok, o.Text);
+        var house = g.FindBuilding(o.Id)!;
+        var (px, py) = (r.X, r.Y);
+        for (int t = 0; t < 1000 && (r.X, r.Y) != (12, 12); t++)
+        {
+            g.Tick();
+            if (r.X != px && r.Y != py)
+                Assert.False(house.Covers(g.W.Map.Index(px, r.Y)) || house.Covers(g.W.Map.Index(r.X, py)),
+                    $"шаг ({px}, {py}) → ({r.X}, {r.Y}) срезал угол избы");
+            (px, py) = (r.X, r.Y);
+        }
+        Assert.Equal((12, 12), (r.X, r.Y), "дошёл в обход угла");
+    }
+
+    [Test("13.7")]
+    public static void Removing_buildings_in_bulk_opens_their_cells_for_the_search()
+    {
+        var g = New(Meadow());
+        var r = g.W.Residents[0];
+        var barn = Barn(g);
+        int through = barn.Cells[0];
+        (r.X, r.Y) = (barn.Entry.X, barn.Entry.Y);
+        Assert.True(g.Submit($"cheat walk {r.Id} 2 2").Ok, "любой путь: кэш поиска прогрет, пока амбар стоит");
+        g.Tick();
+        g.W.Buildings.RemoveAll(b => b.Stock is not null); // амбар сгорел
+        (r.X, r.Y) = (barn.Entry.X, barn.Entry.Y);
+        Assert.True(g.Submit($"cheat walk {r.Id} {through % 32} {through / 32}").Ok, "на клетку, где стоял амбар, — теперь можно");
+        g.Tick();
+        Assert.Equal(through, r.Path[^1], "поиск видит, что клетки амбара свободны: кэш пересобран по версии списка");
     }
 
     // ---------- по проверке core/path 30.11 ----------

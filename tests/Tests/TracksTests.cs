@@ -141,4 +141,43 @@ public static class TracksTests
         long bytes = Allocated(() => g.Advance(g.Clock.HourTicks * 2));
         Assert.Equal(0L, bytes, "шаг с протаптыванием и часовой распад ничего не выделяют");
     }
+
+    [Test("13.10")]
+    public static void Wear_stops_at_600_passes()
+    {
+        var g = New(Meadow());
+        var r = g.W.Residents[0];
+        int cell = Cell(g, 5, 8);
+        g.W.Map.Wear[cell] = 599_500;
+        (r.X, r.Y) = (4, 8);
+        Assert.True(g.Submit($"cheat walk {r.Id} 6 8").Ok, "через натоптанную клетку");
+        for (int t = 0; t < 100 && (r.X, r.Y) != (6, 8); t++) g.Tick();
+        Assert.Equal(600_000, g.W.Map.Wear[cell], "599,5 + проход — 600, больше не копится");
+    }
+
+    [Probe("тропы: протаптывание")]
+    [Test("13.10")]
+    public static void Field_to_a_building_follows_a_new_trail()
+    {
+        // поле к амбару посчитано до тропы; тропа встала — поле пересчитано по версии покрытия, путь по полю — по тропе
+        var g = New(Meadow());
+        var barn = g.W.Buildings.First(b => b.Stock is not null);
+        var r = g.W.Residents[0];
+        (r.X, r.Y) = (2, 2);
+        Assert.True(g.Submit($"cheat go {r.Id} {barn.Id}").Ok, "к амбару по полю — без троп");
+        g.Tick();
+        int ex = barn.Entry.X, ey = barn.Entry.Y;
+        for (int x = 2; x <= ex; x++) g.W.Map.Wear[Cell(g, x, 2)] = 100_000;
+        for (int y = 2; y <= ey; y++) g.W.Map.Wear[Cell(g, ex, y)] = 100_000;
+        g.Advance(g.Clock.HourTicks + 1); // час: ступени по натоптанности — встала тропа
+        Assert.Equal(Surface.Path, (Surface)g.W.Map.SurfaceLayer[Cell(g, 10, 2)], "тропа встала");
+        (r.X, r.Y) = (2, 2);
+        Assert.True(g.Submit($"cheat go {r.Id} {barn.Id}").Ok, "снова к амбару по полю");
+        g.Tick();
+        long field = g.PathChoiceCost(2, 2, r.Path, free: false);
+        (r.X, r.Y) = (2, 2);
+        Assert.True(g.Submit($"cheat walk {r.Id} {ex} {ey}").Ok, "и поиском");
+        g.Tick();
+        Assert.Equal(g.PathChoiceCost(2, 2, r.Path, free: false), field, "поле знает о новой тропе — цена та же, что у поиска");
+    }
 }

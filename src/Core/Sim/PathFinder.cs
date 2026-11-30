@@ -181,7 +181,7 @@ internal sealed class PathFinder
             if (from == to) return nodes;
         }
         else if (area[from] != area[to]) return 1;
-        int off = free ? Straight : steps.OffnetRaw;
+        int off = free ? Straight : steps.OffnetRaw, fastest = steps.FastestOn(map, free);
         if (++stamp == int.MaxValue)
         {
             Array.Clear(seen);
@@ -192,7 +192,7 @@ internal sealed class PathFinder
         count = 0;
         g[from] = 0;
         seen[from] = stamp;
-        Push(Estimate(from, tx, ty, steps.Fastest), 0, from);
+        Push(Estimate(from, tx, ty, fastest), 0, from);
         while (count > 0)
         {
             int c = Pop();
@@ -220,7 +220,7 @@ internal sealed class PathFinder
                 seen[j] = stamp;
                 g[j] = next;
                 parent[j] = c;
-                Push(next + Estimate(j, tx, ty, steps.Fastest), next, j);
+                Push(next + Estimate(j, tx, ty, fastest), next, j);
             }
         }
         return nodes;
