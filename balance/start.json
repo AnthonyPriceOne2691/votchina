@@ -17,7 +17,7 @@
     "ref": "механика §5",
     "goods": {
       "bread": { "name": "хлеб", "spring": 30, "summer": 50, "autumn": 40, "winter": 60, "unit": "мера", "st": "прикидка", "stage": "2", "note": "весной «голодная весна»" },
-      "grain": { "name": "зерно на сев и мельницу", "spring": 40, "summer": 40, "autumn": 40, "winter": 120, "unit": "мера", "st": "прикидка", "stage": "2", "note": "зимой — запас с осени" },
+      "grain": { "name": "зерно на сев и на муку", "spring": 40, "summer": 40, "autumn": 40, "winter": 120, "unit": "мера", "st": "прикидка", "stage": "2", "note": "зимой — запас с осени" },
       "log": { "name": "брёвна", "spring": 40, "summer": 40, "autumn": 40, "winter": 40, "unit": "бревно", "st": "прикидка" },
       "plank": { "name": "тёс", "spring": 10, "summer": 10, "autumn": 10, "winter": 10, "unit": "доска", "st": "прикидка" },
       "firewood": { "name": "дрова", "spring": 0, "summer": 0, "autumn": 0, "winter": 20, "unit": "вязанка", "st": "прикидка", "stage": "3" },
