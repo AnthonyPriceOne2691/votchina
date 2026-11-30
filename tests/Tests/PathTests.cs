@@ -442,6 +442,10 @@ public static class PathTests
             var g = New(Meadow());
             Walk(g, (2, 5), (22, 5), free);
             Assert.True(g.PathNodesLastTick is >= 20 and <= 30, $"прямая в 20 клеток, free={free}: узлов {g.PathNodesLastTick}");
+            // наискосок (20 по x, 7 по y) лучших путей много, все одной цены: без ничьи по пройденной — обход их всех
+            var k = New(Meadow());
+            Walk(k, (2, 5), (22, 12), free);
+            Assert.True(k.PathNodesLastTick is >= 20 and <= 40, $"наискосок, free={free}: узлов {k.PathNodesLastTick}");
         }
     }
 

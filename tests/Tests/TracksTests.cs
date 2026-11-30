@@ -20,6 +20,14 @@ public static class TracksTests
         var r = BalanceLoader.Load(n =>
         {
             string text = Repo.ReadBalance(n);
+            if (n == "time")
+            {
+                // тропа быстрее травы (×1,2) и сеть предпочитается (×4) — иначе тропа ничего не меняет в пути (13.4, 13.7)
+                var time = JsonNode.Parse(text)!;
+                time["walk"]!["path_mult"] = P("по тропе", 1.2, "×");
+                time["walk"]!["offnet_cost"] = P("шаг вне сети троп при выборе пути", 4, "×");
+                return time.ToJsonString();
+            }
             if (n != "map") return text;
             var root = JsonNode.Parse(text)!;
             root["tracks"] = new JsonObject
@@ -159,25 +167,32 @@ public static class TracksTests
     [Test("13.10")]
     public static void Field_to_a_building_follows_a_new_trail()
     {
-        // поле к амбару посчитано до тропы; тропа встала — поле пересчитано по версии покрытия, путь по полю — по тропе
+        // изба (15–16, 5–6), вход (16, 7); житель в (6, 7) — в 10 клетках западнее. Без троп путь по полю — прямо по траве.
+        // Потом встаёт тропа-подкова под рядом входа: (6, 8–9), (6–16, 9), (16, 8) — 14 клеток, по ним в 3,4 раза дешевле.
+        // Поле пересчитано по версии покрытия — значит, путь по полю идёт подковой
         var g = New(Meadow());
-        var barn = g.W.Buildings.First(b => b.Stock is not null);
+        var o = g.Submit(TestWorld.Build("house", 15, 5));
+        Assert.True(o.Ok, o.Text);
+        var house = g.FindBuilding(o.Id)!;
+        Assert.Equal((16, 7), house.Entry, "вход избы");
         var r = g.W.Residents[0];
-        (r.X, r.Y) = (2, 2);
-        Assert.True(g.Submit($"cheat go {r.Id} {barn.Id}").Ok, "к амбару по полю — без троп");
+        (r.X, r.Y) = (6, 7);
+        Assert.True(g.Submit($"cheat go {r.Id} {house.Id}").Ok, "к избе по полю — без троп");
         g.Tick();
-        int ex = barn.Entry.X, ey = barn.Entry.Y;
-        for (int x = 2; x <= ex; x++) g.W.Map.Wear[Cell(g, x, 2)] = 100_000;
-        for (int y = 2; y <= ey; y++) g.W.Map.Wear[Cell(g, ex, y)] = 100_000;
+        Assert.True(r.Path.All(c => c / 32 == 7), "без троп — прямо по ряду 7");
+        foreach (var (x, y) in new[] { (6, 8), (6, 9) }.Concat(Enumerable.Range(7, 10).Select(x => (x, 9))).Concat([(16, 8)]))
+            g.W.Map.Wear[Cell(g, x, y)] = 100_000;
         g.Advance(g.Clock.HourTicks + 1); // час: ступени по натоптанности — встала тропа
-        Assert.Equal(Surface.Path, (Surface)g.W.Map.SurfaceLayer[Cell(g, 10, 2)], "тропа встала");
-        (r.X, r.Y) = (2, 2);
-        Assert.True(g.Submit($"cheat go {r.Id} {barn.Id}").Ok, "снова к амбару по полю");
+        Assert.Equal(Surface.Path, (Surface)g.W.Map.SurfaceLayer[Cell(g, 10, 9)], "тропа встала");
+        (r.X, r.Y) = (6, 7);
+        Assert.True(g.Submit($"cheat go {r.Id} {house.Id}").Ok, "снова к избе по полю");
         g.Tick();
-        long field = g.PathChoiceCost(2, 2, r.Path, free: false);
-        (r.X, r.Y) = (2, 2);
-        Assert.True(g.Submit($"cheat walk {r.Id} {ex} {ey}").Ok, "и поиском");
+        int onTrail = r.Path.Count(c => (Surface)g.W.Map.SurfaceLayer[c] == Surface.Path);
+        Assert.True(onTrail >= r.Path.Count - 1, $"путь по полю — подковой по новой тропе: на тропе {onTrail} клеток из {r.Path.Count}");
+        long field = g.PathChoiceCost(6, 7, r.Path, free: false);
+        (r.X, r.Y) = (6, 7);
+        Assert.True(g.Submit($"cheat walk {r.Id} 16 7").Ok, "и поиском");
         g.Tick();
-        Assert.Equal(g.PathChoiceCost(2, 2, r.Path, free: false), field, "поле знает о новой тропе — цена та же, что у поиска");
+        Assert.Equal(g.PathChoiceCost(6, 7, r.Path, free: false), field, "поле знает о новой тропе — цена та же, что у поиска");
     }
 }
