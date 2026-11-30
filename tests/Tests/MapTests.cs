@@ -68,7 +68,8 @@ public static class MapTests
         // Ловит и правку генератора, которую не видят другие тесты (порча NearAlong + 1 меняла 798 карт из 1200 при зелёных
         // тестах). Таблицы карты и края — замороженные копии 30.11 (Fixtures/reference-*.json): числа геймдизайнера эталон
         // не роняют, его роняет только код генератора. Эталон меняется только намеренно — правкой генератора, с записью
-        // в журнал баланса: что поменялось и на скольких картах.
+        // в журнал баланса: что поменялось и на скольких картах. Сменён 30.11: холм отошёл от воды на 5 клеток и берег без
+        // обрывов (суша у воды не выше 1,3 м) — разошлись все 1200 карт (зёрна 1–400 × 64/96/128).
         var r = BalanceLoader.Load(n => n is "map" or "regions"
             ? File.ReadAllText(Path.Combine(Repo.Root, "tests", "Tests", "Fixtures", $"reference-{n}.json"))
             : Repo.ReadBalance(n));
@@ -77,9 +78,9 @@ public static class MapTests
         Assert.True(b.Map.Honest.BuildCells is null && b.Map.Honest.FarmPlots is null, "в таблицах эталона необязательных полей нет");
         (int Size, ulong Seed, string Hash)[] reference =
         [
-            (64, 1, "CDE7C737973BD910"), (64, 2, "2DA5591A3EFEC897"),
-            (96, 1, "5BFF09862FFA3BFA"), (96, 2, "4A5303FB186DF758"),
-            (128, 1, "36822479539E59F9"), (128, 2, "4EA02C95F4C593C9"),
+            (64, 1, "5632A037CA20E044"), (64, 2, "230314BBC6460A30"),
+            (96, 1, "5B3495FA6BE4E8BF"), (96, 2, "C045881E66A01890"),
+            (128, 1, "C444CA3F83543DE1"), (128, 2, "2DBB530F4D52DFA7"),
         ];
         var wrong = new List<string>();
         foreach (var (size, seed, hash) in reference)
@@ -303,6 +304,34 @@ public static class MapTests
                             }
                     }
             }
+    }
+
+    [Test("3.3")]
+    public static void Land_by_the_water_stands_at_most_1_3_m_above_it()
+    {
+        // берег без обрывов (находка окна 30.11: у холма — до 11,7 м прямо у воды): суша рядом с водой (8 соседей) не выше
+        // 30 см над водой и ещё метра — как обрыв между клетками суши. На холме тоже: его склон к воде сходит на суше
+        const int Bank = 130;
+        var high = new List<string>();
+        foreach (int size in Sizes(Data))
+            for (ulong seed = 1; seed <= 100; seed++)
+            {
+                var m = Make(seed, size);
+                int top = 0;
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                        if (m.LandAt(x, y) != Land.Water && NextToWater(m, x, y)) top = Math.Max(top, m.HeightAt(x, y));
+                if (top > Bank) high.Add($"карта {size}, зерно {seed}: {top} см");
+            }
+        Assert.True(high.Count == 0, $"суша у воды выше {Bank} см на {high.Count} картах из 300: " + string.Join("; ", high.Take(10)));
+    }
+
+    static bool NextToWater(MapData m, int x, int y)
+    {
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+                if (m.In(x + dx, y + dy) && m.LandAt(x + dx, y + dy) == Land.Water) return true;
+        return false;
     }
 
     [Test("3.3")]

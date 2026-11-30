@@ -178,13 +178,17 @@ public static class MapTownTests
                 }
             }
         Assert.True(misses.Count == 0, "нечестные карты: " + string.Join("; ", misses));
-        Assert.True(first * 100 >= maps * 95, $"с первой попытки честны {first} карт из {maps}, нужно не меньше 95 %");
+        // жадная норма: с холмом сразу за кругом (просьба геймдизайнера 30.11) его склон заходит в круг, и при 800 честны с
+        // первой попытки около 93 % карт; при пороге геймдизайнера 700 — все (замер 30.11 на 3000 картах)
+        Assert.True(first * 100 >= maps * 90, $"с первой попытки честны {first} карт из {maps}, нужно не меньше 90 %");
         Assert.True(roomy * 2 >= maps && same > 0, $"перестроено просторно {roomy}, как было {same} из {maps} — проверке есть что проверять");
     }
 
     /// <summary>
     /// Просторная карта: русло в 9–10 клетках от старта (правило 6–10), в круге честности (с клеткой запаса)
-    /// озёра и болото не подходят к достижимой суше, отодвинутый холм — вершиной дальше R + 10 клеток от старта.
+    /// озёра и болото не подходят к достижимой суше; холм «сразу за кругом» — ровная вершина за кругом честности:
+    /// её середина не ближе R + 1 + 6 клеток (6 — радиус меньшей вершины) и не дальше 30 (просьба геймдизайнера 30.11),
+    /// с клеткой допуска на середину ровной вершины.
     /// </summary>
     static void RoomyRules(MapData m, MapReport report, string at)
     {
@@ -203,10 +207,12 @@ public static class MapTownTests
             }
         }
         Assert.True(nearest is >= 81 and <= 100, $"{at}: просторно русло в 9–10 клетках от старта, а ближе всего √{nearest}");
-        if (!report.Repairs.Contains("просторно: холм отодвинут дальше по реке")) return;
-        int far = HillFromStart2(m);
-        Assert.True(far > (R + 10) * (R + 10), $"{at}: холм отодвинут, а вершина в √{far} от старта");
+        if (!report.Repairs.Contains(Behind)) return;
+        int top2 = HillFromStart2(m), near = R + 1 + 6 - 1, far = 30 + 1;
+        Assert.True(top2 >= near * near && top2 <= far * far, $"{at}: холм сразу за кругом, а вершина в √{top2} от старта — нужно {near}…{far} клеток");
     }
+
+    const string Behind = "просторно: холм сразу за кругом честности";
 
     /// <summary>Квадрат расстояния от старта до середины ровной вершины холма (вся суша на самой большой высоте).</summary>
     static int HillFromStart2(MapData m)
@@ -221,21 +227,23 @@ public static class MapTownTests
     }
 
     [Test("3.5")]
-    public static void Roomy_hill_that_does_not_fit_farther_stands_as_far_as_it_fits()
+    public static void Roomy_hill_stands_right_behind_the_circle_where_it_fits()
     {
-        // на карте 64 холм за кругом места под город почти не влезает — тогда он как можно дальше по реке, но не ближе обычного.
-        // Замер 30.11 на зёрнах 1–60: так вершина не ближе 27 клеток от старта у 28 карт из 37, без этого (запасной поиск) — у 16.
+        // просьба геймдизайнера 30.11: просторно холм — сразу за кругом, вершиной в 25–30 клетках, а не «дальше по реке».
+        // Не влез за кругом (мала карта, река петляет) — стоит как обычно, строкой в отчёте
         var with = MapHonestyTests.Norms(("build_cells", Norm));
-        int closer = 0, far = 0;
-        for (ulong seed = 1; seed <= 60; seed++)
-        {
-            var (m, report) = MapGen.Generate(with, seed, 64, MapTests.North);
-            if (!report.Repairs.Contains("просторно: дальше по реке холм не влез — стоит ближе, как обычно")) continue;
-            closer++;
-            if (HillFromStart2(m) >= 27 * 27) far++;
-        }
-        Assert.True(closer >= 20, $"дальше по реке холм не влез на {closer} картах 64 из 60 — проверке есть что проверять");
-        Assert.True(far * 100 >= closer * 60, $"вершина не ближе 27 клеток от старта у {far} карт из {closer}, нужно не меньше 60 %");
+        int roomy = 0, behind = 0;
+        foreach (int size in MapTests.Sizes(Data))
+            for (ulong seed = 1; seed <= 20; seed++)
+            {
+                var (_, report) = MapGen.Generate(with, seed, size, MapTests.North);
+                if (!report.Repairs.Any(x => x.StartsWith(Rebuilt, StringComparison.Ordinal))) continue;
+                roomy++;
+                if (report.Repairs.Contains(Behind)) behind++;
+                else Assert.True(report.Repairs.Contains("просторно: за кругом холм не влез — стоит как обычно")
+                    || report.Repairs.Contains("холм под детинец не поместился: карта мала"), $"карта {size}, зерно {seed}: где холм — сказано в отчёте");
+            }
+        Assert.True(behind * 2 >= roomy && roomy >= 20, $"холм сразу за кругом у {behind} просторных карт из {roomy}, нужно не меньше половины");
     }
 
     /// <summary>Достижимая суша: заливка от старта по 4 соседям мимо воды и болота.</summary>
