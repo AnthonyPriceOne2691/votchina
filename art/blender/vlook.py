@@ -23,12 +23,19 @@ from mathutils import Vector  # noqa: E402
 
 from vgeo import hexs, l2s, lin  # noqa: E402
 
-# sun_col — цвет солнца, линейный (как ld.color в vgeo.render_png); sky — цвет неба, sRGB
+# sun_col — цвет солнца, линейный (как ld.color в vgeo.render_png); sky — цвет неба, sRGB;
+# exposure — поправка выдержки в ступенях, как подстраиваются глаз и камера: без неё на диораме (30.11) середина
+# кадра по L* — утро 34, вечер 27, снег зимой 68 при дне 45; с ней утро и вечер читаются, но остаются темнее дня.
+# День — опора (0): по нему сверка кадра Godot с Blender. В Godot — tonemap_exposure = 2^exposure.
 LOOKS = {
-    "morning": dict(title="утро", az=100.0, el=14.0, sun=2.0, sun_col=(1.0, 0.80, 0.62), sky="#B8CCE0", ambient=0.45),
-    "day": dict(title="день", az=222.0, el=48.1, sun=2.3, sun_col=(1.0, 0.93, 0.82), sky="#BFD3E0", ambient=0.6),
-    "evening": dict(title="вечер", az=262.0, el=10.0, sun=1.8, sun_col=(1.0, 0.66, 0.42), sky="#C9BBB0", ambient=0.42),
-    "winter": dict(title="зима", az=200.0, el=20.0, sun=2.3, sun_col=(1.0, 0.96, 0.90), sky="#C9D6E2", ambient=0.65),
+    "morning": dict(title="утро", az=100.0, el=14.0, sun=2.0, sun_col=(1.0, 0.80, 0.62), sky="#B8CCE0", ambient=0.45,
+                    exposure=0.45),
+    "day": dict(title="день", az=222.0, el=48.1, sun=2.3, sun_col=(1.0, 0.93, 0.82), sky="#BFD3E0", ambient=0.6,
+                exposure=0.0),
+    "evening": dict(title="вечер", az=262.0, el=10.0, sun=1.8, sun_col=(1.0, 0.66, 0.42), sky="#C9BBB0", ambient=0.42,
+                    exposure=0.75),
+    "winter": dict(title="зима", az=200.0, el=20.0, sun=2.3, sun_col=(1.0, 0.96, 0.90), sky="#C9D6E2", ambient=0.65,
+                   exposure=0.3),
 }
 
 
@@ -60,6 +67,7 @@ def apply(name):
     ob.data.angle = math.radians(4.0)
     ob.data.color = L["sun_col"]
     ob.rotation_euler = to_sun(L["az"], L["el"]).to_track_quat("Z", "Y").to_euler()
+    sc.view_settings.exposure = L.get("exposure", 0.0)
     return L
 
 
@@ -92,7 +100,7 @@ def godot_scene(name):
         "ambient_light_energy = %.4f" % L["ambient"],
         "reflected_light_source = 0",
         "tonemap_mode = 0",
-        "tonemap_exposure = 1.0",
+        "tonemap_exposure = %.4f" % (2.0 ** L.get("exposure", 0.0)),
         "",
         '[node name="Look_%s" type="Node3D"]' % name,
         "",

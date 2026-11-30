@@ -104,7 +104,7 @@ public sealed class AcceptedFile
     public required AcceptedItem[] Accepted { get; init; }
 }
 
-public sealed record StandData(Assumptions Assumptions, TargetsFile Targets, ClaimsFile Claims, AcceptedFile Accepted, ChecksFile Checks);
+public sealed record StandData(Assumptions Assumptions, TargetsFile Targets, ClaimsFile Claims, AcceptedFile Accepted, ChecksFile Checks, LawsFile Laws);
 
 public static class StandDataLoader
 {
@@ -112,7 +112,8 @@ public static class StandDataLoader
     /// Все файлы стенда. Checks отдельно: уровни находок и ворота этапа нужны проверкам таблиц и реестров,
     /// даже когда сломан другой файл стенда и бумажная модель не считается.
     /// </summary>
-    public static (StandData? Data, ChecksFile? Checks, List<LoadError> Errors) Load(Func<string, string> read)
+    /// <param name="exists">Есть ли файл (путь от корня проекта): решения судьи у законов. null — не сверяем (тесты на чтении в памяти).</param>
+    public static (StandData? Data, ChecksFile? Checks, List<LoadError> Errors) Load(Func<string, string> read, Func<string, bool>? exists = null)
     {
         var errors = new List<LoadError>();
         var assumptions = BalanceLoader.ReadFile<Assumptions>("assumptions", read, errors);
@@ -120,9 +121,16 @@ public static class StandDataLoader
         var claims = BalanceLoader.ReadFile<ClaimsFile>("claims", read, errors);
         var accepted = BalanceLoader.ReadFile<AcceptedFile>("accepted", read, errors);
         var checks = ReadChecks(read, errors);
+        var laws = BalanceLoader.ReadFile<LawsFile>("laws", read, errors);
+        foreach (string p in laws?.Problems() ?? []) errors.Add(new("laws.json", "", null, p));
+        if (laws is not null && exists is not null)
+            for (int i = 0; i < laws.Laws.Length; i++)
+                for (int j = 0; j < laws.Laws[i].Decisions.Length; j++)
+                    if (Law.IsDecision(laws.Laws[i].Decisions[j]) && !exists(laws.Laws[i].Decisions[j]))
+                        errors.Add(new("laws.json", $"$.laws[{i}].decisions[{j}]", null, $"закон {laws.Laws[i].N}: нет файла решения {laws.Laws[i].Decisions[j]}"));
         if (errors.Count > 0) return (null, checks, errors);
         EntryIndex.Build(assumptions!, "stand.assumptions");
-        return (new StandData(assumptions!, targets!, claims!, accepted!, checks!), checks, errors);
+        return (new StandData(assumptions!, targets!, claims!, accepted!, checks!, laws!), checks, errors);
     }
 
     static ChecksFile? ReadChecks(Func<string, string> read, List<LoadError> errors)

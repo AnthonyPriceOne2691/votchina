@@ -29,6 +29,11 @@ public partial class Main : Node3D
             GetTree().Quit(2);
             return;
         }
+        if (launch.Screen is { } screen)
+        {
+            GetTree().Quit(SnapSheet.Screen(int.Parse(screen[0], System.Globalization.CultureInfo.InvariantCulture), screen[1], screen[2], screen[3]));
+            return;
+        }
         if (launch.Sheet is { } sheet)
         {
             GetTree().Quit(SnapSheet.Run(sheet.Skip(1).ToList(), sheet[0]));
@@ -62,6 +67,8 @@ public partial class Main : Node3D
             AddChild(izba);
         }
 
+        int village = TestVillage.Build(this, site, launch.Village, ground.HeightAt);
+
         var rig = new CameraRig
         {
             Name = "CameraRig",
@@ -94,7 +101,11 @@ public partial class Main : Node3D
 
         if (launch.BenchSeconds > 0)
         {
-            AddChild(new Bench { Name = "Bench", Rig = rig, Center = site, Seconds = launch.BenchSeconds, RunName = launch.BenchName });
+            AddChild(new Bench
+            {
+                Name = "Bench", Rig = rig, Center = site, Seconds = launch.BenchSeconds, RunName = launch.BenchName,
+                Still = launch.Still, Setup = $"вид {launch.View}, сглаживание {launch.Aa}, изб {village + (izbaPath.Length > 0 ? 1 : 0)}",
+            });
         }
         else if (launch.Snap is not null)
         {

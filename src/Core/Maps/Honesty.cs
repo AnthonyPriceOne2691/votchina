@@ -145,6 +145,20 @@ public static class Honesty
     /// <summary>Самая большая область леса по 4 соседям в радиусе, только достижимые клетки.</summary>
     internal static List<int> LargestWood(MapData map, bool[] reach, int r2)
     {
+        var (label, sizes) = WoodPieces(map, reach, r2);
+        int best = 0;
+        for (int id = 1; id < sizes.Count; id++)
+            if (sizes[id] > sizes[best]) best = id;
+        var cells = new List<int>();
+        if (best == 0) return cells;
+        for (int i = 0; i < label.Length; i++)
+            if (label[i] == best) cells.Add(i);
+        return cells;
+    }
+
+    /// <summary>Куски леса по 4 соседям в радиусе, только достижимые клетки: номер куска у клетки (0 — не лес) и размеры (sizes[0] = 0).</summary>
+    internal static (int[] Label, List<int> Sizes) WoodPieces(MapData map, bool[] reach, int r2)
+    {
         int n = map.Size, sx = map.StartX, sy = map.StartY;
         var wood = new bool[n * n];
         int r = Noise.Sqrt(r2);
@@ -155,14 +169,6 @@ public static class Honesty
                 wood[i] = reach[i] && map.LandLayer[i] == (byte)Land.Forest && MapData.Dist2(x, y, sx, sy) <= r2;
             }
         var sizes = new List<int>();
-        var label = Grid.Label(n, wood, sizes);
-        int best = 0;
-        for (int id = 1; id < sizes.Count; id++)
-            if (sizes[id] > sizes[best]) best = id;
-        var cells = new List<int>();
-        if (best == 0) return cells;
-        for (int i = 0; i < label.Length; i++)
-            if (label[i] == best) cells.Add(i);
-        return cells;
+        return (Grid.Label(n, wood, sizes), sizes);
     }
 }

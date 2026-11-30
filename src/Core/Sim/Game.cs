@@ -28,8 +28,21 @@ public sealed partial class Game
         for (int i = 0; i < b.Goods.Goods.Length; i++) goodIndex[b.Goods.Goods[i].Id] = i;
     }
 
-    /// <summary>Новая партия: карта по зерну, размеру и краю настроек (механика §3), старт на её поляне.</summary>
-    public static Game New(BalanceData b, Settings s) => New(b, s, MapGen.Generate(b, s.Seed, s.Size, s.Region).Map);
+    /// <summary>
+    /// Новая партия: карта по зерну, размеру и краю настроек (механика §3), старт на её поляне. Честной карты генератор
+    /// не дал и за все попытки — партию не начинаем (<see cref="DishonestMapException"/>): нечестный старт не прячем.
+    /// </summary>
+    public static Game New(BalanceData b, Settings s)
+    {
+        ArgumentNullException.ThrowIfNull(b);
+        ArgumentNullException.ThrowIfNull(s);
+        var (map, report) = MapGen.Generate(b, s.Seed, s.Size, s.Region);
+        if (!report.Honest)
+            throw new DishonestMapException(report,
+                $"карта {s.Size} по зерну {s.Seed}, край «{s.Region}», нечестна и после {report.Attempts} попыток (механика 3.5) — "
+                + "партию на ней не начинаем, нужно другое зерно: " + string.Join("; ", report.Repairs));
+        return New(b, s, map);
+    }
 
     /// <summary>Новая партия на готовой карте (тесты задают карту руками; обычно карта — из генератора по зерну).</summary>
     public static Game New(BalanceData b, Settings s, MapData map)
