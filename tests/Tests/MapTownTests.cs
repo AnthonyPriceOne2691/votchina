@@ -134,13 +134,12 @@ public static class MapTownTests
     /// </summary>
     static void RoomyRules(MapData m, MapReport report, string at)
     {
-        int n = m.Size, room = R + 1, nearest = int.MaxValue, top = int.MinValue;
+        int n = m.Size, room = R + 1, nearest = int.MaxValue;
         var reach = Reach(m);
         for (int i = 0; i < m.Cells; i++)
         {
             int d2 = MapData.Dist2(i % n, i / n, m.StartX, m.StartY);
             if (m.WaterAt(i % n, i / n) is { River: true }) nearest = Math.Min(nearest, d2);
-            if (m.LandLayer[i] != (byte)Land.Water) top = Math.Max(top, m.Height[i]);
             bool lakeOrBog = m.LandLayer[i] == (byte)Land.Bog || m.WaterAt(i % n, i / n) is { River: false };
             if (!lakeOrBog || d2 > room * room) continue;
             for (int k = 0; k < 4; k++)
@@ -151,11 +150,38 @@ public static class MapTownTests
         }
         Assert.True(nearest is >= 81 and <= 100, $"{at}: просторно русло в 9–10 клетках от старта, а ближе всего √{nearest}");
         if (!report.Repairs.Contains("просторно: холм отодвинут дальше по реке")) return;
+        int far = HillFromStart2(m);
+        Assert.True(far > (R + 10) * (R + 10), $"{at}: холм отодвинут, а вершина в √{far} от старта");
+    }
+
+    /// <summary>Квадрат расстояния от старта до середины ровной вершины холма (вся суша на самой большой высоте).</summary>
+    static int HillFromStart2(MapData m)
+    {
+        int top = int.MinValue;
+        for (int i = 0; i < m.Cells; i++)
+            if (m.LandLayer[i] != (byte)Land.Water) top = Math.Max(top, m.Height[i]);
         long cx = 0, cy = 0, flat = 0;
         for (int i = 0; i < m.Cells; i++)
-            if (m.Height[i] == top) { cx += i % n; cy += i / n; flat++; }
-        int far = MapData.Dist2((int)(cx / flat), (int)(cy / flat), m.StartX, m.StartY);
-        Assert.True(far > (R + 10) * (R + 10), $"{at}: холм отодвинут, а вершина в √{far} от старта");
+            if (m.Height[i] == top) { cx += i % m.Size; cy += i / m.Size; flat++; }
+        return MapData.Dist2((int)(cx / flat), (int)(cy / flat), m.StartX, m.StartY);
+    }
+
+    [Test("3.5")]
+    public static void Roomy_hill_that_does_not_fit_farther_stands_as_far_as_it_fits()
+    {
+        // на карте 64 холм за кругом места под город почти не влезает — тогда он как можно дальше по реке, но не ближе обычного.
+        // Замер 30.11 на зёрнах 1–60: так вершина не ближе 27 клеток от старта у 28 карт из 37, без этого (запасной поиск) — у 16.
+        var with = MapHonestyTests.Norms(("build_cells", Norm));
+        int closer = 0, far = 0;
+        for (ulong seed = 1; seed <= 60; seed++)
+        {
+            var (m, report) = MapGen.Generate(with, seed, 64, MapTests.North);
+            if (!report.Repairs.Contains("просторно: дальше по реке холм не влез — стоит ближе, как обычно")) continue;
+            closer++;
+            if (HillFromStart2(m) >= 27 * 27) far++;
+        }
+        Assert.True(closer >= 20, $"дальше по реке холм не влез на {closer} картах 64 из 60 — проверке есть что проверять");
+        Assert.True(far * 100 >= closer * 60, $"вершина не ближе 27 клеток от старта у {far} карт из {closer}, нужно не меньше 60 %");
     }
 
     /// <summary>Достижимая суша: заливка от старта по 4 соседям мимо воды и болота.</summary>
