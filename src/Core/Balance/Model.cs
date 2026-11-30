@@ -367,6 +367,14 @@ public sealed class ConstructionSection : Section
     public required P DemolishReturn { get; init; }
     /// <summary>«У леса»: деревьев в радиусе работы постройки не меньше (заявка «край и карта», 29.11).</summary>
     public required P ForestPlaceTrees { get; init; }
+    /// <summary>14.5 Точка входа — столько метров перед серединой передней стороны.</summary>
+    public required P DoorAhead { get; init; }
+    /// <summary>14.5 Клетку входа заняла сама постройка — точку ещё на столько метров дальше.</summary>
+    public required P DoorStep { get; init; }
+    /// <summary>14.9 От стены до стены и до края карты не меньше, метров.</summary>
+    public required P Gap { get; init; }
+    /// <summary>14.9 Перепад высот по занятым клеткам не больше, метров.</summary>
+    public required P SlopeMax { get; init; }
 }
 
 public sealed class Building
