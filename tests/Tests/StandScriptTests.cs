@@ -55,13 +55,143 @@ public static class StandScriptTests
             }
             string output = outTask.Result;
             Assert.True(p.WaitForExit(30_000), "stand.sh висит");
-            Assert.False(Directory.Exists(Path.Combine(dir, ".stand.lock")), "замок снят по выходу");
+            Assert.True(LockFree(dir), "замок снят по выходу");
+            // метки — по началу имени: шаблон «.stand.flock.*» у GetFiles ловит и сам .stand.flock (хвост «.*» по правилу DOS может быть пустым)
+            Assert.Equal("", string.Join(" ", Directory.GetFiles(dir).Select(Path.GetFileName).Where(n => n!.StartsWith(".stand.flock.", StringComparison.Ordinal))), "меток сторожа не осталось");
             return (p.ExitCode, output + err.Result, File.ReadAllText(calls).Replace("\n", " ", StringComparison.Ordinal).Trim());
         }
         finally
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
+    }
+
+    /// <summary>Замок стенда свободен: проба lockf без ожидания берёт его (75 — занят).</summary>
+    static bool LockFree(string dir) => LockProbe(dir) == 0;
+
+    static int LockProbe(string dir)
+    {
+        using var p = Process.Start("/usr/bin/lockf", ["-k", "-s", "-t", "0", Path.Combine(dir, ".stand.flock"), "true"])!;
+        p.WaitForExit();
+        return p.ExitCode;
+    }
+
+    /// <summary>Временная папка с копией stand.sh и поддельным dotnet; start(n) — новый ./stand.sh check в ней, тесты идут n секунд.</summary>
+    static void InCheckDir(Action<string, Func<int, Process>> act)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "votchina замок " + Guid.NewGuid().ToString("N"));
+        var started = new List<Process>();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "bin"));
+            File.Copy(Path.Combine(Repo.Root, "stand.sh"), Path.Combine(dir, "stand.sh"));
+            File.WriteAllText(Path.Combine(dir, "bin", "dotnet"), FakeDotnet.Replace("\r\n", "\n", StringComparison.Ordinal));
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(Path.Combine(dir, "bin", "dotnet"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.WriteAllText(Path.Combine(dir, "calls.txt"), "");
+            Process Start(int sleep)
+            {
+                var psi = new ProcessStartInfo("/bin/sh") { WorkingDirectory = dir, RedirectStandardOutput = true, RedirectStandardError = true };
+                psi.ArgumentList.Add(Path.Combine(dir, "stand.sh"));
+                psi.ArgumentList.Add("check");
+                psi.Environment["PATH"] = Path.Combine(dir, "bin") + ":/usr/bin:/bin";
+                psi.Environment["CALLS"] = Path.Combine(dir, "calls.txt");
+                psi.Environment["FAKE_BUILD"] = "0";
+                psi.Environment["FAKE_TESTS"] = "0";
+                psi.Environment["FAKE_LAYER0"] = "0";
+                psi.Environment["FAKE_SLEEP"] = sleep.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var p = Process.Start(psi)!;
+                started.Add(p);
+                return p;
+            }
+            act(dir, Start);
+        }
+        finally
+        {
+            foreach (var p in started)
+            {
+                if (!p.HasExited) p.Kill(entireProcessTree: true);
+                p.Dispose();
+            }
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    static string Calls(string dir) => File.ReadAllText(Path.Combine(dir, "calls.txt")).Replace("\n", " ", StringComparison.Ordinal).Trim();
+
+    static void Until(Func<bool> ok, int ms, string what)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!ok())
+        {
+            Assert.True(sw.ElapsedMilliseconds < ms, what);
+            Thread.Sleep(20);
+        }
+    }
+
+    [Test("заявка ведущего 30.11: замок stand.sh — flock; второй прогон ждёт первого, а не идёт рядом")]
+    public static void Second_run_waits_for_the_first() => InCheckDir((dir, start) =>
+    {
+        var first = start(2);
+        var firstOut = first.StandardOutput.ReadToEndAsync();
+        var firstErr = first.StandardError.ReadToEndAsync();
+        Until(() => Calls(dir) == "build tests", 10_000, "первый прогон дошёл до тестов: " + Calls(dir));
+        Assert.Equal(75, LockProbe(dir), "пока идут тесты, замок занят");
+        var second = start(0);
+        var secondOut = second.StandardOutput.ReadToEndAsync();
+        var secondErr = second.StandardError.ReadToEndAsync();
+        Assert.True(first.WaitForExit(20_000) && second.WaitForExit(20_000), "оба прогона кончились");
+        Assert.Equal(0, first.ExitCode, "первый: " + firstOut.Result + firstErr.Result);
+        Assert.Equal(0, second.ExitCode, "второй: " + secondOut.Result);
+        Assert.Equal("build tests layer0 build tests layer0", Calls(dir), "по очереди: второй собирает после слоя 0 первого");
+        Assert.Contains("стенд занят другим прогоном (pid ", secondErr.Result, "второй сказал, что ждёт");
+        Assert.True(LockFree(dir), "после обоих замок свободен");
+    });
+
+    [Test("заявка ведущего 30.11: замок stand.sh — kill -9 посреди прогона не оставляет застрявшего замка")]
+    public static void Killed_run_releases_the_lock() => InCheckDir((dir, start) =>
+    {
+        var run = start(5);
+        _ = run.StandardOutput.ReadToEndAsync();
+        _ = run.StandardError.ReadToEndAsync();
+        Until(() => Calls(dir) == "build tests", 10_000, "прогон дошёл до тестов: " + Calls(dir));
+        Assert.Equal(75, LockProbe(dir), "замок занят");
+        run.Kill(); // SIGKILL: ни ловушек, ни EXIT
+        Until(() => LockFree(dir), 3_000, "сторож увидел смерть прогона, замок снят без уборки");
+        var next = start(0);
+        _ = next.StandardOutput.ReadToEndAsync();
+        _ = next.StandardError.ReadToEndAsync();
+        Assert.True(next.WaitForExit(20_000), "следующий прогон не ждёт мёртвого");
+        Assert.Equal(0, next.ExitCode, "и проходит");
+    });
+
+    [Test("заявка ведущего 30.11: замок потерян — убит сторож или удалён .stand.flock — прогон стоит перед следующим шагом")]
+    public static void Lost_lock_stops_the_run()
+    {
+        foreach (bool killGuard in new[] { true, false })
+            InCheckDir((dir, start) =>
+            {
+                var run = start(2);
+                var output = run.StandardOutput.ReadToEndAsync();
+                var err = run.StandardError.ReadToEndAsync();
+                Until(() => Calls(dir) == "build tests", 10_000, "прогон дошёл до тестов: " + Calls(dir));
+                string flock = Path.Combine(dir, ".stand.flock");
+                if (killGuard)
+                {
+                    using var lsof = Process.Start(new ProcessStartInfo("/usr/sbin/lsof", ["-t", "--", flock]) { RedirectStandardOutput = true })!;
+                    string pids = lsof.StandardOutput.ReadToEnd();
+                    lsof.WaitForExit();
+                    foreach (string id in pids.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                        Process.GetProcessById(int.Parse(id, System.Globalization.CultureInfo.InvariantCulture)).Kill();
+                }
+                else File.Delete(flock);
+                Assert.True(run.WaitForExit(20_000), "прогон кончился");
+                string what = killGuard ? "сторож убит" : ".stand.flock удалён";
+                Assert.Contains("замок потерян", err.Result, what + ": сказано");
+                Assert.Equal(1, run.ExitCode, what + ": код 1");
+                Assert.Equal("build tests", Calls(dir), what + ": слой 0 без замка не пошёл");
+                _ = output.Result;
+            });
     }
 
     [Test("проверка 30.11: код выхода ./stand.sh check — сборка, тесты и слой 0")]
@@ -158,7 +288,17 @@ public static class StandScriptTests
         int second;
         using (var p = Process.Start(psi)!) { second = p.Id; Assert.Equal(0, Finish(p, 15_000), "вторая партия"); }
         Assert.Equal($"stand-play.{second}", string.Join(" ", Copies()), "копия первой партии убрана второй");
-        Assert.False(Directory.Exists(Path.Combine(dir, ".stand.lock")), "замок снят");
+        Assert.True(LockFree(dir), "замок снят");
+    });
+
+    [Test("заявка ведущего 30.11: play отпускает замок на время партии — сборку и копию держит, партию нет")]
+    public static void Play_does_not_hold_the_lock() => InPlayDir((dir, psi) =>
+    {
+        psi.Environment["FAKE_SLEEP"] = "3";
+        using var p = Process.Start(psi)!;
+        Until(() => File.ReadAllText(Path.Combine(dir, "calls.txt")).Contains("play", StringComparison.Ordinal), 10_000, "партия пошла");
+        Assert.True(LockFree(dir), "замок свободен, пока партия идёт");
+        Assert.Equal(0, Finish(p, 15_000), "партия кончилась");
     });
 
     [Test("проверка 30.11: maps и speed идут из копии сборки и не держат замок весь прогон (maps держал 23–31 с)")]
@@ -178,7 +318,7 @@ public static class StandScriptTests
                 string calls = Path.Combine(dir, "calls.txt");
                 while (!File.ReadAllText(calls).Contains("stand.dll", StringComparison.Ordinal) && sw.ElapsedMilliseconds < 10_000) Thread.Sleep(20);
                 Assert.Contains($"{Path.Combine(dir, "tmp")}/stand-{cmd}.{p.Id}/stand.dll", File.ReadAllText(calls), $"{cmd} идёт из своей копии");
-                Assert.False(Directory.Exists(Path.Combine(dir, ".stand.lock")), $"{cmd}: замок снят, пока прогон идёт");
+                Assert.True(LockFree(dir), $"{cmd}: замок снят, пока прогон идёт");
                 Assert.False(p.HasExited, $"{cmd}: замок проверен, пока прогон ещё шёл");
                 foreach (string d in dead) Assert.False(Directory.Exists(Path.Combine(tmp, d)), $"{cmd}: мёртвая копия {d} убрана");
                 Assert.True(Directory.Exists(Path.Combine(tmp, live)), $"{cmd}: копия живого процесса цела");

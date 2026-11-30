@@ -52,10 +52,11 @@ public static partial class GateTests
                 string gate = GateDir(dir), flock = gate + ".flock", ran = Path.Combine(Path.GetDirectoryName(gate)!, "stand-ran");
                 File.Delete(ran);
 
-                // «прошлый прогон» в папке гейта: гейт ждёт его конца до checkout — в это время замок и теряется
-                using var orphan = Process.Start(Psi(dir, null, "sleep", "60"))!;
-                Directory.CreateDirectory(Path.Combine(gate, ".stand.lock"));
-                File.WriteAllText(Path.Combine(gate, ".stand.lock", "pid"), orphan.Id.ToString(CultureInfo.InvariantCulture));
+                // «прошлый прогон» в папке гейта — его сторож держит замок стенда: гейт ждёт его конца до checkout — в это время замок и теряется
+                string standLock = Path.Combine(gate, ".stand.flock");
+                using var orphan = Process.Start(Psi(dir, null, "/usr/bin/lockf", "-k", standLock, "sleep", "60"))!;
+                var held = Stopwatch.StartNew();
+                while (Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", standLock, "true").Code != 75 && held.ElapsedMilliseconds < 5_000) Thread.Sleep(20);
                 Background? commit = null;
                 try
                 {
@@ -81,8 +82,6 @@ public static partial class GateTests
                 {
                     orphan.Kill(entireProcessTree: true);
                     commit?.P.Kill(entireProcessTree: true);
-                    // порченый гейт мог снести папку гейта: уборка не должна заслонить настоящее сообщение
-                    if (Directory.Exists(Path.Combine(gate, ".stand.lock"))) Directory.Delete(Path.Combine(gate, ".stand.lock"), recursive: true);
                 }
             }
     });
