@@ -6,7 +6,7 @@
 #   ./stand.sh docs           таблицы чисел в документах — заново из balance/*.json (блоки stand:table)
 #   ./stand.sh diff <до> [<после>]  сверка отчётов layer0.json по каждой находке и метрике; пути от корня проекта;
 #                             без «после» — с нынешним
-#   ./stand.sh speed [карт] [суток]  скорость ядра (замер, не проверка)
+#   ./stand.sh speed [карт] [суток] [повторов]  скорость ядра (замер; нечестная карта — «мимо»)
 #   ./stand.sh play <зерно> [размер] [сезон] [файл]  партия для ботов и агентов; без файла — команды со входа
 # Сеть не нужна: источников пакетов нет (nuget.config).
 set -eu
@@ -39,12 +39,16 @@ case "${1:-help}" in
     shift
     dotnet artifacts/bin/Tests/release/Votchina.Tests.dll "$@" ;;
   play)
-    # Партия может идти часами (агент на стандартном входе): замок — только на сборку, её вывод — в stderr,
+    # Партия может идти часами (агент на стандартном входе): замок — только на сборку и на копию сборки во временную
+    # папку, партия идёт из копии — чужая сборка не подменит dll на ходу (проверка 30.11). Вывод сборки — в stderr,
     # чтобы в stdout у агента была только партия.
     build >&2
+    run=$(mktemp -d "${TMPDIR:-/tmp}/stand-play.XXXXXX")
+    cp -R artifacts/bin/Tools/release/. "$run/"
     rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
-    trap - EXIT INT TERM
-    exec dotnet artifacts/bin/Tools/release/stand.dll "$@" ;;
+    trap 'rm -rf "$run"' EXIT
+    trap 'exit 130' INT TERM
+    dotnet "$run/stand.dll" "$@" ;;
   *)
     build
     dotnet artifacts/bin/Tools/release/stand.dll "$@" ;;
