@@ -29,7 +29,7 @@ public static class SceneCheck
     const float MaxLimit = 0.35f;
     const float NearLimit = 0.4f;
     const float PadLimit = 0.05f;   // м: земля под контуром основания выше основания — не больше (заявка судье 30.11, window.pad_m)
-    const float GapSlack = 0.01f;   // м: разница сетки (треугольники) и выборки высоты (билинейно) — не зазор
+    const float GapSlack = 0.01f;   // м: разница сетки (треугольники) и выборки высоты (билинейно) — не зазор (заявка, window.gap_slack_m)
     static readonly int[] Angles = [37, 90, 180, 271];
 
     /// <summary>Стройки под углами — командой ядра у старта (как игрок); ответ — сколько углов не нашли места.</summary>

@@ -34,7 +34,7 @@ public partial class Smoke : Node3D
     const float WarmSeconds = 12f;
     const float Step = 1f / 60f;
     const float Sink = 0.3f;               // м/с: упёрся под кровлей в причелину изнутри — стекает вниз и выходит под ней
-    const float RoofTolerance = 0.01f;     // охрана: шар заходит в кровлю глубже 1 см — «сквозь кровлю»
+    const float RoofTolerance = 0.01f;     // охрана: шар глубже 1 см в постройке или в земле — «сквозь» (заявка судье 30.11, window.smoke_inside_m)
 
     public Wind Wind { get; set; } = null!;
     public SunClock Clock { get; set; } = null!;
