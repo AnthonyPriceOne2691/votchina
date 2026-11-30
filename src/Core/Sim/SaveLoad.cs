@@ -16,6 +16,7 @@ internal static partial class SaveIO
         try { rng = Rng.FromState(s.Rng); }
         catch (FormatException e) { throw new SaveException(e.Message); }
         var w = new World { Settings = settings, Rng = rng, Map = MapFromDto(s.Map, settings.Size) };
+        if (s.Tick < 0) throw new SaveException($"тик {s.Tick} — время партии не бывает отрицательным");
         w.Tick = s.Tick;
         w.NextId = s.NextId;
         w.NextSeq = s.NextSeq;
@@ -47,6 +48,8 @@ internal static partial class SaveIO
         if (x.Angle is < 0 or > 359) throw new SaveException($"постройка №{x.Id}: угол {x.Angle}");
         var bl = g.MakeBuilding(x.Id, x.Settlement, def, x.Cx, x.Cy, x.Angle);
         if (bl.Cells.Length == 0) throw new SaveException($"постройка №{x.Id}: середина ({x.Cx}, {x.Cy}) см — вне карты");
+        if (!bl.Shape.InsideMap(g.CellCm, g.W.Map.Size * g.CellCm, 0, 0))
+            throw new SaveException($"постройка №{x.Id}: стены выходят за край карты");
         bl.Built = x.Built;
         if (x.Stock is { } stock)
         {
@@ -68,6 +71,8 @@ internal static partial class SaveIO
         if (g.B.Role(x.Role) is null) throw new SaveException($"житель №{x.Id}: роль «{x.Role}», которой нет в roles.json");
         if (x.Settlement < 1 || x.Settlement > g.W.Settlements.Count) throw new SaveException($"житель №{x.Id}: нет поселения {x.Settlement}");
         if (x.House != 0 && g.FindBuilding(x.House) is null) throw new SaveException($"житель №{x.Id}: нет избы №{x.House}");
+        if (!g.W.Map.In(x.X, x.Y)) throw new SaveException($"житель №{x.Id}: клетка ({x.X}, {x.Y}) вне карты");
+        if (x.Training < 0) throw new SaveException($"житель №{x.Id}: выучка {x.Training} — в минусе");
         var r = new Resident
         {
             Id = x.Id, Settlement = x.Settlement, Role = x.Role, House = x.House, X = x.X, Y = x.Y, Training = x.Training, Service = x.Service,
@@ -111,6 +116,7 @@ internal static partial class SaveIO
         {
             var x = d.Waters[i];
             if (x.Id != i + 1) throw new SaveException($"водоёмы не по порядку: на месте {i + 1} номер {x.Id}");
+            if (x.Fish.Raw < 0) throw new SaveException($"водоём {x.Id}: рыбы {x.Fish} — в минусе");
             m.Waters.Add(new WaterBody { Id = x.Id, River = x.River, Cells = x.Cells, Fish = x.Fish });
         }
         for (int i = 0; i < n; i++)
@@ -120,6 +126,10 @@ internal static partial class SaveIO
                 throw new SaveException($"клетка {i % m.Size}, {i / m.Size}: неизвестный вид земли, дерева, предмета или водоёма");
         }
         if (!m.In(m.StartX, m.StartY)) throw new SaveException("середина старта вне карты");
+        var cells = new int[m.Waters.Count + 1];
+        for (int i = 0; i < n; i++) cells[m.WaterLayer[i]]++;
+        foreach (var x in m.Waters)
+            if (x.Cells != cells[x.Id]) throw new SaveException($"водоём {x.Id}: записано клеток {x.Cells}, а в слое воды {cells[x.Id]}");
         return m;
     }
 }

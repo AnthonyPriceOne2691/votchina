@@ -30,14 +30,70 @@ public static class CoreEdgeTests
         Assert.Equal(g.Hash(), Game.Load(TestWorld.B, g.Save()).Hash(), "честный файл грузится");
     }
 
+    static string LoadError(JsonNode root, string what) =>
+        Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), what).Message;
+
     [Test("вопрос 9")]
     public static void Broken_map_size_is_a_save_error()
     {
-        var root = SaveOf(TestWorld.New());
-        root["state"]!["map"]!["size"] = 600;
-        root["state"]!["settings"]!["size"] = 600;
-        root["head"]!["size"] = 600;
-        Assert.Contains("600", Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), "карта 600 клеток").Message);
+        // 600 ловят и слои карты; 0, −5 и 100 000 — только сама проверка размера (вторая проверка 30.11)
+        foreach (int size in new[] { 0, -5, 600, 100_000 })
+        {
+            var root = SaveOf(TestWorld.New());
+            root["state"]!["map"]!["size"] = size;
+            root["state"]!["settings"]!["size"] = size;
+            root["head"]!["size"] = size;
+            string e = LoadError(root, $"карта {size} клеток");
+            Assert.Contains($"карта {size} клеток — бывает от", e, $"карта {size}: отказ называет размер");
+        }
+    }
+
+    [Probe("сохранение: учёт часа")]
+    [Test("закон 1")]
+    public static void Settlement_ledger_is_there_once_for_each_settlement()
+    {
+        var g = TestWorld.New();
+        g.Submit("cheat give log 3");
+        var root = SaveOf(g);
+        var list = root["stats"]!["settlements"]!.AsArray();
+        list.Add(list[0]!.DeepClone());
+        Assert.Contains("записан дважды", LoadError(root, "учёт поселения дважды"));
+        root = SaveOf(g);
+        root["stats"]!["settlements"]!.AsArray().Clear();
+        Assert.Contains("не у всех", LoadError(root, "учёта нет"));
+        foreach (int id in new[] { 0, -1, 7 })
+        {
+            root = SaveOf(g);
+            root["stats"]!["settlements"]![0]!["settlement"] = id;
+            Assert.Contains($"учёт поселения {id}: такого поселения нет", LoadError(root, $"учёт поселения {id}"));
+        }
+    }
+
+    [Test("вопрос 9")]
+    public static void Impossible_state_in_a_save_is_named_not_left_to_the_hash()
+    {
+        // хэш ловит любую правку, но файл с верным хэшем пишет и игра с ошибкой — тогда держат проверки (перебор 30.11)
+        var g = TestWorld.New();
+        g.Submit("cheat give log 3");
+        foreach (var (what, edit, says) in new (string, Action<JsonNode>, string)[]
+        {
+            ("житель за картой", r => r["state"]!["residents"]![0]!["x"] = 999, "вне карты"),
+            ("житель выше карты", r => r["state"]!["residents"]![0]!["y"] = -1, "вне карты"),
+            ("выучка в минусе", r => r["state"]!["residents"]![0]!["training"] = -1, "выучка -1"),
+            ("рыба в минусе", r => r["state"]!["map"]!["waters"]![0]!["fish"] = -1, "рыбы −1"),
+            ("клеток водоёма меньше", r => r["state"]!["map"]!["waters"]![0]!["cells"] = 35, "записано клеток 35, а в слое воды 36"),
+            ("амбар на краю", r => r["state"]!["buildings"]![0]!["cx"] = 100, "за край карты"),
+            ("тик в минусе", r => r["state"]!["tick"] = -1, "тик -1"),
+        })
+        {
+            var root = SaveOf(g);
+            edit(root);
+            Assert.Contains(says, LoadError(root, what), what);
+        }
+        var day = SaveOf(g);
+        var row = day["stats"]!["settlements"]![0]!["day"]!.AsArray().First(x => (string?)x!["why"] == "Start")!;
+        row["amount"] = -1;
+        Assert.Contains("за сутки", LoadError(day, "стартовый запас за сутки с минусом"), "знак причины сверяется и в учёте за сутки");
     }
 
     [Probe("закон 1: куны")]

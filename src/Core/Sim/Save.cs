@@ -235,8 +235,9 @@ internal static partial class SaveIO
         var seen = new HashSet<int>();
         foreach (var f in s.Settlements)
         {
-            if (f.Settlement < 1 || f.Settlement > g.W.Settlements.Count || !seen.Add(f.Settlement))
-                throw new SaveException($"учёт поселения {f.Settlement}: такого поселения нет или учёт записан дважды");
+            if (f.Settlement < 1 || f.Settlement > g.W.Settlements.Count)
+                throw new SaveException($"учёт поселения {f.Settlement}: такого поселения нет");
+            if (!seen.Add(f.Settlement)) throw new SaveException($"учёт поселения {f.Settlement} записан дважды");
             var flows = g.Settlement(f.Settlement).Flows;
             foreach (var (name, v) in f.HourStart) flows.HourStart[RowOf(g, name)] = v.Raw;
             FlowsFromDto(g, f.Hour, flows.Hour);
@@ -250,14 +251,15 @@ internal static partial class SaveIO
     static void CheckHour(Game g, Settlement st)
     {
         var f = st.Flows;
+        CheckSigns(g, st, f.Day, "за сутки");
+        CheckSigns(g, st, f.Yesterday, "за вчера");
         for (int row = 0; row <= f.Goods; row++)
         {
             long net = 0;
             for (int w = 1; w <= Whys.Count; w++)
             {
                 long v = f.Hour[row, w];
-                int sign = ((Why)w).Sign();
-                if (v != 0 && sign != 0 && Math.Sign(v) != sign)
+                if (!SignFits(w, v))
                     throw new SaveException($"учёт поселения {st.Id}, {RowName(g, row)}: «{((Why)w).Ru()}» с обратным знаком");
                 net = checked(net + v);
             }
@@ -265,5 +267,21 @@ internal static partial class SaveIO
             if (checked(f.HourStart[row] + net) != now)
                 throw new SaveException($"учёт поселения {st.Id}, {RowName(g, row)}: начало часа {new Fx(f.HourStart[row])} и движения {new Fx(net)} не дают запас {new Fx(now)}");
         }
+    }
+
+    /// <summary>Движение с причиной знака sign (приход +, расход −) не бывает с обратным знаком; у причин без знака — любое.</summary>
+    static bool SignFits(int why, long v)
+    {
+        int sign = ((Why)why).Sign();
+        return v == 0 || sign == 0 || Math.Sign(v) == sign;
+    }
+
+    /// <summary>Знаки в таблицах за сутки и за вчера — по тому же правилу, что за час: учёт для показа тоже не врёт.</summary>
+    static void CheckSigns(Game g, Settlement st, long[,] table, string when)
+    {
+        for (int row = 0; row < table.GetLength(0); row++)
+            for (int w = 1; w <= Whys.Count; w++)
+                if (!SignFits(w, table[row, w]))
+                    throw new SaveException($"учёт поселения {st.Id} {when}, {RowName(g, row)}: «{((Why)w).Ru()}» с обратным знаком");
     }
 }
