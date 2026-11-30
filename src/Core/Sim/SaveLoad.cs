@@ -37,6 +37,15 @@ internal static partial class SaveIO
         foreach (var x in s.Buildings) w.Buildings.Add(BuildingFromDto(g, x, ref last));
         last = 0;
         foreach (var x in s.Residents) w.Residents.Add(ResidentFromDto(g, x, ref last));
+        long seq = 0;
+        foreach (var q in s.PathRequests)
+        {
+            if (q.Seq <= seq || q.Seq >= w.NextSeq) throw new SaveException($"запрос пути №{q.Seq} не по порядку или не меньше следующего ({w.NextSeq})");
+            if (g.FindResident(q.Resident) is null) throw new SaveException($"запрос пути №{q.Seq}: нет жителя №{q.Resident}");
+            if (q.To < 0 || q.To >= w.Map.Cells) throw new SaveException($"запрос пути №{q.Seq}: клетка {q.To} вне карты");
+            seq = q.Seq;
+            w.PathRequests.Add(new PathRequest(q.Seq, q.Resident, q.To, q.Free));
+        }
         return g;
     }
 
@@ -73,12 +82,37 @@ internal static partial class SaveIO
         if (x.House != 0 && g.FindBuilding(x.House) is null) throw new SaveException($"житель №{x.Id}: нет избы №{x.House}");
         if (!g.W.Map.In(x.X, x.Y)) throw new SaveException($"житель №{x.Id}: клетка ({x.X}, {x.Y}) вне карты");
         if (x.Training < 0) throw new SaveException($"житель №{x.Id}: выучка {x.Training} — в минусе");
+        CheckWalk(g, x);
         var r = new Resident
         {
             Id = x.Id, Settlement = x.Settlement, Role = x.Role, House = x.House, X = x.X, Y = x.Y, Training = x.Training, Service = x.Service,
         };
         r.Gear.AddRange(x.Gear);
+        r.Path.AddRange(x.Path);
+        r.PathAt = x.PathAt;
+        r.Progress = x.Progress;
+        r.Target = x.Target;
+        r.Free = x.Free;
+        r.PathSeq = x.PathSeq;
         return r;
+    }
+
+    /// <summary>Путь жителя: клетки на карте, каждая — шаг к соседней (по стороне или диагонали), номер шага и время в пределах.</summary>
+    static void CheckWalk(Game g, ResidentDto x)
+    {
+        var map = g.W.Map;
+        int cells = map.Cells, n = map.Size;
+        if (x.PathAt < 0 || x.PathAt > x.Path.Length || x.Progress < 0 || x.PathSeq < 0 || x.PathSeq >= g.W.NextSeq)
+            throw new SaveException($"житель №{x.Id}: путь — шаг {x.PathAt} из {x.Path.Length}, время {x.Progress}, запрос №{x.PathSeq}");
+        if (x.Target < -1 || x.Target >= cells) throw new SaveException($"житель №{x.Id}: цель {x.Target} вне карты");
+        int px = x.X, py = x.Y;
+        for (int k = x.PathAt; k < x.Path.Length; k++)
+        {
+            int c = x.Path[k];
+            if (c < 0 || c >= cells || Math.Abs(c % n - px) > 1 || Math.Abs(c / n - py) > 1 || (c % n == px && c / n == py))
+                throw new SaveException($"житель №{x.Id}: путь рвётся у клетки {c}");
+            (px, py) = (c % n, c / n);
+        }
     }
 
     static void CheckId(Game g, int id, ref int last, string what)

@@ -100,10 +100,12 @@ public sealed partial class Game
         return list;
     }
 
-    /// <summary>Один тик: события этого тика по номеру, потом системы (с этапа 1).</summary>
+    /// <summary>Один тик: события этого тика по номеру, потом системы: пути из очереди, шаг жителей.</summary>
     public void Tick()
     {
         while (W.Events.TryPopDue(W.Tick, out var e)) Handle(e);
+        ProcessPaths();
+        StepWalkers();
         W.Tick++;
     }
 

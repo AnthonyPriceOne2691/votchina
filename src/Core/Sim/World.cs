@@ -30,6 +30,8 @@ public sealed class World
     /// <summary>Жители по возрастанию номера.</summary>
     public List<Resident> Residents { get; } = [];
     public Agenda Events { get; } = new();
+    /// <summary>Очередь запросов пути по порядку подачи (механика 13.7): её разбирает тик с бюджетом в узлах.</summary>
+    public List<PathRequest> PathRequests { get; } = [];
 }
 
 /// <summary>Событие для показа и звука: «стройка заложена», «отказ». Правила о нём не знают, в хэш оно не входит.</summary>
