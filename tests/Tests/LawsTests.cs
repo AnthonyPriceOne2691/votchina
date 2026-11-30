@@ -18,8 +18,9 @@ public static class LawsTests
     static Layer0Result WithLaws(string json, RepoView? repo = null) =>
         Layer0.Run(Repo.ReadBalance, n => n == "laws" ? json : Stand(n), null, repo);
 
+    /// <summary>Взгляд на репозиторий в памяти: есть ли файл и тесты-подсадки — по имени проверки, сколько раз названо.</summary>
     static RepoView Repo_(Func<string, bool>? exists = null, params string[] probes) =>
-        new(exists ?? (_ => true), () => probes.ToHashSet(StringComparer.Ordinal));
+        new(exists ?? (_ => true), () => probes.GroupBy(p => p, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal));
 
     [Test("решения судьи 30.11: законы 15 и 16 — в stand/laws.json, файл судьи")]
     public static void Laws_file_is_the_judges_and_reads()
@@ -64,6 +65,10 @@ public static class LawsTests
             ("пустой смысл слова", "\"probes\":", "\"words\":{\"вход\":\" \"},\"probes\":"),
             ("пустое место в quiet", "\"probes\":", "\"quiet\":[\"\"],\"probes\":"),
             ("лишнее поле", "\"probes\":", "\"note\":\"x\",\"probes\":"),
+            ("пустое исключение", "\"probes\":", "\"exceptions\":[\" \"],\"probes\":"),
+            ("пустое слово-ключ в words", "\"probes\":", "\"words\":{\" \":\"смысл\"},\"probes\":"),
+            ("пробел в начале имени решения", "decisions/2026-11-30", "decisions/ 2026-11-30"),
+            ("пробел в конце имени решения", "суше.md", "суше.md "),
         };
         foreach (var (what, from, to) in bad)
         {
@@ -113,13 +118,68 @@ public static class LawsTests
     {
         string two = LawsJson(Ok, Ok.Replace("entrances-reachable", "delivery-order", StringComparison.Ordinal).Replace("\"n\":15", "\"n\":16", StringComparison.Ordinal));
         string Line(Layer0Result r) => r.Findings.First(f => f.Key == "З").Text;
-        Assert.Equal("законов 2, с подсадкой в тестах 1 (без кода и подсадки: 16)", Line(WithLaws(two, Repo_(null, "закон 15", "А1"))), "у 15 подсадка есть, у 16 — нет");
-        Assert.Equal("законов 2, с подсадкой в тестах 0 (без кода и подсадки: 15, 16)", Line(WithLaws(two, Repo_())), "подсадок нет ни у одного");
-        Assert.Equal("законов 2; подсадки в тестах не сверялись", Line(WithLaws(two)), "без взгляда на репозиторий — так и сказано");
+        Assert.Equal("законов 2, со всеми подсадками в тестах 1 (без кода и подсадки: 16)", Line(WithLaws(two, Repo_(null, "закон 15", "А1"))), "у 15 подсадка есть, у 16 — нет");
+        Assert.Equal("законов 2, со всеми подсадками в тестах 0 (без кода и подсадки: 15, 16)", Line(WithLaws(two, Repo_())), "подсадок нет ни у одного");
+        Assert.Equal("законов 2; подсадки в тестах не сверялись — нет сборки тестов", Line(WithLaws(two)), "без взгляда на репозиторий — так и сказано");
+        string three = LawsJson(Ok.Replace("[\"кольцо вокруг избы\"]", "[\"кольцо вокруг избы\",\"мост разобран\",\"лёд растаял\"]", StringComparison.Ordinal));
+        Assert.Equal("законов 1, со всеми подсадками в тестах 0 (подсадок меньше записанных: 15 — 1 из 3)", Line(WithLaws(three, Repo_(null, "закон 15"))),
+            "тест на каждую записанную подсадку, а не один на всех");
+        Assert.Equal("законов 1, со всеми подсадками в тестах 1", Line(WithLaws(three, Repo_(null, "закон 15", "закон 15", "закон 15"))), "все три — есть");
+
+        // настоящий прогон: RepoView настоящий — подсадки сверены, решения ищутся на диске (проверка 30.11)
         var real = Layer0.Run(Repo.Root);
-        Assert.Contains("законы: законов " + Line(real)["законов ".Length..], real.Coverage, "строка — в «проверено»");
-        var probes = RepoView.Of(Repo.Root).Probes();
-        Assert.True(probes.Contains("закон 5") && probes.Contains("А1"), "подсадки читаются из тестов: " + string.Join(", ", probes.Order(StringComparer.Ordinal).Take(8)));
+        Assert.False(Line(real).Contains("не сверялись", StringComparison.Ordinal), "у настоящего прогона подсадки сверены: " + Line(real));
+        Assert.Contains("законы: " + Line(real), real.Coverage, "строка — в «проверено»");
+        var probes = RepoView.Of(Repo.Root).Probes()!;
+        Assert.True(probes.ContainsKey("закон 5") && probes.ContainsKey("А1"), "подсадки читаются отражением из тестов: " + string.Join(", ", probes.Keys.Order(StringComparer.Ordinal).Take(8)));
+    }
+
+    // Подсадки — отражением, а не по тексту: [Probe("закон 98"), Test] в одних скобках засчитан, закомментированный — нет.
+    [Probe("закон 98"), Test("проверка 30.11: подсадка в одних скобках с [Test] — засчитана отражением")]
+    public static void Probes_are_read_from_attributes()
+    {
+        var probes = RepoView.ProbesIn(typeof(LawsTests).Assembly)!;
+        Assert.Equal(1, probes.GetValueOrDefault("закон 98"), "[Probe(…), Test(…)] в одних скобках — найден");
+        // [Probe("закон 99")] — закомментированная подсадка не считается
+        Assert.Equal(0, probes.GetValueOrDefault("закон 99"), "закомментированная — нет");
+        Assert.Equal(0, probes.GetValueOrDefault("закон 97"), "[Probe] без [Test] — не тест: прогонщик его не зовёт, в счёт не идёт");
+        Assert.Equal(null, RepoView.ProbesIn(null), "нет сборки тестов — не сверялось");
+    }
+
+    /// <summary>Подсадка без [Test] — не тест: прогонщик её не зовёт, и в счёт подсадок закона она не идёт.</summary>
+    [Probe("закон 97")]
+    public static void Probe_without_test_is_not_counted() { }
+
+    [Test("проверка 30.11: решение судьи ищется на диске у каждого, а не у первого")]
+    public static void Every_decision_file_is_checked()
+    {
+        string second = Ok.Replace("\"decisions\":[\"" + Decision + "\"]", "\"decisions\":[\"" + Decision + "\",\"stand/judge/decisions/2026-12-01-нет-такого.md\"]", StringComparison.Ordinal);
+        var r = WithLaws(LawsJson(second), Repo_(p => !p.Contains("нет-такого", StringComparison.Ordinal)));
+        Assert.True(r.DataBroken, "второго решения нет — стенд красный");
+        Assert.Contains("$.laws[0].decisions[1]", string.Join(" | ", r.Findings.Where(f => f.Check == "А1").Select(f => f.Text)), "путь — до второго решения");
+    }
+
+    [Test("проверка 30.11: настоящий прогон ищет решения на диске — временная папка без файла решения")]
+    public static void Real_run_checks_decisions_on_disk()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "votchina законы " + Guid.NewGuid().ToString("N"));
+        try
+        {
+            foreach (string dir in new[] { "balance", "stand" })
+                foreach (string f in Directory.GetFiles(Path.Combine(Repo.Root, dir), "*.json"))
+                {
+                    Directory.CreateDirectory(Path.Combine(root, dir));
+                    File.Copy(f, Path.Combine(root, dir, Path.GetFileName(f)));
+                }
+            var r = Layer0.Run(root); // stand/judge/decisions/ не скопирована — решений законов на диске нет
+            Assert.True(r.Findings.Any(f => f.Verdict == Verdict.Miss && f.Key.StartsWith("А1:stand/laws.json:$.laws[", StringComparison.Ordinal)),
+                "нет файла решения — «мимо» А1: " + string.Join(", ", r.Findings.Where(f => f.Verdict == Verdict.Miss).Select(f => f.Key)));
+            Assert.False(Layer0.Run(Repo.Root).Findings.Any(f => f.Key.StartsWith("А1:stand/laws.json", StringComparison.Ordinal)), "в настоящем корне решения на месте");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
     }
 
     [Test("проверка 30.11: null в списке любого файла — ошибка схемы, а не падение проверок")]

@@ -14,13 +14,14 @@ namespace Votchina.Core.Sim;
 public static class SaveFormat
 {
     /// <summary>Номер формата сейчас.</summary>
-    public const int Number = 2;
+    public const int Number = 3;
 
     /// <summary>История: номер → отпечаток схемы. Новая схема — новый номер и строка в конец.</summary>
     public static readonly ImmutableArray<(int Number, string Fingerprint)> History =
     [
         (1, "3024276aed01e762"),
         (2, "d7e37c4e6ad00be1"),
+        (3, "b072b810688b792f"),
     ];
 
     /// <summary>Отпечаток схемы сохранения: имена и типы полей всех записей файла и номера видов в слоях карты.</summary>
@@ -111,6 +112,18 @@ public sealed class StateDto
     public required SettlementDto[] Settlements { get; init; }
     public required BuildingDto[] Buildings { get; init; }
     public required ResidentDto[] Residents { get; init; }
+    public required PathRequestDto[] PathRequests { get; init; }
+}
+
+/// <summary>Запрос пути в очереди (механика 13.7): цель — номер клетки.</summary>
+public sealed class PathRequestDto
+{
+    public required long Seq { get; init; }
+    public required int Resident { get; init; }
+    public required int To { get; init; }
+    public required bool Free { get; init; }
+    /// <summary>Постройка, к входу которой путь (по полю); 0 — цель клетка.</summary>
+    public required int Building { get; init; }
 }
 
 public sealed class SettingsDto
@@ -191,6 +204,14 @@ public sealed class ResidentDto
     public required int Training { get; init; }
     public required string? Service { get; init; }
     public required string[] Gear { get; init; }
+    /// <summary>Путь — номера клеток по порядку; PathAt — следующая; Progress — тысячные тика к шагу в неё.</summary>
+    public required int[] Path { get; init; }
+    public required int PathAt { get; init; }
+    public required long Progress { get; init; }
+    public required int Target { get; init; }
+    public required int TargetBuilding { get; init; }
+    public required bool Free { get; init; }
+    public required long PathSeq { get; init; }
 }
 
 /// <summary>Учёт для амбарной книги: в файле есть, в хэш не входит.</summary>

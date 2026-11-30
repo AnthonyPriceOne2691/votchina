@@ -220,16 +220,20 @@ public static class BalanceLoader
             if (value is null) errors.Add(new(name + ".json", "$", null, "пустой файл"));
             // Пометки «не пусто» у элементов списка System.Text.Json не сверяет: [null] проходил в данные и ронял проверки
             // дальше (stand/laws.json, accepted.json, balance/goods.json; проверка 30.11). Пустой элемент — ошибка схемы.
-            else if (NullInList(JsonDocument.Parse(text).RootElement, "$") is { } at)
+            else
             {
-                errors.Add(new(name + ".json", at, null, "пустой элемент списка (null)"));
-                return null;
-            }
-            // и значения словарей: «"bread": null» в start.json проходил в данные (вторая проверка ядра 30.11)
-            else if (LoadChecks.NullInMap(value, "$") is { } empty)
-            {
-                errors.Add(new(name + ".json", empty, null, "пустое значение (null) — нужно число или убрать строку"));
-                return null;
+                using var doc = JsonDocument.Parse(text);
+                if (NullInList(doc.RootElement, "$") is { } at)
+                {
+                    errors.Add(new(name + ".json", at, null, "пустой элемент списка (null)"));
+                    return null;
+                }
+                // и значения словарей: «"bread": null» в start.json проходил в данные (вторая проверка ядра 30.11)
+                if (LoadChecks.NullInMap(value, "$") is { } empty)
+                {
+                    errors.Add(new(name + ".json", empty, null, "пустое значение (null) — нужно число или убрать строку"));
+                    return null;
+                }
             }
             return value;
         }

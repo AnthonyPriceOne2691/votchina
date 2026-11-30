@@ -661,4 +661,5 @@ def main():
         raise SystemExit("проверка: мимо — " + json.dumps({n: short[n] for n in bad}, ensure_ascii=False))
 
 
-main()
+if __name__ == "__main__":        # blender -P запускает как главный; импорт (другие сборки) берёт только помощники
+    main()

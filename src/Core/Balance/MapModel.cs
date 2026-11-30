@@ -60,6 +60,11 @@ public sealed class HonestSection : Section
     /// <summary>Сплошного леса для дичи не меньше (лес у охотничьей избы).</summary>
     [Whole]
     public required P GameForestCells { get; init; }
+    /// <summary>
+    /// Место под город (3.5): клеток-углов, от которых встала бы изба 2×2, не меньше. Поле необязательное:
+    /// пока его нет в map.json, строки честности «место под город» нет и карта строится как прежде.
+    /// </summary>
+    public P? BuildCells { get; init; }
 }
 
 public sealed class NatureSection : Section

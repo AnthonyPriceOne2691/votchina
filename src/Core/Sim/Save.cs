@@ -79,6 +79,7 @@ internal static partial class SaveIO
         SaveFile file;
         try { file = JsonSerializer.Deserialize<SaveFile>(json, SaveOptions) ?? throw new SaveException("пустое сохранение"); }
         catch (JsonException e) { throw new SaveException($"сохранение испорчено: {BalanceLoader.Translate(e.Message)} (путь {e.Path})"); }
+        SaveNulls.Check(file);
         if (file.Head.Tables != b.Fingerprint && !otherTables)
             throw new SaveException($"сохранение сделано на других таблицах баланса ({file.Head.Tables}, сейчас {b.Fingerprint})");
         Game g;
@@ -133,7 +134,9 @@ internal static partial class SaveIO
         {
             Id = r.Id, Settlement = r.Settlement, Role = r.Role, House = r.House, X = r.X, Y = r.Y,
             Training = r.Training, Service = r.Service, Gear = [.. r.Gear],
+            Path = [.. r.Path], PathAt = r.PathAt, Progress = r.Progress, Target = r.Target, TargetBuilding = r.TargetBuilding, Free = r.Free, PathSeq = r.PathSeq,
         })],
+        PathRequests = [.. g.W.PathRequests.Select(q => new PathRequestDto { Seq = q.Seq, Resident = q.Resident, To = q.To, Free = q.Free, Building = q.Building })],
     };
 
     static Dictionary<string, Fx> StockToDto(Game g, Inventory inv)

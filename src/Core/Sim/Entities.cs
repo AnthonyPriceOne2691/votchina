@@ -63,6 +63,20 @@ public sealed class Resident
     public string? Service { get; set; }
     /// <summary>Снаряжение — ключи товаров с признаком «снаряжение» (этап 6), пока пусто.</summary>
     public List<string> Gear { get; } = [];
+    /// <summary>Путь: клетки по порядку до цели, без своей; пусто — стоит.</summary>
+    public List<int> Path { get; } = [];
+    /// <summary>Номер клетки пути, в которую шагает.</summary>
+    public int PathAt { get; internal set; }
+    /// <summary>Тысячные тика, накопленные к шагу в следующую клетку.</summary>
+    public long Progress { get; internal set; }
+    /// <summary>Клетка цели последнего запроса пути; −1 — не посылали.</summary>
+    public int Target { get; internal set; } = -1;
+    /// <summary>Постройка, к входу которой идёт; 0 — цель клетка.</summary>
+    public int TargetBuilding { get; internal set; }
+    /// <summary>Путь без ×offnet (воин, бегущий, зверь).</summary>
+    public bool Free { get; internal set; }
+    /// <summary>Номер последнего запроса пути: старые запросы в очереди пропускаются.</summary>
+    public long PathSeq { get; internal set; }
 }
 
 /// <summary>Запас места (амбар, позже изба, мастерская, ноша): по товару в порядке goods.json, в тысячных.</summary>

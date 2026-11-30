@@ -78,24 +78,30 @@ public static class ChainChecks
             snk.Add(new(g.Id, Stages.Later(g.Stage, war), "снаряжение воинов"));
     }
 
+    /// <summary>
+    /// Торг с гостями. Гости продают и покупают товар с позднейшего из двух этапов — ступени торга и самого товара
+    /// (заявка геймдизайнера 30.11, своё): оружие и броня в списке ступени этапа 4 приходят с этапа 6, к воинам, а не
+    /// «копятся без пользы» два этапа. Так — у всех потоков гостей, как уже было у излишков еды.
+    /// </summary>
     static void TradeFlows(BalanceData b, List<Flow> src, List<Flow> snk)
     {
         string tradeStage = b.Trade.GuestsBuy.Stage;
+        string With(string stage, string good) => Stages.Later(stage, b.Good(good)?.Stage ?? stage);
         foreach (var lv in b.Trade.Levels)
         {
             string ls = lv.Stage ?? b.Building(lv.Building)?.Stage ?? tradeStage;
-            foreach (string g in lv.Sells) src.Add(new(g, ls, $"гости ({b.Building(lv.Building)?.Name})", Trade: true));
+            foreach (string g in lv.Sells) src.Add(new(g, With(ls, g), $"гости ({b.Building(lv.Building)?.Name})", Trade: true));
         }
-        foreach (string g in b.Trade.Always.Goods) src.Add(new(g, b.Trade.Always.Stage, "гости, всегда", Trade: true));
+        foreach (string g in b.Trade.Always.Goods) src.Add(new(g, With(b.Trade.Always.Stage, g), "гости, всегда", Trade: true));
         if (b.Trade.Veg.SellsMissing)
             foreach (string g in Seasons.All.SelectMany(s => b.Seasons.GardenSet[s]).Distinct())
-                src.Add(new(g, b.Trade.Veg.Stage, "гости: овощи не из набора", Trade: true));
-        foreach (string g in b.Trade.GuestsBuy.Goods) snk.Add(new(g, tradeStage, "продажа гостям", Trade: true));
+                src.Add(new(g, With(b.Trade.Veg.Stage, g), "гости: овощи не из набора", Trade: true));
+        foreach (string g in b.Trade.GuestsBuy.Goods) snk.Add(new(g, With(tradeStage, g), "продажа гостям", Trade: true));
         if (b.Trade.GuestsBuy.FoodSurplus)
             foreach (var g in b.AllGoods.Where(g => g.Nutrition is not null))
-                snk.Add(new(g.Id, Stages.Later(g.Stage, tradeStage), "продажа гостям (излишки еды)", Trade: true));
+                snk.Add(new(g.Id, With(tradeStage, g.Id), "продажа гостям (излишки еды)", Trade: true));
         // деньги: гости платят серебром, клады дают серебро
-        src.Add(new("silver", tradeStage, "гости платят серебром", Trade: true));
+        src.Add(new("silver", With(tradeStage, "silver"), "гости платят серебром", Trade: true));
         src.Add(new("silver", b.Money.Treasure.Stage, "клады"));
     }
 

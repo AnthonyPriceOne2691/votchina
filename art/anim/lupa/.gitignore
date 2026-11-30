@@ -1,0 +1,3 @@
+# Копии моделей (их кладёт lupa.sh prep из art/out и art/anim/out — сами GLB в git не идут) и кэш Godot
+assets/
+.godot/

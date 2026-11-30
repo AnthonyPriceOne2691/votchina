@@ -17,6 +17,9 @@ public partial class Ground : Node3D
     public MapData Map { get; init; } = null!;
     public int Seed { get; init; } = 1;
 
+    /// <summary>Подсадка height: вся земля на 0,3 м выше — самопроверка «окно = ядро» обязана поймать.</summary>
+    public bool FaultHeight { get; init; }
+
     /// <summary>Сторона карты, м.</summary>
     public float Size => side;
 
@@ -64,7 +67,7 @@ public partial class Ground : Node3D
         var h = new float[w * w];
         for (int gz = 0; gz <= side; gz++)
             for (int gx = 0; gx <= side; gx++)
-                h[gz * w + gx] = shape.MapHeight(gx, gz);
+                h[gz * w + gx] = shape.MapHeight(gx, gz) + (FaultHeight ? 0.3f : 0f);
         SealEdges(h);
         return h;
     }
@@ -135,7 +138,9 @@ public partial class Ground : Node3D
             {
                 float x = x0 + i * stride, z = z0 + j * stride;
                 float y = HeightAt(x, z);
-                var normal = new Vector3(HeightAt(x - stride, z) - HeightAt(x + stride, z), 2f * stride, HeightAt(x, z - stride) - HeightAt(x, z + stride)).Normalized();
+                // На краю карты нормаль — по шагу каймы у обоих кусков: свет по шву один (у сетки 1 м и каймы расходился до 11°).
+                int d = x == 0f || z == 0f || x == side || z == side ? step : stride;
+                var normal = new Vector3(HeightAt(x - d, z) - HeightAt(x + d, z), 2f * d, HeightAt(x, z - d) - HeightAt(x, z + d)).Normalized();
                 int k = j * w + i;
                 verts[k] = new Vector3(x, y, z);
                 normals[k] = normal;

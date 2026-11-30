@@ -1,0 +1,217 @@
+using Votchina.Core;
+using Votchina.Core.Balance;
+using Votchina.Core.Maps;
+using Votchina.Core.Sim;
+
+namespace Votchina.Tests;
+
+/// <summary>
+/// Место под город (механика 3.5): клетки-углы, от которых встала бы изба 2×2, и просторная перестройка генератора.
+/// Поле honest.build_cells необязательное — норму ставим патчем таблиц (<see cref="MapHonestyTests.Norms"/>), файлы не трогаем.
+/// </summary>
+public static class MapTownTests
+{
+    const int Size = 64, S = 32, Norm = 800;
+    const string Rebuilt = "место под город:";
+
+    static BalanceData Data => MapTests.Data;
+    static int R => Data.Map.Honest.Radius.Value.Whole32;
+    static int SlopeCm => (Data.Buildings.Construction.SlopeMax.Value * 100L).Whole32;
+
+    /// <summary>Луг 64×64 на одной высоте, старт в середине: круг честности целиком на карте.</summary>
+    static MapData Flat()
+    {
+        var m = new MapData(Size) { StartX = S, StartY = S };
+        Array.Fill(m.Height, (short)100);
+        return m;
+    }
+
+    static long Town(MapData m, BalanceData b) => Honesty.Check(m, b).Line(Honesty.Town).Have;
+
+    /// <summary>Вода квадратом 5×5 с серединой (cx, cy): кольцом (середина 3×3 — луг) или сплошь; в кольце можно оставить проход.</summary>
+    static MapData Pond(int cx, int cy, bool ring, bool gap)
+    {
+        var m = Flat();
+        for (int dy = -2; dy <= 2; dy++)
+            for (int dx = -2; dx <= 2; dx++)
+            {
+                bool edge = Math.Max(Math.Abs(dx), Math.Abs(dy)) == 2;
+                if ((ring && !edge) || (gap && dx == 2 && dy == 0)) continue;
+                m.LandLayer[m.Index(cx + dx, cy + dy)] = (byte)Land.Water;
+            }
+        return m;
+    }
+
+    [Probe("карта: честность")]
+    [Test("3.5")]
+    public static void Town_counts_corners_of_a_2x2_house_on_reachable_flat_buildable_land()
+    {
+        var b = MapHonestyTests.Norms(("build_cells", Norm));
+        int r = R, slope = SlopeCm, lattice = 0;
+        Assert.True(S + r + 1 < Size, "круг честности и клетка за ним — на карте");
+        for (int dy = -r; dy <= r; dy++)
+            for (int dx = -r; dx <= r; dx++)
+                if (dx * dx + dy * dy <= r * r) lattice++;
+        Assert.Equal((long)lattice, Town(Flat(), b), "ровный луг: угол избы — каждая клетка круга, изба — вправо и вниз от него");
+        int p = S + 3;
+        (string What, Action<MapData> Put, int Change)[] cases =
+        [
+            ($"перепад ровно {slope} см", m => m.Height[m.Index(p, p)] += (short)slope, 0),
+            ($"перепад {slope + 1} см", m => m.Height[m.Index(p, p)] += (short)(slope + 1), -4),
+            ("камень", m => m.LandLayer[m.Index(p, p)] = (byte)Land.Stone, -4),
+            ("болото", m => m.LandLayer[m.Index(p, p)] = (byte)Land.Bog, -4),
+            ("вода", m => m.LandLayer[m.Index(p, p)] = (byte)Land.Water, -4),
+            ("дерево — его срубят", m => { m.LandLayer[m.Index(p, p)] = (byte)Land.Forest; m.TreeLayer[m.Index(p, p)] = (byte)TreeKind.Spruce; }, 0),
+            ("пашня и песок — под стройку", m => { m.LandLayer[m.Index(p, p)] = (byte)Land.Arable; m.LandLayer[m.Index(p + 1, p)] = (byte)Land.Sand; }, 0),
+            // клетка за радиусом — в избах трёх углов круга: (r−1, 0), (r, 0), (r−1, 1)
+            ($"камень на √{r * r + 1}", m => m.LandLayer[m.Index(S + r, S + 1)] = (byte)Land.Stone, -3),
+            // а здесь — только в избе угла (r, 0)
+            ($"камень на √{(r + 1) * (r + 1)}", m => m.LandLayer[m.Index(S + r + 1, S)] = (byte)Land.Stone, -1),
+        ];
+        foreach (var (what, put, change) in cases)
+        {
+            var m = Flat();
+            put(m);
+            Assert.Equal((long)(lattice + change), Town(m, b), $"клеток-углов, когда {what}");
+        }
+        // поляна 3×3 за кольцом воды недостижима: её углы не в счёт; проход в кольце — и в избу 2×2 на поляне можно дойти
+        long closed = Town(Pond(S - 10, S, ring: true, gap: false), b);
+        Assert.Equal(Town(Pond(S - 10, S, ring: false, gap: false), b), closed, "поляна за водой — как сама вода");
+        Assert.Equal(closed + 4, Town(Pond(S - 10, S, ring: true, gap: true), b), "через проход поляна 3×3 даёт 4 угла избы");
+        // граница нормы
+        var at = Honesty.Check(Flat(), MapHonestyTests.Norms(("build_cells", lattice))).Line(Honesty.Town);
+        Assert.True(at.Ok && at.Have == at.Need, $"ровно на норме — проходит: {at.Have} из {at.Need}");
+        var above = Honesty.Check(Flat(), MapHonestyTests.Norms(("build_cells", lattice + 1))).Line(Honesty.Town);
+        Assert.Equal(above.Need - 1, above.Have, "на угол меньше нормы");
+        Assert.False(above.Ok, "на угол меньше нормы проходит");
+    }
+
+    [Test("3.5")]
+    public static void No_town_line_without_the_field()
+    {
+        var without = MapHonestyTests.Norms(("build_cells", null));
+        Assert.True(Honesty.Check(Flat(), without).Lines.All(l => l.What != Honesty.Town), "поля honest.build_cells нет — строки «место под город» нет");
+        var with = Honesty.Check(Flat(), MapHonestyTests.Norms(("build_cells", Norm))).Line(Honesty.Town);
+        Assert.Equal((long)Norm, with.Need, "поле есть — строка с нормой из таблиц");
+    }
+
+    [Test("3.5")]
+    public static void Maps_with_the_town_norm_are_honest_and_rebuilt_roomy_only_when_short()
+    {
+        var with = MapHonestyTests.Norms(("build_cells", Norm));
+        var without = MapHonestyTests.Norms(("build_cells", null));
+        int maps = 0, first = 0, roomy = 0, same = 0;
+        var misses = new List<string>();
+        foreach (int size in MapTests.Sizes(Data))
+            for (ulong seed = 1; seed <= 20; seed++)
+            {
+                var (m, report) = MapGen.Generate(with, seed, size, MapTests.North);
+                string at = $"карта {size}, зерно {seed}";
+                var h = Honesty.Check(m, with);
+                maps++;
+                if (!report.Honest || !h.Ok) misses.Add($"{at}: {h.Misses}");
+                if (report.Attempts == 1) first++;
+                if (report.Repairs.Any(x => x.StartsWith(Rebuilt, StringComparison.Ordinal)))
+                {
+                    roomy++;
+                    RoomyRules(m, report, at);
+                }
+                else if (report.Attempts == 1)
+                {
+                    // места хватило с первого раза — карта побайтно та же, что без поля
+                    Assert.Equal("", MapTests.Diff(MapGen.Generate(without, seed, size, MapTests.North).Map, m), at + ": расходится слой");
+                    same++;
+                }
+            }
+        Assert.True(misses.Count == 0, "нечестные карты: " + string.Join("; ", misses));
+        Assert.True(first * 100 >= maps * 95, $"с первой попытки честны {first} карт из {maps}, нужно не меньше 95 %");
+        Assert.True(roomy * 2 >= maps && same > 0, $"перестроено просторно {roomy}, как было {same} из {maps} — проверке есть что проверять");
+    }
+
+    /// <summary>
+    /// Просторная карта: русло в 9–10 клетках от старта (правило 6–10), в круге честности (с клеткой запаса)
+    /// озёра и болото не подходят к достижимой суше, отодвинутый холм — вершиной дальше R + 10 клеток от старта.
+    /// </summary>
+    static void RoomyRules(MapData m, MapReport report, string at)
+    {
+        int n = m.Size, room = R + 1, nearest = int.MaxValue;
+        var reach = Reach(m);
+        for (int i = 0; i < m.Cells; i++)
+        {
+            int d2 = MapData.Dist2(i % n, i / n, m.StartX, m.StartY);
+            if (m.WaterAt(i % n, i / n) is { River: true }) nearest = Math.Min(nearest, d2);
+            bool lakeOrBog = m.LandLayer[i] == (byte)Land.Bog || m.WaterAt(i % n, i / n) is { River: false };
+            if (!lakeOrBog || d2 > room * room) continue;
+            for (int k = 0; k < 4; k++)
+            {
+                int x = i % n + (k == 0 ? 1 : k == 1 ? -1 : 0), y = i / n + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                Assert.False(m.In(x, y) && reach[m.Index(x, y)], $"{at}: просторно, а у достижимой суши в круге — {(Land)m.LandLayer[i]} в ({i % n}, {i / n})");
+            }
+        }
+        Assert.True(nearest is >= 81 and <= 100, $"{at}: просторно русло в 9–10 клетках от старта, а ближе всего √{nearest}");
+        if (!report.Repairs.Contains("просторно: холм отодвинут дальше по реке")) return;
+        int far = HillFromStart2(m);
+        Assert.True(far > (R + 10) * (R + 10), $"{at}: холм отодвинут, а вершина в √{far} от старта");
+    }
+
+    /// <summary>Квадрат расстояния от старта до середины ровной вершины холма (вся суша на самой большой высоте).</summary>
+    static int HillFromStart2(MapData m)
+    {
+        int top = int.MinValue;
+        for (int i = 0; i < m.Cells; i++)
+            if (m.LandLayer[i] != (byte)Land.Water) top = Math.Max(top, m.Height[i]);
+        long cx = 0, cy = 0, flat = 0;
+        for (int i = 0; i < m.Cells; i++)
+            if (m.Height[i] == top) { cx += i % m.Size; cy += i / m.Size; flat++; }
+        return MapData.Dist2((int)(cx / flat), (int)(cy / flat), m.StartX, m.StartY);
+    }
+
+    [Test("3.5")]
+    public static void Roomy_hill_that_does_not_fit_farther_stands_as_far_as_it_fits()
+    {
+        // на карте 64 холм за кругом места под город почти не влезает — тогда он как можно дальше по реке, но не ближе обычного.
+        // Замер 30.11 на зёрнах 1–60: так вершина не ближе 27 клеток от старта у 28 карт из 37, без этого (запасной поиск) — у 16.
+        var with = MapHonestyTests.Norms(("build_cells", Norm));
+        int closer = 0, far = 0;
+        for (ulong seed = 1; seed <= 60; seed++)
+        {
+            var (m, report) = MapGen.Generate(with, seed, 64, MapTests.North);
+            if (!report.Repairs.Contains("просторно: дальше по реке холм не влез — стоит ближе, как обычно")) continue;
+            closer++;
+            if (HillFromStart2(m) >= 27 * 27) far++;
+        }
+        Assert.True(closer >= 20, $"дальше по реке холм не влез на {closer} картах 64 из 60 — проверке есть что проверять");
+        Assert.True(far * 100 >= closer * 60, $"вершина не ближе 27 клеток от старта у {far} карт из {closer}, нужно не меньше 60 %");
+    }
+
+    /// <summary>Достижимая суша: заливка от старта по 4 соседям мимо воды и болота.</summary>
+    static bool[] Reach(MapData m)
+    {
+        var reach = new bool[m.Cells];
+        var queue = new Queue<int>();
+        reach[m.Index(m.StartX, m.StartY)] = true;
+        queue.Enqueue(m.Index(m.StartX, m.StartY));
+        while (queue.Count > 0)
+        {
+            int i = queue.Dequeue(), x = i % m.Size, y = i / m.Size;
+            foreach (var (ax, ay) in new[] { (x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1) })
+            {
+                if (!m.In(ax, ay) || reach[m.Index(ax, ay)] || !m.Walkable(ax, ay)) continue;
+                reach[m.Index(ax, ay)] = true;
+                queue.Enqueue(m.Index(ax, ay));
+            }
+        }
+        return reach;
+    }
+
+    [Probe("партия: нечестная карта")]
+    [Test("3.5")]
+    public static void Game_does_not_start_without_room_for_a_town()
+    {
+        // в круге радиусом 20 клеток углов всего 1257: на 5000 места нет ни в одной попытке, и просторно тоже
+        var greedy = MapHonestyTests.Norms(("build_cells", 5000));
+        var e = Assert.Throws<DishonestMapException>(() => Game.New(greedy, new Settings(1, 64, Season.Summer)), "места под город нет");
+        Assert.Contains(Honesty.Town, e.Message, "в ошибке — строка, что не сошлась");
+        Assert.True(e.Report.Repairs.Any(x => x.StartsWith(Rebuilt, StringComparison.Ordinal)), "до новой попытки карту перестраивали просторнее");
+    }
+}

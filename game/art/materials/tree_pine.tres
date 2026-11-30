@@ -1,0 +1,29 @@
+[gd_resource type="ShaderMaterial" load_steps=4 format=3]
+
+[ext_resource type="Shader" path="res://art/shaders/tree_wind.gdshader" id="1_shader"]
+[ext_resource type="Texture2D" path="res://art/models/tex/bark_col.png" id="2_col"]
+[ext_resource type="Texture2D" path="res://art/models/tex/bark_nrm.png" id="3_nrm"]
+
+[resource]
+resource_name = "tree_pine"
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/albedo_tex = ExtResource("2_col")
+shader_parameter/normal_tex = ExtResource("3_nrm")
+shader_parameter/normal_depth = 1.0
+shader_parameter/sway_m = 0.30
+shader_parameter/sway_hz = 0.22
+shader_parameter/sway_share = 0.55
+shader_parameter/branch_m = 0.020
+shader_parameter/branch_hz = 0.6
+shader_parameter/flutter_m = 0.004
+shader_parameter/flutter_hz = 3.0
+shader_parameter/shimmer = 0.02
+shader_parameter/backlight = 0.15
+shader_parameter/shimmer_far_m = 50.0
+shader_parameter/gust_size_m = 36.0
+shader_parameter/gust_share = 0.6
+shader_parameter/roughness_leaf = 0.82
+shader_parameter/roughness_bark = 0.92
+shader_parameter/specular_val = 0.35
+shader_parameter/snow = 0.0

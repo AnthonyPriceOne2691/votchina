@@ -98,7 +98,7 @@ public static class PlayCommand
     static int Lines(Game g, TextReader input, TextWriter output)
     {
         int n = 0;
-        for (string? line; (line = input.ReadLine()) is not null;)
+        for (string? line; (line = ReadLine(input)) is not null;)
         {
             n++;
             string text = line.Trim();
@@ -122,6 +122,23 @@ public static class PlayCommand
         }
         output.WriteLine($"хэш: {g.Hash()}");
         return 0;
+    }
+
+    /// <summary>
+    /// Строка входа — до \n; \r в конце срезается (CRLF). TextReader.ReadLine режет и по одиночному \r — одна строка
+    /// агента давала два ответа (проверка 30.11).
+    /// </summary>
+    static string? ReadLine(TextReader input)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (int c; (c = input.Read()) != -1;)
+        {
+            if (c == '\n') return Cut(sb);
+            sb.Append((char)c);
+        }
+        return sb.Length > 0 ? Cut(sb) : null;
+
+        static string Cut(System.Text.StringBuilder sb) => sb.Length > 0 && sb[^1] == '\r' ? sb.ToString(0, sb.Length - 1) : sb.ToString();
     }
 
     /// <summary>Строка без команды: заметка или пустая.</summary>

@@ -49,4 +49,39 @@ public static class ThresholdStatusTests
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
+
+    [Test("проверка 30.11: строка отпечатков доходит до сводки ./stand.sh check; пустая — «не сверялись»")]
+    public static void Digest_carries_the_thresholds_line()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "votchina сводка " + Guid.NewGuid().ToString("N"));
+        try
+        {
+            void Copy(string rel)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(root, rel))!);
+                File.Copy(Path.Combine(Repo.Root, rel), Path.Combine(root, rel));
+            }
+            foreach (string f in Directory.GetFiles(Path.Combine(Repo.Root, "balance"), "*.json")) Copy(Path.GetRelativePath(Repo.Root, f));
+            foreach (string f in Directory.GetFiles(Path.Combine(Repo.Root, "stand"), "*.json")) Copy(Path.GetRelativePath(Repo.Root, f));
+            foreach (string f in Directory.GetFiles(Path.Combine(Repo.Root, "stand", "judge", "decisions"), "*.md")) Copy(Path.GetRelativePath(Repo.Root, f));
+            foreach (string f in Thresholds.Files.Where(f => !File.Exists(Path.Combine(root, f)))) Copy(f);
+            Copy("stand/judge/thresholds.lock.json");
+
+            string Second()
+            {
+                using var o = new StringWriter();
+                Layer0Command.Run(root, quiet: true, o);
+                return o.ToString().Split('\n')[1].TrimEnd();
+            }
+            Assert.True(Second().StartsWith("пороги не менялись с решения судьи", StringComparison.Ordinal), "копия как есть: " + Second());
+            File.AppendAllText(Path.Combine(root, "stand", "checks.json"), "\n");
+            Assert.Contains("ПОРОГИ МЕНЯЛИСЬ без решения судьи", Second(), "правка порога в копии — вторая строка сводки");
+            Assert.Contains("stand/checks.json", Second(), "с именем файла");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+        Assert.Equal("пороги: не сверялись", Report.Digest(Layer0.Run(Repo.Root)).Split('\n')[1].TrimEnd(), "без строки отпечатков — так и сказано, а не молчание");
+    }
 }

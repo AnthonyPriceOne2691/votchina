@@ -57,6 +57,11 @@ public partial class Main : Node3D
             GetTree().Quit(SnapCompare.Run(launch.CompareA, launch.CompareB));
             return;
         }
+        if (launch.Sweep > 0)
+        {
+            GetTree().Quit(Sweep(launch.Sweep));
+            return;
+        }
         Build();
     }
 
@@ -85,6 +90,13 @@ public partial class Main : Node3D
         };
         AddChild(clock);
         wind = AddWind();
+        var smoke = new Smoke
+        {
+            Name = "Smoke", Wind = wind, Clock = clock, Frozen = launch.Snap is not null || launch.CheckFrames > 0,
+        };
+        foreach (var source in scene.Smoke)
+            smoke.Add(source);
+        AddChild(smoke);
         RenderModes.Apply(GetViewport(), launch.Aa);
         AddChild(new ViewPanel
         {
@@ -96,10 +108,13 @@ public partial class Main : Node3D
             StartOpen = launch.Panel,
         });
         AddMode(scene, rig, clock);
+        if (launch.CheckFrames > 0)
+            CheckScene(scene);
         ShowNotice(CoreGame.Notice(scene.Party));
         var w = scene.Party.Game.W;
         GD.Print($"Вотчина: окно готово; карта {w.Map.Size}×{w.Map.Size} клеток, зерно {w.Settings.Seed}; " +
-            $"свет — {scene.LookPath}, построек старта {w.Buildings.Count}, изб {scene.Houses.Count}, модель избы — {(scene.IzbaPath.Length > 0 ? scene.IzbaPath : "нет")}");
+            $"свет — {scene.LookPath}, построек старта {w.Buildings.Count}, изб {scene.Houses.Count}, модель избы — {(scene.IzbaPath.Length > 0 ? scene.IzbaPath : "нет")}, " +
+            $"источников дыма {scene.Smoke.Count}");
     }
 
     /// <summary>Мир сцены: партия ядра по зерну, земля по её карте, свет, избы старта и (для замеров) деревня.</summary>
@@ -107,7 +122,12 @@ public partial class Main : Node3D
     {
         var party = CoreGame.New(launch.Seed, launch.MapCells, launch.Fault == "dishonest" ? launch.Seed : null);
         var game = party.Game;
-        var ground = new Ground { Name = "Ground", Map = game.W.Map, Seed = (int)(game.W.Settings.Seed % int.MaxValue) };
+        StartBuildings.Fault = launch.Fault ?? "";
+        Wind.FaultFrom = launch.Fault == "from";
+        var ground = new Ground
+        {
+            Name = "Ground", Map = game.W.Map, Seed = (int)(game.W.Settings.Seed % int.MaxValue), FaultHeight = launch.Fault == "height",
+        };
         AddChild(ground);
 
         string lookPath = Looks.First(p => ResourceLoader.Exists(p));
@@ -124,7 +144,7 @@ public partial class Main : Node3D
 
         int village = TestVillage.Build(this, site, launch.Village, ground.HeightAt,
             (x, z) => ground.HeightAt(x, z) > 0.2f && placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f));
-        return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village);
+        return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village, placed);
     }
 
     /// <summary>Что делает окно: замер, снимок или игра (с самопроверкой камеры по ключу).</summary>
@@ -197,8 +217,46 @@ public partial class Main : Node3D
             rect.SetAnchorsPreset(Control.LayoutPreset.FullRect);
             layer.AddChild(rect);
             AddChild(layer);
+            w.FreezeAt(new Vector2(37.5f, -12.25f), 42.5, 0.8f);   // все шесть параметров — не по умолчанию
         }
         return w;
+    }
+
+    /// <summary>Самопроверка «окно = ядро» на картах зёрен 1…count: земля и постройки каждой — во временном узле, потом прочь.</summary>
+    int Sweep(int count)
+    {
+        int failed = 0;
+        for (ulong seed = 1; seed <= (ulong)count; seed++)
+        {
+            var party = CoreGame.New(seed, launch.MapCells);
+            var holder = new Node3D { Name = "Sweep" };
+            AddChild(holder);
+            var ground = new Ground { Name = "Ground", Map = party.Game.W.Map, Seed = (int)seed };
+            holder.AddChild(ground);
+            var placed = StartBuildings.Place(holder, party.Game, ground.HeightAt);
+            var bad = SceneCheck.Run(party.Game, ground, placed);
+            if (bad.Count > 0)
+            {
+                failed++;
+                GD.PrintErr($"зерно {seed}: окно ≠ ядро — {string.Join("; ", bad)}");
+            }
+            holder.Free();
+        }
+        GD.Print($"окно = ядро на {count} картах: мимо {failed}");
+        return failed > 0 ? 1 : 0;
+    }
+
+    /// <summary>Самопроверка «окно = ядро» (SceneCheck) в каждой проверке: мимо — окно закрывается с ошибкой.</summary>
+    void CheckScene(Scenery scene)
+    {
+        var bad = SceneCheck.Run(scene.Party.Game, scene.Ground, scene.Placed);
+        if (bad.Count > 0)
+        {
+            GD.PushError("окно ≠ ядро: " + string.Join("; ", bad));
+            GetTree().Quit(1);
+            return;
+        }
+        GD.Print("окно = ядро: постройки, углы, высоты и ветер — как у ядра");
     }
 
     /// <summary>Надпись игроку сверху на десять секунд (нечестное зерно и другое, что окно должно сказать сразу).</summary>
@@ -264,4 +322,8 @@ public partial class Main : Node3D
 
 /// <summary>Что построено на сцене: партия ядра, земля, свет, избы старта; Site — первая изба (точка камеры).</summary>
 internal sealed record Scenery(
-    NewParty Party, Ground Ground, Node3D Look, string LookPath, string IzbaPath, List<Vector3> Houses, Vector3 Site, int Village);
+    NewParty Party, Ground Ground, Node3D Look, string LookPath, string IzbaPath, List<Vector3> Houses, Vector3 Site, int Village,
+    IReadOnlyList<Placed> Placed)
+{
+    public IReadOnlyList<SmokeSource> Smoke { get; } = Placed.SelectMany(p => p.Smoke).ToList();
+}

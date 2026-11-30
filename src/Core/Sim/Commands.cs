@@ -20,6 +20,10 @@ public abstract record Command
 
     /// <summary>Чит: забрать товар из амбара.</summary>
     public sealed record CheatTake(string Good, Fx Amount) : Command;
+    /// <summary>Чит для тестов и ботов: послать жителя к клетке (x, y); Free — без ×offnet, как воин (механика 13.7).</summary>
+    public sealed record CheatWalk(int Resident, int X, int Y, bool Free = false) : Command;
+    /// <summary>Чит для тестов и ботов: послать жителя к входу постройки (путь — по полю).</summary>
+    public sealed record CheatGo(int Resident, int Building) : Command;
 }
 
 /// <summary>Итог команды: выполнена или отказ. Code — для ботов (не меняется), Text — для человека.</summary>
@@ -45,7 +49,10 @@ public static class CommandText
             ("cancel", 2) => new Command.Cancel(Int(w[1])),
             ("cheat", 4) when w[1] == "give" => new Command.CheatGive(w[2], Amount(w[3])),
             ("cheat", 4) when w[1] == "take" => new Command.CheatTake(w[2], Amount(w[3])),
-            _ => throw new FormatException($"не понимаю команду «{line.Trim()}»: build <постройка> <x см> <y см> [угол 0–359] · cancel <номер> · cheat give|take <товар> <сколько>; wait и @ — строки сценария (файл команд, вход play), а не команды игры"),
+            ("cheat", 5) when w[1] == "walk" => new Command.CheatWalk(Int(w[2]), Int(w[3]), Int(w[4])),
+            ("cheat", 6) when w[1] == "walk" && w[5] == "free" => new Command.CheatWalk(Int(w[2]), Int(w[3]), Int(w[4]), Free: true),
+            ("cheat", 4) when w[1] == "go" => new Command.CheatGo(Int(w[2]), Int(w[3])),
+            _ => throw new FormatException($"не понимаю команду «{line.Trim()}»: build <постройка> <x см> <y см> [угол 0–359] · cancel <номер> · cheat give|take <товар> <сколько> · cheat walk <житель> <x> <y> [free] · cheat go <житель> <постройка>; wait и @ — строки сценария (файл команд, вход play), а не команды игры"),
         };
     }
 
@@ -55,6 +62,8 @@ public static class CommandText
         Command.Cancel x => $"cancel {x.Id}",
         Command.CheatGive x => $"cheat give {x.Good} {x.Amount.ToInvariant()}",
         Command.CheatTake x => $"cheat take {x.Good} {x.Amount.ToInvariant()}",
+        Command.CheatWalk x => x.Free ? $"cheat walk {x.Resident} {x.X} {x.Y} free" : $"cheat walk {x.Resident} {x.X} {x.Y}",
+        Command.CheatGo x => $"cheat go {x.Resident} {x.Building}",
         _ => c.ToString(),
     };
 
@@ -80,6 +89,8 @@ public sealed partial class Game
             Command.Cancel x => Cancel(x),
             Command.CheatGive x => Cheat(x.Settlement, x.Good, x.Amount, give: true),
             Command.CheatTake x => Cheat(x.Settlement, x.Good, x.Amount, give: false),
+            Command.CheatWalk x => CheatWalk(x),
+            Command.CheatGo x => CheatGo(x),
             _ => Outcome.No("unknown_command", $"неизвестная команда {c.GetType().Name}"),
         };
         if (!o.Ok) Emit(new GameEvent("refused", 0, 0, 0, $"{CommandText.Show(c)}: {o.Text}"));
@@ -116,6 +127,7 @@ public sealed partial class Game
         if (place is not null) return place;
         NewId();
         W.Buildings.Add(site);
+        BuildingsChanged();
         Emit(new GameEvent("site_placed", site.Id, site.Entry.X, site.Entry.Y, def.Name));
         return Outcome.Done($"заложена стройка «{def.Name}» №{site.Id}", site.Id);
     }
@@ -127,6 +139,7 @@ public sealed partial class Game
         if (bl.Settlement != c.Settlement) return Outcome.No("not_yours", $"№{c.Id} — постройка чужого поселения");
         if (bl.Built) return Outcome.No("built", $"№{c.Id} уже построена — снос появится на этапе 1");
         W.Buildings.Remove(bl);
+        BuildingsChanged();
         Emit(new GameEvent("site_cancelled", bl.Id, bl.Entry.X, bl.Entry.Y, B.BuildingOrThrow(bl.Type).Name));
         return Outcome.Done($"стройка №{c.Id} снята", bl.Id);
     }
