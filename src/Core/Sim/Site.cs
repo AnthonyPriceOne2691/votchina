@@ -33,7 +33,7 @@ public sealed partial class Game
     Outcome? CheckBounds(MapBuilding nb)
     {
         int gap = Cm(B.Buildings.Construction.Gap);
-        if (nb.Cells.Length == 0 || !nb.Shape.InsideMap(CellCm, W.Map.Size * CellCm, gap / 2))
+        if (nb.Cells.Length == 0 || !nb.Shape.InsideMap(CellCm, W.Map.Size * CellCm, gap / 2, gap / 2))
             return Outcome.No("edge", $"до края карты меньше {B.Buildings.Construction.Gap.Value} м (14.9)");
         return null;
     }
@@ -66,8 +66,8 @@ public sealed partial class Game
     {
         var map = W.Map;
         var (ex, ey) = nb.Entry;
-        if (!map.In(ex, ey) || !map.Walkable(ex, ey) || map.HasTree(ex, ey) || nb.Covers(map.Index(ex, ey))
-            || W.Buildings.Exists(o => o.Covers(map.Index(ex, ey))))
+        // своей клетки вход не получает (Footprint.Entry), чужую — проверяем
+        if (!map.In(ex, ey) || !map.Walkable(ex, ey) || map.HasTree(ex, ey) || W.Buildings.Exists(o => o.Covers(map.Index(ex, ey))))
             return Outcome.No("entry_blocked", $"перед входом ({ex}, {ey}) должна быть суша без постройки и без дерева (14.5)");
         foreach (var o in W.Buildings)
             if (map.In(o.Entry.X, o.Entry.Y) && nb.Covers(map.Index(o.Entry.X, o.Entry.Y)))
@@ -138,19 +138,44 @@ public sealed partial class Game
 
     /// <summary>
     /// До входа новой постройки можно дойти по суше от амбара, и закладка не отрезает вход ни одной другой (14.5).
-    /// Заливка от входа амбара — с новой постройкой на месте. Пока амбара нет (первая постройка старта) — нечего проверять.
+    /// Заливка от входа амбара — с новой постройкой на месте. Амбара нет (первая постройка старта, амбар сгорел) —
+    /// от середины старта (решение судьи 30.11). «По суше» — как у пути (13.7): на зимней карте и по льду.
     /// </summary>
     Outcome? CheckReach(int settlement, MapBuilding nb)
     {
+        bool ice = IceWalkable;
         var barn = W.Buildings.Find(o => o.Settlement == settlement && o.Built && o.Stock is not null);
-        if (barn is null) return null;
-        var seen = Reach.From(W.Map, W.Buildings, barn.Entry, nb.Cells);
+        string from = barn is null ? "от середины старта" : "от амбара";
+        var seen = Reach.From(W.Map, W.Buildings, barn?.Entry ?? StartSeed(nb.Cells, ice), nb.Cells, ice);
         if (!Reach.Has(W.Map, seen, nb.Entry))
-            return Outcome.No("unreachable", "до входа не дойти по суше от амбара");
+            return Outcome.No("unreachable", $"до входа не дойти по суше {from}");
         foreach (var o in W.Buildings)
             if (o.Settlement == settlement && !Reach.Has(W.Map, seen, o.Entry))
-                return Outcome.No("locks_entry", $"закладка отрезала бы «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: к его входу не дойти от амбара");
+                return Outcome.No("locks_entry", $"закладка отрезала бы «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: к его входу не дойти {from}");
         return null;
+    }
+
+    /// <summary>Лёд проходим, если по льду в сезоне партии ходят (seasons.roads.river_ice больше нуля; сезон в партии не меняется).</summary>
+    bool IceWalkable => B.Seasons.Roads.RiverIce[W.Settings.Season].Raw > 0;
+
+    /// <summary>
+    /// Откуда считать путь без амбара: середина старта, а если её заняла постройка или сама закладка — ближайшая к ней
+    /// проходимая свободная клетка (по расстоянию, при равных — по номеру клетки). Такой нет — (−1, −1), не дойти никуда.
+    /// </summary>
+    (int X, int Y) StartSeed(int[] extra, bool ice)
+    {
+        var map = W.Map;
+        var blocked = Reach.Blocked(map, W.Buildings, extra);
+        int best = -1;
+        long bestD = long.MaxValue;
+        for (int i = 0; i < map.Cells; i++)
+        {
+            int x = i % map.Size, y = i / map.Size;
+            if (blocked[i] || !Reach.Passable(map, x, y, ice)) continue;
+            long d = MapData.Dist2(x, y, map.StartX, map.StartY);
+            if (d < bestD) (best, bestD) = (i, d);
+        }
+        return best < 0 ? (-1, -1) : (best % map.Size, best / map.Size);
     }
 
     static string LandCode(Land l) => l switch { Land.Water => "water", Land.Bog => "bog", Land.Stone => "stone", _ => "land" };
