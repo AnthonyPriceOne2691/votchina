@@ -94,4 +94,83 @@ public static class StandScriptTests
         Assert.Equal(130, stopped.Code, "тесты прерваны (Ctrl-C) — их код");
         Assert.Equal("build tests", stopped.Calls, "после прерванных тестов слой 0 не идёт");
     }
+
+    // ---------- ./stand.sh play: exec, копия сборки по pid, уборка мёртвых копий (проверка 30.11) ----------
+
+    const string FakePlayDotnet = """
+        #!/bin/sh
+        case "$1" in
+          build) exit 0 ;;
+          */stand.dll) echo "play $1" >> "$CALLS"; exec sleep "${FAKE_SLEEP:-0}" ;;
+        esac
+        exit 99
+
+        """;
+
+    /// <summary>Временная папка: копия stand.sh, сборка-пустышка, поддельный dotnet и свой TMPDIR.</summary>
+    static void InPlayDir(Action<string, ProcessStartInfo> act)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "votchina play.sh " + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "bin"));
+            Directory.CreateDirectory(Path.Combine(dir, "tmp"));
+            Directory.CreateDirectory(Path.Combine(dir, "artifacts", "bin", "Tools", "release"));
+            File.WriteAllText(Path.Combine(dir, "artifacts", "bin", "Tools", "release", "stand.dll"), "пустышка");
+            File.Copy(Path.Combine(Repo.Root, "stand.sh"), Path.Combine(dir, "stand.sh"));
+            File.WriteAllText(Path.Combine(dir, "bin", "dotnet"), FakePlayDotnet.Replace("\r\n", "\n", StringComparison.Ordinal));
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(Path.Combine(dir, "bin", "dotnet"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.WriteAllText(Path.Combine(dir, "calls.txt"), "");
+            var psi = new ProcessStartInfo("/bin/sh") { WorkingDirectory = dir, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+            psi.ArgumentList.Add(Path.Combine(dir, "stand.sh"));
+            psi.ArgumentList.Add("play");
+            psi.ArgumentList.Add("1");
+            psi.Environment["PATH"] = Path.Combine(dir, "bin") + ":/usr/bin:/bin";
+            psi.Environment["CALLS"] = Path.Combine(dir, "calls.txt");
+            psi.Environment["TMPDIR"] = Path.Combine(dir, "tmp") + "/";
+            act(dir, psi);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    static int Finish(Process p, int ms)
+    {
+        p.StandardInput.Close();
+        _ = p.StandardOutput.ReadToEndAsync();
+        _ = p.StandardError.ReadToEndAsync();
+        Assert.True(p.WaitForExit(ms), "stand.sh play вышел вовремя");
+        return p.ExitCode;
+    }
+
+    [Test("проверка 30.11: play — копия сборки по pid, мёртвые копии убираются следующим запуском")]
+    public static void Play_cleans_dead_copies() => InPlayDir((dir, psi) =>
+    {
+        string[] Copies() => [.. Directory.GetDirectories(Path.Combine(dir, "tmp"), "stand-play.*").Select(Path.GetFileName).OfType<string>().Order(StringComparer.Ordinal)];
+        Directory.CreateDirectory(Path.Combine(dir, "tmp", "stand-play.999999")); // копия мёртвого (kill -9 или упавший cp)
+        int first;
+        using (var p = Process.Start(psi)!) { first = p.Id; Assert.Equal(0, Finish(p, 15_000), "первая партия"); }
+        Assert.Equal($"stand-play.{first}", string.Join(" ", Copies()), "мёртвая копия убрана, своя — по pid (после exec pid тот же)");
+        Assert.Contains($"play {Path.Combine(dir, "tmp")}/stand-play.{first}/stand.dll", File.ReadAllText(Path.Combine(dir, "calls.txt")), "партия шла из копии");
+        int second;
+        using (var p = Process.Start(psi)!) { second = p.Id; Assert.Equal(0, Finish(p, 15_000), "вторая партия"); }
+        Assert.Equal($"stand-play.{second}", string.Join(" ", Copies()), "копия первой партии убрана второй");
+        Assert.False(Directory.Exists(Path.Combine(dir, ".stand.lock")), "замок снят");
+    });
+
+    [Test("проверка 30.11: play — SIGTERM обвязки агента останавливает партию сразу")]
+    public static void Play_stops_on_sigterm() => InPlayDir((dir, psi) =>
+    {
+        psi.Environment["FAKE_SLEEP"] = "30";
+        using var p = Process.Start(psi)!;
+        var sw = Stopwatch.StartNew();
+        while (!File.ReadAllText(Path.Combine(dir, "calls.txt")).Contains("play", StringComparison.Ordinal) && sw.ElapsedMilliseconds < 10_000) Thread.Sleep(20);
+        using (var kill = Process.Start("/bin/kill", ["-TERM", p.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)])!) kill.WaitForExit();
+        sw.Restart();
+        Assert.True(p.WaitForExit(5_000), "SIGTERM — партия встала сразу, а не через 30 с");
+        Assert.Equal(143, p.ExitCode, "код — от SIGTERM (128 + 15), а не 130");
+    });
 }

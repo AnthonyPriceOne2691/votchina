@@ -271,4 +271,67 @@ public static class CoreCommandsTests
             Assert.Contains("- скорость ядра · 30.11.2026 20:00 · проба", owner, "шапка замера с датой");
             Assert.Contains("- small 64×64: 0,25 с", owner, "строки размеров");
         });
+
+    [Test("проверка 30.11: speed — повторов и карт с сутками столько, сколько задано (подмена замера)")]
+    public static void Speed_repeats_and_arguments_reach_the_measure()
+    {
+        var calls = new List<(int Cells, int Maps, int Days)>();
+        using var o = new StringWriter();
+        int code = SpeedCommand.Run(Repo.Root, ["2", "5", "3"], o, TextWriter.Null, null, (b, cells, maps, days, _) =>
+        {
+            calls.Add((cells, maps, days));
+            return new SpeedCommand.Sample(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 10);
+        });
+        Assert.Equal(0, code, o.ToString());
+        Assert.Equal(9, calls.Count, "три размера × три повтора");
+        Assert.True(calls.All(c => c.Maps == 2 && c.Days == 5), "карты 2 и сутки 5 — не переставлены: " + string.Join(", ", calls.Distinct()));
+        Assert.Equal(3, calls.Select(c => c.Cells).Distinct().Count(), "все три размера");
+        Assert.Contains("2 карты × 5 суток на размер, одна нить, лучшее из 3 повторов", o.ToString(), "шапка — как было сделано");
+    }
+
+    [Test("проверка 30.11: speed — порог из строки плана: столбцы этапов и порога не путаются")]
+    public static void Speed_plan_line_columns() => InRoot(
+        root => File.WriteAllText(Path.Combine(root, "docs", "план.md"), "| Проба | Этапы | Порог |\n|---|---|---|\n| Скорость ядра | ЭТАП | ПОРОГ |\n"),
+        root => Assert.Contains("порог плана: ПОРОГ (план, «Скорость ядра», этапы ЭТАП)", Speed(root, "1", "1", "1").Out, "столбцы — по местам"));
+
+    [Test("проверка 30.11: speed — карты и сутки внутри замера не переставлены")]
+    public static void Speed_measure_counts_maps_and_days()
+    {
+        int day = Game.New(B, new Settings(1, B.Map.Size.Small.Value.Whole32, Season.Spring)).Clock.DayTicks;
+        var none = new List<string>();
+        Assert.Equal(2L * 3 * day, SpeedCommand.Measure(B, B.Map.Size.Small.Value.Whole32, 2, 3, none).Ticks, "тиков — карты × сутки × тики суток");
+        InRoot(
+            root =>
+            {
+                string map = Path.Combine(root, "balance", "map.json");
+                var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(map))!;
+                node["honest"]!["trees"]!["v"] = 1_000_000;
+                File.WriteAllText(map, node.ToJsonString());
+            },
+            root =>
+            {
+                var b = BalanceLoader.Load(n => File.ReadAllText(Path.Combine(root, "balance", n + ".json"))).Data!;
+                var three = new List<string>();
+                SpeedCommand.Measure(b, b.Map.Size.Small.Value.Whole32, 3, 1, three);
+                Assert.Equal(3, three.Count, "карт — 3 (зёрна 1…3), а не столько, сколько суток: " + string.Join(" | ", three));
+            });
+    }
+
+    [Test("проверка 30.11: play — последняя строка файла без перевода строки тоже исполнена")]
+    public static void Play_runs_the_last_line_without_newline() => InTemp("wait 1h\ncheat give log 1", file =>
+    {
+        var r = Play(["1", "small", "spring", file]);
+        Assert.Equal(0, r.Code, r.Err);
+        Assert.True(r.Out.Split('\n').Any(l => l.StartsWith("строка 2, тик ", StringComparison.Ordinal) && l.Contains("cheat give log 1 → ок", StringComparison.Ordinal)),
+            "последняя строка без \\n — исполнена: " + r.Out);
+    });
+
+    [Test("проверка 30.11: play — одиночный \\r не режет строку агента на две")]
+    public static void Play_reads_lines_by_newline_only()
+    {
+        var r = Play(["1"], "wait 1h\rcheat give log 1\nwait 1h\r\n");
+        Assert.Equal(0, r.Code, r.Err);
+        Assert.Equal(2, Count(r.Out, PlayCommand.Frame), "две строки агента — два ответа: " + r.Out);
+        Assert.True(r.Out.Split('\n').Any(l => l.StartsWith("строка 2: wait 1h → тик ", StringComparison.Ordinal)), "CRLF в конце срезан — команда исполнена");
+    }
 }

@@ -52,15 +52,26 @@ case "${1:-help}" in
     dotnet artifacts/bin/Tests/release/Votchina.Tests.dll "$@" ;;
   play)
     # Партия может идти часами (агент на стандартном входе): замок — только на сборку и на копию сборки во временную
-    # папку, партия идёт из копии — чужая сборка не подменит dll на ходу (проверка 30.11). Вывод сборки — в stderr,
-    # чтобы в stdout у агента была только партия.
+    # папку, партия идёт из копии — чужая сборка не подменит dll на ходу. exec: SIGTERM обвязки агента идёт прямо
+    # в dotnet, и код выхода — его (проверка 30.11: без exec партию не останавливал обычный kill). Копия —
+    # stand-play.<pid>: после exec pid тот же; копии с мёртвым pid (после выхода, kill -9, упавшего cp) убираются здесь,
+    # под замком. Вывод сборки — в stderr: в stdout у агента только партия. Проверка — StandScriptTests.
     build >&2
-    run=$(mktemp -d "${TMPDIR:-/tmp}/stand-play.XXXXXX")
+    tmp="${TMPDIR:-/tmp}"
+    tmp="${tmp%/}"
+    for old in "$tmp"/stand-play.*; do
+      [ -d "$old" ] || continue
+      pid="${old##*.}"
+      case "$pid" in ''|*[!0-9]*) continue ;; esac
+      kill -0 "$pid" 2>/dev/null || rm -rf "$old"
+    done
+    run="$tmp/stand-play.$$"
+    rm -rf "$run"
+    mkdir "$run"
     cp -R artifacts/bin/Tools/release/. "$run/"
     rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
-    trap 'rm -rf "$run"' EXIT
-    trap 'exit 130' INT TERM
-    dotnet "$run/stand.dll" "$@" ;;
+    trap - EXIT INT TERM
+    exec dotnet "$run/stand.dll" "$@" ;;
   *)
     build
     dotnet artifacts/bin/Tools/release/stand.dll "$@" ;;

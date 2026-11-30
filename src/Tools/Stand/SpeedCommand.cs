@@ -13,16 +13,20 @@ namespace Votchina.Tools.Stand;
 /// (зёрна 1…N) × D суток на каждом размере карты, в одну нить — время и тиков в секунду, лучшее из нескольких повторов
 /// (разброс замера на студии — до двух раз). Это замер, а не суд: время зависит от машины, холодная она или горячая (Air
 /// без вентилятора), поэтому вердикта по времени нет, а порог — строкой из плана. Нечестная карта — «мимо» и код 1:
-/// иначе замер спрятал бы поломку генератора. До замера — разгон полсекунды, не в счёт. Итог — и в reports/latest/speed.txt,
-/// оттуда последняя строка замера попадает в owner.md.
+/// иначе замер спрятал бы поломку генератора. До замера — разгон полсекунды, не в счёт. Итог — и в reports/latest/speed.txt;
+/// последний такой файл целиком идёт в owner.md разделом «Скорость ядра — последний замер».
 /// </summary>
 public static class SpeedCommand
 {
     public const string Usage = "./stand.sh speed [карт] [суток] [повторов] — по умолчанию 50 карт × 30 суток, 3 повтора на каждом размере карты"; // не из таблиц: проба плана «Скорость ядра»
 
-    /// <summary>reportDir — куда положить speed.txt; null — никуда (тесты).</summary>
-    public static int Run(string root, IReadOnlyList<string> args, TextWriter output, TextWriter error, string? reportDir)
+    /// <summary>Замер одного повтора на размере: таблицы, клеток, карт, суток, куда писать нечестные карты.</summary>
+    public delegate Sample Measurer(BalanceData b, int cells, int maps, int days, List<string> dishonest);
+
+    /// <summary>reportDir — куда положить speed.txt; null — никуда (тесты). measure — подмена замера в тестах.</summary>
+    public static int Run(string root, IReadOnlyList<string> args, TextWriter output, TextWriter error, string? reportDir, Measurer? measure = null)
     {
+        measure ??= Measure;
         if (args.Count > 3 || !Positive(args, 0, 50, out int maps) || !Positive(args, 1, 30, out int days) || !Positive(args, 2, 3, out int repeats))
         {
             error.WriteLine(Usage);
@@ -38,7 +42,7 @@ public static class SpeedCommand
         var dishonest = new List<string>();
         foreach (var (name, cells) in CoreArgs.Sizes(b))
         {
-            var best = Best(Enumerable.Range(0, repeats).Select(_ => Measure(b, cells, maps, days, dishonest)));
+            var best = Best(Enumerable.Range(0, repeats).Select(_ => measure(b, cells, maps, days, dishonest)).ToList());
             double perSecond = best.Ticks / Math.Max(best.Run.TotalSeconds, 1e-9);
             sb.Append(CultureInfo.InvariantCulture, $"  {name} {cells}×{cells}: {Ru.Num((best.Gen + best.Run).TotalSeconds, 2)} с — карты {Ru.Num(best.Gen.TotalSeconds, 2)} с, ")
               .Append(CultureInfo.InvariantCulture, $"ход {Ru.Num(best.Run.TotalSeconds, 2)} с; тиков в секунду {Ru.Num(perSecond, 0)}\n");
@@ -59,7 +63,8 @@ public static class SpeedCommand
     /// <summary>Лучший повтор — с наименьшим общим временем: разброс на студии до двух раз, лучший ближе к машине без помех.</summary>
     public static Sample Best(IEnumerable<Sample> samples) => samples.MinBy(m => m.Gen + m.Run);
 
-    static Sample Measure(BalanceData b, int cells, int maps, int days, List<string> dishonest)
+    /// <summary>Настоящий замер: зёрна 1…maps, у каждой карты days суток хода.</summary>
+    public static Sample Measure(BalanceData b, int cells, int maps, int days, List<string> dishonest)
     {
         var gen = new Stopwatch();
         var run = new Stopwatch();
