@@ -16,14 +16,14 @@ public sealed partial class Game
 
     internal int NewIdPeek() => W.NextId;
 
-    /// <summary>Постройка в месте (середина в см, угол): занятые клетки и клетка входа перед дверью — по правилам 14.5.</summary>
+    /// <summary>Постройка в месте (середина в см, угол): занятые клетки и клетка входа у двери — по правилам 14.5.</summary>
     internal MapBuilding MakeBuilding(int id, int settlement, Building def, int cx, int cy, int angle)
     {
         var c = B.Buildings.Construction;
         var shape = new Footprint(cx, cy, angle, def.Size[0], def.Size[1]);
         int[] cells = shape.Cells(W.Map, CellCm);
-        // дверь посередине передней стены; сдвиг (door_offset у постройки) — следом, когда поле примет таблица документа стенда
-        var entry = shape.Entry(CellCm, 0, Cm(c.DoorAhead), Cm(c.DoorStep), cells, W.Map.Size);
+        int door = def.DoorOffset is { } off ? (off * 100L).Whole32 : 0;
+        var entry = shape.Entry(CellCm, door, Cm(c.DoorAhead), Cm(c.DoorStep), cells, W.Map.Size);
         return new MapBuilding { Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Entry = entry };
     }
 

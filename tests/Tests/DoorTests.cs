@@ -7,9 +7,9 @@ using Votchina.Core.Sim;
 namespace Votchina.Tests;
 
 /// <summary>
-/// Полосы зазора и вход у двери (заявка геймдизайнера «сдвиг двери», 30.11; механика 14.5, 14.9). Чисел полос в таблицах ещё нет:
-/// поля завело ядро, числа внесёт геймдизайнер, — поэтому таблицы здесь с патчем: front_margin 3 м, side_margin 1,5 м, без gap.
-/// Изба 2×2 — 6 × 6 м; карта — тестовая 32×32 (<see cref="TestWorld"/>).
+/// Сдвиг двери и полосы зазора (заявка геймдизайнера «сдвиг двери», 30.11; механика 14.5, 14.9). Чисел в таблицах ещё нет:
+/// поля завело ядро, числа внесёт геймдизайнер, — поэтому таблицы здесь с патчем: front_margin 3 м, side_margin 1,5 м,
+/// без gap, у избы door_offset −0,9 м. Изба 2×2 — 6 × 6 м; карта — тестовая 32×32 (<see cref="TestWorld"/>).
 /// </summary>
 public static class DoorTests
 {
@@ -20,23 +20,24 @@ public static class DoorTests
         c.Remove("gap");
         c["front_margin"] = Metres("полоса перед дверью", 3);
         c["side_margin"] = Metres("полоса с боков и сзади", 1.5);
-    });
+    }, door: -0.9);
 
     static JsonObject Metres(string name, double v) => new() { ["name"] = name, ["v"] = v, ["unit"] = "м", ["st"] = "прикидка" };
 
-    /// <summary>Таблицы с правкой раздела construction.</summary>
-    static LoadResult Load(Action<JsonObject> construction) => BalanceLoader.Load(n =>
+    /// <summary>Таблицы с правкой раздела construction и сдвигом двери постройки who (у избы по умолчанию; door null — без поля).</summary>
+    static LoadResult Load(Action<JsonObject> construction, double? door, string who = "house") => BalanceLoader.Load(n =>
     {
         string text = Repo.ReadBalance(n);
         if (n != "buildings") return text;
         var root = JsonNode.Parse(text)!;
         construction(root["construction"]!.AsObject());
+        if (door is { } d) root["buildings"]!.AsArray().First(x => (string?)x!["id"] == who)!["door_offset"] = d;
         return root.ToJsonString();
     });
 
-    static BalanceData Tables(Action<JsonObject> construction)
+    static BalanceData Tables(Action<JsonObject> construction, double? door = null)
     {
-        var r = Load(construction);
+        var r = Load(construction, door);
         return r.Data ?? throw new InvalidOperationException("таблицы с полосами не загрузились: " + string.Join("; ", r.Errors.Select(e => $"{e.Path}: {e.Text}")));
     }
 
@@ -130,6 +131,30 @@ public static class DoorTests
                 Assert.Equal(before, g.Hash(), "отказ ничего не меняет");
             }
         }
+    }
+
+    [Probe("закладка: вход")]
+    [Test("14.5")]
+    public static void Entry_cell_is_opposite_the_door_not_the_middle_of_the_wall()
+    {
+        // у избы дверь в 0,9 м левее середины, если смотреть снаружи: под 0° (дверь на юг) — западнее, под 90° (на запад) — севернее
+        foreach (var (cmd, want, what) in new[]
+        {
+            ("build house 3150 3150 0", (10, 12), "под 0° с середины клетки: дверь (3060, 3450) — в столбце 10"),
+            ("build house 3000 3000 0", (9, 11), "под 0° с угла клеток: середина стены — на границе столбцов 9 и 10, дверь (2910, 3300) — в 9"),
+            ("build house 3000 3000 90", (8, 9), "под 90° с угла клеток: дверь (2700, 2910) — в строке 9"),
+            // сдвиг — ровно 90 см: середина в 3089 — дверь в 2999, столбец 9; в 3090 — дверь в 3000, уже столбец 10
+            ("build house 3089 3000 0", (9, 11), "середина в 3089: дверь в 2999"), ("build house 3090 3000 0", (10, 11), "середина в 3090: дверь в 3000"),
+        })
+        {
+            var g = Empty(T);
+            var o = g.Submit(cmd);
+            Assert.True(o.Ok, what + ": " + o.Text);
+            Assert.Equal(want, g.FindBuilding(o.Id)!.Entry, what);
+        }
+        // дверь посередине (нынешние таблицы): с угла клеток вход — (10, 11), на 1,5 м восточнее оси, мимо двери избы
+        var mid = Empty(TestWorld.B);
+        Assert.Equal((10, 11), mid.FindBuilding(mid.Submit("build house 3000 3000 0").Id)!.Entry, "без сдвига — от середины стены");
     }
 
     /// <summary>
@@ -275,11 +300,21 @@ public static class DoorTests
     }
 
     [Test("14.9")]
-    public static void No_strip_and_no_gap_is_a_load_error()
+    public static void No_strip_and_no_gap_or_a_door_off_the_wall_is_a_load_error()
     {
-        var none = Load(c => c.Remove("gap"));
+        var none = Load(c => c.Remove("gap"), null);
         Assert.False(none.Ok, "ни gap, ни side_margin — таблицы не грузятся");
         Assert.True(none.Errors.Any(e => e.Path == "construction.side_margin"), "ошибка называет поле: " + string.Join("; ", none.Errors.Select(e => e.Path)));
+        foreach (var (door, says) in new[] { (3.0, "на стене"), (-3.0, "на стене"), (0.905, "сантиметрах") })
+        {
+            var r = Load(_ => { }, door);
+            var err = r.Errors.FirstOrDefault(e => e.Path == "buildings.house.door_offset");
+            Assert.True(err is not null && err.Text.Contains(says, StringComparison.Ordinal), $"сдвиг двери {door} м: " + string.Join("; ", r.Errors.Select(e => e.Text)));
+        }
+        Assert.True(Load(_ => { }, 2.99).Ok, "2,99 м — ещё на передней стене избы в 6 м");
+        // амбар 3×2: передняя стена — ширина, 9 м; 4 м от середины — на ней, хоть боковая стена и 6 м
+        Assert.True(Load(_ => { }, 4.0, "barn").Ok, "амбар: дверь в 4 м от середины — на передней стене в 9 м");
+        Assert.True(Load(_ => { }, 4.5, "barn").Errors.Any(e => e.Path == "buildings.barn.door_offset"), "амбар: 4,5 м — уже угол");
     }
 
     /// <summary>

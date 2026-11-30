@@ -371,7 +371,7 @@ public sealed class ConstructionSection : Section
     public required P DemolishReturn { get; init; }
     /// <summary>«У леса»: деревьев в радиусе работы постройки не меньше (заявка «край и карта», 29.11).</summary>
     public required P ForestPlaceTrees { get; init; }
-    /// <summary>14.5 Точка входа — столько метров перед дверью (пока у всех построек — середина передней стороны).</summary>
+    /// <summary>14.5 Точка входа — столько метров перед дверью (серединой передней стороны, если дверь не сдвинута, — <see cref="Building.DoorOffset"/>).</summary>
     public required P DoorAhead { get; init; }
     /// <summary>14.5 Клетку входа заняла сама постройка — точку ещё на столько метров дальше.</summary>
     public required P DoorStep { get; init; }
@@ -402,6 +402,8 @@ public sealed class Building
     public Dictionary<string, Fx> Upkeep { get; init; } = new();
     /// <summary>Ведёт клинья (farming.json) и даёт зерно.</summary>
     public bool Field { get; init; }
+    /// <summary>14.5 Дверь сдвинута от середины передней стены, м, в целых сантиметрах: плюс — вправо, если смотреть на дверь снаружи (при 0° — на восток); нет — посередине.</summary>
+    public Fx? DoorOffset { get; init; }
     /// <summary>Где ставится: одно из <see cref="KnownPlaces"/>; нет — где угодно.</summary>
     public string? Place { get; init; }
     /// <summary>«У воды»: хоть одна клетка постройки граничит с водой, где есть рыба.</summary>

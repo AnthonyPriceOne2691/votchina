@@ -125,7 +125,7 @@ public static class BalanceLoader
     /// <summary>
     /// Смысл построек, который схема одна не держит (заявка «дерево построек»): место — из известных, а место в радиусе работы —
     /// с радиусом; кусок линии — 1×1; родитель в дереве есть, он не позже этапом и кругов нет — значит, от старта открывается всё.
-    /// Полоса зазора задана (заявка «сдвиг двери»).
+    /// Полоса зазора задана, дверь — на передней стене (заявка «сдвиг двери»).
     /// </summary>
     static void CheckBuildings(BalanceData data, List<LoadError> errors)
     {
@@ -139,10 +139,22 @@ public static class BalanceLoader
             if (bl.Line && bl.Size is not [1, 1])
                 errors.Add(new("buildings.json", $"buildings.{bl.Id}.size", null,
                     $"кусок линии (line) — постройка 1×1, а не {string.Join("×", bl.Size)}: ломаную кладут кусками по клетке"));
+            CheckDoor(data, bl, errors);
             CheckParent(data, bl, errors);
         }
     }
 
+    /// <summary>Сдвиг двери (14.5) — в целых сантиметрах и меньше половины передней стены: дверь на стене, а не за углом.</summary>
+    static void CheckDoor(BalanceData data, Building bl, List<LoadError> errors)
+    {
+        if (bl.DoorOffset is not { } off || data.Map.Size.CellM.V is not { } cellM || bl.Size is not [int w, ..]) return;
+        string at = $"buildings.{bl.Id}.door_offset";
+        if (!(off * 100L).IsWhole)
+            errors.Add(new("buildings.json", at, null, $"сдвиг двери {off} м — не в целых сантиметрах"));
+        else if (Math.Abs(off.Raw) * 2 >= (cellM * w).Raw)
+            errors.Add(new("buildings.json", at, null,
+                $"дверь сдвинута на {off} м, а от середины передней стены до угла {cellM * w / 2} м: дверь должна быть на стене"));
+    }
 
     static void CheckPlace(Building bl, List<LoadError> errors)
     {
