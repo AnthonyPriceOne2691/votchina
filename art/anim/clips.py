@@ -1,15 +1,16 @@
-"""Фигурка человека со скелетом и движения: GLB, события шага, проверки числами, ленты кадров.
+"""Фигурка человека со скелетом и движения: GLB, события, проверки числами, ленты кадров.
 
 Запуск из корня проекта, одной командой:
   blender -b --python-exit-code 1 -P art/anim/clips.py -- --out art/anim/out --previews art/anim/previews
 Пишет:
-  art/anim/out/chr_man.glb   — тело (рубаха, порты, онучи, туфли), волосы и борода на кости Head, скелет 23 кости
-                               по профилю гуманоида Godot, клипы anm_walk_field-loop и anm_walk_road-loop (30 к/с,
-                               на месте: человека двигает игра);
-  art/anim/out/chr_man.json  — числа: кости, треугольники, рост, шаг, каденция, скольжение стоп по сетке из GLB,
-                               события «нога коснулась земли» и следы, время сборки, хэш файла;
-  art/anim/previews/walk_<клип>_side.png и _game.png — лента кадров сбоку и с камеры игры (55°).
-Ключи: --clips field,road; --no-render (без картинок, для проверки повтора побайтно); --frames-side 8.
+  art/anim/out/chr_man.glb   — тело (рубаха, порты, онучи, туфли), волосы и борода на кости Head, ноша (мешок, бревно)
+                               на кости Prop; скелет 24 кости (23 по профилю гуманоида Godot и Prop); клипы 30 к/с:
+                               петли ходьбы и «стоит» (-loop, на месте: человека двигает игра), «поднимает» и «кладёт»;
+  art/anim/out/chr_man.json  — числа: кости, треугольники, шаг, события (шаг; захват и отпускание ноши с местом Prop),
+                               проверки по сетке из GLB, время сборки, хэш файла;
+  art/anim/previews/<клип>_side.png и _game.png — лента кадров сбоку и с камеры игры (55°).
+Ключи: --clips; --no-render (без картинок, для проверки повтора побайтно); --frames-side 8;
+--probe — подсадка: каждая проверка обязана сказать «мимо» хотя бы раз.
 Одни параметры — побайтно тот же GLB (случайностей нет).
 """
 import argparse
@@ -27,35 +28,48 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "blender"))
 
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
-from mathutils import Vector  # noqa: E402
+from mathutils import Matrix, Vector  # noqa: E402
+from mathutils.bvhtree import BVHTree  # noqa: E402
 
 import body as B  # noqa: E402
 import gait as G  # noqa: E402
 import glbread as R  # noqa: E402
+import lift as L  # noqa: E402
 import skel as S  # noqa: E402
 import vgeo as g  # noqa: E402
 
 T0 = time.perf_counter()
 CONTACT_EPS = 0.0015    # подошва ближе к земле, чем 1,5 мм, — касается (пятка за кадр до удара висит на 1,7 мм)
-SLIDE_MAX_MM = 3.0      # проверка: скольжение точки подошвы за одно касание не больше этого
-SINK_MAX_MM = 1.5       # проверка: подошва не уходит в землю глубже этого
+SLIDE_MAX_MM = 3.0      # скольжение точки подошвы за одно касание не больше этого
+SINK_MAX_MM = 1.5       # подошва не уходит в землю глубже этого
+PROP_PEN_MAX_MM = 15.0  # тело входит в мешок не глубже этого (мешок мягкий, прижат к спине)
+PROP_SINK_MAX_MM = 2.0  # ноша не уходит в землю глубже этого
+SWAP_MM, SWAP_DEG = 1.0, 0.5    # в миг подмены ноша стоит на земле: низ на 0 ± 1 мм, наклон не больше 0,5°
+STATIC_MM = 0.5         # по ту сторону подмены ноша стоит на месте
+HAND_MM = 5.0           # запястье у хвата не дальше этого
+FLIP_DEG_S = 1000.0     # ни одна кость не вертится быстрее (иначе — переворот решения)
+BAL_MM = 0.0            # центр масс над опорой с запасом не меньше этого
+WALK_COM_MM = 30.0      # с ношей центр масс над опорой — как без ноши, ± 3 см
+
+LOOPS = ("field", "road", "log", "sack", "stand")
+LIFTS = {"pickup": "pickup", "putdown": "putdown"}
 
 
 def args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="art/anim/out")
     ap.add_argument("--previews", default="art/anim/previews")
-    ap.add_argument("--clips", default="field,road,log,sack,stand")
+    ap.add_argument("--clips", default="field,road,log,sack,stand,pickup,putdown")
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--frames-side", type=int, default=8)
     ap.add_argument("--probe", action="store_true",
-                    help="подсадка: стопа в опоре уезжает на 2 см, бедро под подолом толще — проверка обязана сказать «мимо»")
+                    help="подсадка: стопа едет, бедро толще, мешок в спине, ноша мимо земли, переворот кости")
     return ap.parse_args(g.script_args())
 
 
 # ---------------------------------------------------------------- клипы в Blender
 def bake(arm_ob, name, poses):
-    """Позы кадров -> действие Blender: повороты всех костей (кватернионы) и место Hips, ключ на каждый кадр."""
+    """Позы кадров -> действие Blender: повороты всех костей (кватернионы), места Hips и Prop, ключ на каждый кадр."""
     RL = S.rest_local()
     act = bpy.data.actions.new(name)
     act.use_fake_user = True
@@ -64,39 +78,39 @@ def bake(arm_ob, name, poses):
     arm_ob.animation_data.action = act
     n = len(poses)
     rot = {b: [] for b in S.NAMES}
-    loc = []
+    loc = {b: [] for b in S.Pose.FREE}
     for ps in poses:
-        L = ps.locals()
+        Lc = ps.locals()
         for b in S.NAMES:
             qr, tr = RL[b]
-            q = (qr.inverted() @ L[b][0]).normalized()
+            q = (qr.inverted() @ Lc[b][0]).normalized()
             prev = rot[b][-1] if rot[b] else None
             if prev is not None and prev.dot(q) < 0:
                 q = -q
             rot[b].append(q)
-        qr, tr = RL["Hips"]
-        loc.append(qr.inverted() @ (L["Hips"][1] - tr))
-    for b in S.NAMES:
-        path = 'pose.bones["%s"].rotation_quaternion' % b
-        arm_ob.pose.bones[b].rotation_mode = "QUATERNION"
-        for i in range(4):
-            fc = act.fcurve_ensure_for_datablock(arm_ob, path, index=i, group_name=b)
-            fc.keyframe_points.add(n)
-            fc.keyframe_points.foreach_set("co", [x for f in range(n) for x in (float(f), rot[b][f][i])])
-            for kp in fc.keyframe_points:
-                kp.interpolation = "LINEAR"
-            fc.update()
-    for i in range(3):
-        fc = act.fcurve_ensure_for_datablock(arm_ob, 'pose.bones["Hips"].location', index=i, group_name="Hips")
+        for b in S.Pose.FREE:
+            qr, tr = RL[b]
+            loc[b].append(qr.inverted() @ (Lc[b][1] - tr))
+
+    def curve(path, idx, grp, vals):
+        fc = act.fcurve_ensure_for_datablock(arm_ob, path, index=idx, group_name=grp)
         fc.keyframe_points.add(n)
-        fc.keyframe_points.foreach_set("co", [x for f in range(n) for x in (float(f), loc[f][i])])
+        fc.keyframe_points.foreach_set("co", [x for f in range(n) for x in (float(f), vals[f])])
         for kp in fc.keyframe_points:
             kp.interpolation = "LINEAR"
         fc.update()
+
+    for b in S.NAMES:
+        arm_ob.pose.bones[b].rotation_mode = "QUATERNION"
+        for i in range(4):
+            curve('pose.bones["%s"].rotation_quaternion' % b, i, b, [q[i] for q in rot[b]])
+    for b in S.Pose.FREE:
+        for i in range(3):
+            curve('pose.bones["%s"].location' % b, i, b, [v[i] for v in loc[b]])
     return act
 
 
-def clip_poses(P, probe=False):
+def loop_poses(P):
     W = G.Stand(P) if P.get("kind") == "stand" else G.Walk(P)
     N = P["frames"]
     poses, infos = [], []
@@ -106,12 +120,6 @@ def clip_poses(P, probe=False):
         infos.append(info)
     poses[N] = poses[0]          # последний кадр — ровно первый: петля без шва
     infos[N] = infos[0]
-    if probe:                    # подсадка: левая стопа в середине опоры уезжает вперёд на 2 см (ноги не трогаем)
-        for f in range(N + 1):
-            u = (f / N) % 1.0
-            if 0.12 < u < 0.30 or (P.get("kind") == "stand" and 0.2 < u < 0.5):
-                ps = poses[f]
-                ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (u - 0.12) / 0.18)))
     return W, poses, infos
 
 
@@ -135,6 +143,20 @@ def events_of(W, P):
             ev.append(e)
     ev.sort(key=lambda e: (e["t"], e["foot"]))
     return ev
+
+
+def mat_json(M):
+    q = M.to_quaternion()
+    if q.w < 0:
+        q = -q
+    return dict(pos=[round(x, 5) for x in M.translation], quat_xyzw=[round(x, 6) for x in (q.x, q.y, q.z, q.w)],
+                yaw_deg=round(math.degrees(2 * math.atan2(q.y, q.w)), 3))
+
+
+def lift_events(lf):
+    te = lf.P["t_event"]
+    return [dict(t=round(te, 4), frame=round(te * L.FPS, 3), type="grab" if lf.kind == "pickup" else "release",
+                 prop=lf.prop.name, prop_from_root=mat_json(lf.ground))]
 
 
 def diag(W, poses, infos, P):
@@ -173,31 +195,61 @@ def diag(W, poses, infos, P):
              "в 0,70–0,78; бедро +20…+35 / −10…−20; таз 30–50 мм; просвет носка 10–25 мм (Perry, Winter)")
 
 
+# ---------------------------------------------------------------- равновесие (по позам)
+def walk_com_offset(poses, infos, prop=None):
+    """Средний за цикл сдвиг центра масс вперёд от середины опоры (м): середина подошв стоп, что сейчас в опоре.
+    С ношей он должен быть как без неё — тогда человек с мешком не валится назад."""
+    vals = []
+    for ps, info in zip(poses[:-1], infos[:-1]):
+        c = L.total_com(ps, prop, ps.prop_world() if prop is not None else None)
+        st = [f for f in info["feet"].values() if f["stance"]]
+        sz = sum(sum(p.z for p in f["sole"]) / len(f["sole"]) for f in st) / len(st)
+        vals.append(c.z - sz)
+    return sum(vals) / len(vals)
+
+
+def lift_balance(lf, poses):
+    """Запас центра масс над опорой (м) по кадрам: до касания мешка — тело, после отрыва — тело с мешком.
+    Промежуток, где человек опирается спиной на мешок или мешок ещё на земле, — только для сведения."""
+    P = lf.P
+    out = dict(free=[], loaded=[], leaning=[])
+    for f, ps in enumerate(poses):
+        t = f / L.FPS
+        win = next((w for w, (a, b) in P["balance"].items() if a <= t <= b), "leaning")
+        prop = lf.prop if win == "loaded" or (win == "leaning" and lf.holding(t)) else None
+        c = L.total_com(ps, prop, ps.prop_world() if prop is not None else None, lf.k)
+        out[win].append(L.support_margin(lf.poly, c.x, c.z))
+    return {k: (round(1000 * min(v), 1) if v else None) for k, v in out.items()}
+
+
 # ---------------------------------------------------------------- проверки по готовому GLB
-def check_glb(path, clips):
+def check_glb(path, clips, props):
     gl = R.GLB(path)
     names = gl.names()
     anims = gl.animations()
     mesh_node = names.index("chr_body")
+    hair_node = names.index("chr_hair")
     out = {}
-    # скелет: имена, оси исходной позы — как в профиле Godot
     W0 = R.world_mats(gl)
     worst = 0.0
     for b in S.NAMES:
-        i = names.index(b)
-        worst = max(worst, float(np.abs(W0[i][:3, :3] - np.array(S.REST_AXES[b])).max()))
+        worst = max(worst, float(np.abs(W0[names.index(b)][:3, :3] - np.array(S.REST_AXES[b])).max()))
     skin = gl.js["skins"][gl.js["nodes"][mesh_node]["skin"]]
-    out["skeleton"] = dict(bones=len(skin["joints"]), names_match_godot_profile=all(names[j] in S.NAMES for j in skin["joints"]),
-                           rest_axes_vs_profile_max_err=float("%.2e" % worst))
+    jn = [names[j] for j in skin["joints"]]
+    prof = {b["name"] for b in S.PROFILE["bones"]}
+    out["skeleton"] = dict(bones=len(jn), names_match_godot_profile=all(b in prof for b in jn if b not in S.EXTRA),
+                           extra_bones=[b for b in jn if b not in prof], rest_axes_vs_profile_max_err=float("%.2e" % worst))
     _, P0, J0, Wt0 = R.skinned_positions(gl, mesh_node, W0)
     out["weights"] = dict(sum_max_err=float("%.2e" % float(np.abs(Wt0.sum(1) - 1).max())), max_influences=4)
     sole = np.where(P0[:, 1] < B.SOLE_Y)[0]
     out["sole_vertices"] = int(len(sole))
-    # подол: какие вершины — порты, какие — наружная сторона рубахи ниже пояса (по цвету и нормали в исходной позе)
     md = R.mesh_data(gl, mesh_node)
     lin = lambda h: np.array(B.lin(B.COL[h]))                                       # noqa: E731
     is_c = lambda h: np.abs(md["C"] - lin(h)).max(1) < 0.01                         # noqa: E731
     pants = np.where(is_c("pants"))[0]
+    # бёдра под подолом (подол — 0,56 м); кольцо у самого паха не берём: в приседе оно между ног под рубахой, сверху не видно
+    hp = md["P"][pants]
+    covered = pants[(hp[:, 1] > 0.60 * S.REF_H / 1.70) & ~((hp[:, 1] > 0.795 * S.REF_H / 1.70) & (np.abs(hp[:, 0]) < 0.15))]
     shirt = is_c("shirt") | is_c("trim")
     rad = md["P"].copy()
     rad[:, 1] = 0.0
@@ -205,23 +257,47 @@ def check_glb(path, clips):
     outer = shirt & (md["P"][:, 1] < 0.93 * S.REF_H / 1.70) & ((md["N"] * rad).sum(1) > 0.25)
     skirt_tri = md["tri"][outer[md["tri"]].all(1)]
     hips_i = names.index("Hips")
+    dom = np.array([jn[J0[i, int(np.argmax(Wt0[i]))]] for i in range(len(J0))])
+    not_hand = ~np.isin(dom, ["LeftHand", "RightHand"])
+    dom_all = list(dom[not_hand]) + ["Head(волосы)"] * len(R.mesh_data(gl, hair_node)["P"])
     out["clips"] = {}
-    for name, P in clips.items():
-        an = anims[name + "-loop"]
+    for name, C in clips.items():
+        P = C["P"]
+        an = anims[C["anim"]]
         times = sorted(set(float(t) for ch in an.values() for v in ch.values() for t in v[0]))
-        v = P["v"]
-        track = []
+        v = P.get("v", 0.0)
+        load = C.get("load")
+        prop = props.get(load) if load else None
+        prop_node = names.index("prop_" + load) if load else None
+        prop_tri = R.mesh_data(gl, prop_node)["tri"] if load else None
+        track, prop_track, Wf = [], [], []
         poke_max, poke_frames = 0, []
+        pen_max, pen_frame, hand_err, pen_where = 0.0, None, 0.0, None
         for fi, t in enumerate(times):
             W = R.world_mats(gl, an, t)
+            Wf.append(W)
             allp = R.skinned_positions(gl, mesh_node, W)[0]
             pos = allp[sole].copy()
             pos[:, 2] += v * t                       # клип на месте -> мир: человек идёт вперёд со скоростью v
             track.append(pos)
-            n_poke = pokes(allp, skirt_tri, pants, W[hips_i][:3, 3])
+            n_poke = pokes(allp, skirt_tri, covered)
             if n_poke:
                 poke_frames.append(fi)
             poke_max = max(poke_max, n_poke)
+            if load:
+                pp = R.skinned_positions(gl, prop_node, W)[0]
+                prop_track.append(pp)
+                body_pts = np.concatenate([allp[not_hand], R.skinned_positions(gl, hair_node, W)[0]])
+                pen, pen_i = prop_penetration(pp, prop_tri, body_pts)
+                if pen > pen_max:
+                    pen_max, pen_frame = pen, fi
+                    pen_where = (dom_all[pen_i] if pen_i is not None else None)
+                if C["holding"][fi]:
+                    Mp = W[names.index("Prop")]
+                    for hand in prop.grips:
+                        wm = grip_wrist(prop, hand)
+                        want = Mp[:3, :3] @ wm + Mp[:3, 3]
+                        hand_err = max(hand_err, float(np.linalg.norm(W[names.index(hand)][:3, 3] - want)))
         track = np.stack(track)                      # (кадры, вершины, 3)
         nfr = len(times)
         slides, touches = [], 0
@@ -237,66 +313,157 @@ def check_glb(path, clips):
                     slides.append(float(np.linalg.norm(seg - seg[0], axis=1).max()))
                     touches += 1
                 f += 1
-        # петля: первый и последний кадр каждой дорожки
-        loop_err = 0.0
-        for ch in an.values():
-            for tm, vals, _ in ch.values():
-                d = vals[-1] - vals[0]
-                if len(d) == 4 and np.dot(vals[-1], vals[0]) < 0:
-                    d = vals[-1] + vals[0]
-                loop_err = max(loop_err, float(np.abs(d).max()))
-        # шаг по сетке: где стоит носок левой и правой при полной опоре
-        out["clips"][name] = dict(
-            frames=nfr - 1, duration_s=round(times[-1], 4),
-            slide_max_mm=round(1000 * max(slides), 2), slide_mean_mm=round(1000 * float(np.mean(slides)), 2),
-            contacts_checked=touches, sink_max_mm=round(-1000 * float(min(0.0, track[:, :, 1].min())), 2),
-            loop_first_last_max_diff=float("%.2e" % loop_err),
-            skirt_poke_vertices_max=int(poke_max), skirt_poke_frames=poke_frames,
-            verdict="в норме" if (1000 * max(slides) <= SLIDE_MAX_MM and -1000 * min(0.0, track[:, :, 1].min()) <= SINK_MAX_MM
-                                  and poke_max == 0) else "мимо")
+        loop_err = None
+        if C["loop"]:
+            loop_err = 0.0
+            for ch in an.values():
+                for tm, vals, _ in ch.values():
+                    d = vals[-1] - vals[0]
+                    if len(d) == 4 and np.dot(vals[-1], vals[0]) < 0:
+                        d = vals[-1] + vals[0]
+                    loop_err = max(loop_err, float(np.abs(d).max()))
+        flip, flip_bone = 0.0, None
+        bone_idx = [names.index(b) for b in S.NAMES]
+        for a, b in zip(Wf[:-1], Wf[1:]):
+            for bi, i in zip(S.NAMES, bone_idx):
+                Ra = a[i][:3, :3] / np.linalg.norm(a[i][:3, :3], axis=0)
+                Rb = b[i][:3, :3] / np.linalg.norm(b[i][:3, :3], axis=0)
+                c = max(-1.0, min(1.0, (float(np.trace(Ra.T @ Rb)) - 1) / 2))
+                sp = math.degrees(math.acos(c)) * P["fps"]
+                if sp > flip:
+                    flip, flip_bone = sp, bi
+        r = dict(frames=nfr - 1, duration_s=round(times[-1], 4),
+                 slide_max_mm=round(1000 * max(slides), 2), slide_mean_mm=round(1000 * float(np.mean(slides)), 2),
+                 contacts_checked=touches, sink_max_mm=round(-1000 * float(min(0.0, track[:, :, 1].min())), 2),
+                 skirt_poke_vertices_max=int(poke_max), skirt_poke_frames=poke_frames,
+                 bone_speed_max_deg_s=round(flip, 1), bone_speed_max_bone=flip_bone)
+        if loop_err is not None:
+            r["loop_first_last_max_diff"] = float("%.2e" % loop_err)
+        ok = dict(slide=r["slide_max_mm"] <= SLIDE_MAX_MM, sink=r["sink_max_mm"] <= SINK_MAX_MM, hem=poke_max == 0,
+                  flips=flip <= FLIP_DEG_S)
+        if load:
+            pt = np.stack(prop_track)
+            r.update(prop=load, prop_body_penetration_max_mm=round(1000 * pen_max, 1), prop_body_penetration_frame=pen_frame,
+                     prop_body_penetration_bone=pen_where,
+                     prop_sink_max_mm=round(-1000 * float(min(0.0, pt[:, :, 1].min())), 2),
+                     hand_to_grip_max_mm=round(1000 * hand_err, 2))
+            ok.update(prop_pen=pen_max * 1000 <= PROP_PEN_MAX_MM, prop_sink=r["prop_sink_max_mm"] <= PROP_SINK_MAX_MM,
+                      hands=hand_err * 1000 <= HAND_MM)
+            if "event" in C:
+                fe = int(round(C["event"]["t"] * P["fps"]))
+                Mp = Wf[fe][names.index("Prop")]
+                low = float(pt[fe][:, 1].min())
+                up = Mp[:3, 1] / np.linalg.norm(Mp[:3, 1])
+                tilt = math.degrees(math.acos(max(-1.0, min(1.0, float(up[1])))))
+                side = range(0, fe + 1) if C["event"]["type"] == "grab" else range(fe, nfr)
+                still = max(float(np.linalg.norm(pt[f] - pt[fe], axis=1).max()) for f in side)
+                pj = np.array(C["event"]["prop_from_root"]["pos"])
+                r.update(swap_frame=fe, swap_prop_low_mm=round(1000 * low, 2), swap_prop_tilt_deg=round(tilt, 3),
+                         swap_static_mm=round(1000 * still, 3),
+                         swap_json_vs_glb_mm=round(1000 * float(np.linalg.norm(Mp[:3, 3] - pj)), 3))
+                ok["prop_swap"] = (abs(low) * 1000 <= SWAP_MM and tilt <= SWAP_DEG and still * 1000 <= STATIC_MM
+                                   and r["swap_json_vs_glb_mm"] <= 0.5)
+        if "balance" in C:
+            r["balance"] = C["balance"]
+            ok["balance"] = C["balance_ok"]
+        r["checks"] = ok
+        r["verdict"] = "в норме" if all(ok.values()) else "мимо"
+        out["clips"][name] = r
     return out
 
 
-def pokes(allp, skirt_tri, pants, hips):
-    """Сколько вершин порток вылезло сквозь подол: луч от оси таза к вершине на её высоте раньше упирается в подол."""
-    from mathutils.bvhtree import BVHTree
+def grip_wrist(prop, hand, k=1.0):
+    gp, palm, fing = prop.grips[hand]
+    palm = palm.normalized()
+    fing = (fing - palm * fing.dot(palm)).normalized()
+    return np.array(gp - fing * (0.075 * k) - palm * (0.022 * k))
+
+
+def prop_penetration(pp, tri, body):
+    """Насколько глубоко точки тела вошли в ношу (м): ближайшая грань ноши смотрит наружу — точка за ней внутри."""
+    lo, hi = pp.min(0) - 0.03, pp.max(0) + 0.03
+    idx = np.where(np.all((body > lo) & (body < hi), axis=1))[0]
+    if not len(idx):
+        return 0.0, None
+    bvh = BVHTree.FromPolygons([tuple(p) for p in pp], [tuple(int(i) for i in f) for f in tri])
+    worst, wi = 0.0, None
+    for i in idx:
+        p = Vector(body[i])
+        loc, nor, _, dist = bvh.find_nearest(p, 0.2)
+        if loc is not None and (p - loc).dot(nor) < 0 and dist > worst:
+            worst, wi = dist, int(i)
+    return worst, wi
+
+
+def pokes(allp, skirt_tri, covered):
+    """Сколько вершин порток вылезло сквозь подол: вершина бедра, что в исходной позе под подолом, оказалась
+    снаружи ближайшей грани подола (годится и для ходьбы, и для глубокого приседа)."""
     if len(skirt_tri) == 0:
         return 0
     used = np.unique(skirt_tri)
     remap = {int(i): k for k, i in enumerate(used)}
     bvh = BVHTree.FromPolygons([tuple(p) for p in allp[used]], [tuple(remap[int(i)] for i in f) for f in skirt_tri])
     n = 0
-    for i in pants:
-        p = allp[i]
-        c = Vector((hips[0], p[1], hips[2]))
-        d = Vector((p[0], p[1], p[2])) - c
-        L = d.length
-        if L < 1e-6:
-            continue
-        hit = bvh.ray_cast(c, d / L, L + 0.05)
-        if hit[0] is not None and hit[3] < L - 0.003:
+    for i in covered:
+        p = Vector(allp[i])
+        loc, nor, _, dist = bvh.find_nearest(p, 0.06)
+        if loc is not None and (p - loc).dot(nor) > 0.003:
             n += 1
     return n
 
 
+# ---------------------------------------------------------------- подсадка
+def probe(key, P, poses, lf=None):
+    """Порча поз, которую каждая проверка обязана поймать (поза меняется после расчёта — руки и ноги не догоняют)."""
+    N = len(poses) - 1
+    for f, ps in enumerate(poses):
+        u = f / N
+        if key == "stand":
+            if 0.2 < u < 0.5:                                    # стопа едет
+                ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (u - 0.2) / 0.3)))
+            if 0.6 < u < 0.8:                                    # стопа уходит в землю
+                ps.hips_pos = ps.hips_pos - Vector((0, 0.02, 0))
+        elif lf is None:
+            if 0.12 < u < 0.30:
+                ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (u - 0.12) / 0.18)))
+            if key == "sack" and 0.6 < u < 0.8:                  # мешок вдавлен в спину на 5 см
+                M = ps.prop_world()
+                ps.set_prop(Matrix.Translation(ps.G["UpperChest"] @ Vector((0, 0, 0.05))) @ M)
+            if key == "field" and f == N // 2:                   # переворот кости
+                ps.G["LeftLowerArm"] = ps.G["LeftLowerArm"] @ G.Ry(120.0)
+        else:
+            te = int(round(lf.P["t_event"] * L.FPS))
+            if 0.40 < u < 0.55:
+                ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (u - 0.40) / 0.15)))
+            pre = f < te if lf.kind == "pickup" else f > te
+            if f == te:                                          # мешок в миг подмены на 2 см выше земли
+                ps.set_prop(Matrix.Translation((0, 0.02, 0)) @ ps.prop_world())
+            elif pre and abs(f - te) in (3, 4):                  # мешок на земле ушёл в неё на 3 см
+                ps.set_prop(Matrix.Translation((0, -0.03, 0)) @ ps.prop_world())
+            if lf.holding(f / L.FPS) and abs(f - te) in (8, 9):  # мешок вдавлен в спину
+                ps.set_prop(Matrix.Translation(ps.G["UpperChest"] @ Vector((0, 0, 0.06))) @ ps.prop_world())
+            lo, hi = lf.P["balance"]["loaded"]
+            if lo + 0.2 < f / L.FPS < lo + 0.4:                  # мешок отнесён на 45 см назад: центр масс за пятками
+                ps.set_prop(Matrix.Translation(ps.G["UpperChest"] @ Vector((0, 0, -0.45))) @ ps.prop_world())
+
+
 # ---------------------------------------------------------------- превью
-def ground_marks(v_dummy=None):
+def ground_marks():
     """Полоски на земле через 0,25 м — по ним видно, стоит ли стопа (клип на месте, земля уезжает назад)."""
     mb = g.MB()
     dark = g.hexs("#5E7F45")
     for i in range(-24, 25):
         y0 = i * 0.25
-        for (x0, x1) in ((-1.2, 1.2),):
-            a = mb.v((x0, y0 - 0.012, 0.0015), dark)
-            b = mb.v((x1, y0 - 0.012, 0.0015), dark)
-            c = mb.v((x1, y0 + 0.012, 0.0015), dark)
-            d = mb.v((x0, y0 + 0.012, 0.0015), dark)
-            mb.f(a, b, c, d, smooth=False)
+        a = mb.v((-1.2, y0 - 0.012, 0.0015), dark)
+        b = mb.v((1.2, y0 - 0.012, 0.0015), dark)
+        c = mb.v((1.2, y0 + 0.012, 0.0015), dark)
+        d = mb.v((-1.2, y0 + 0.012, 0.0015), dark)
+        mb.f(a, b, c, d, smooth=False)
     m = g.make_material("mat_marks", rough=1.0)
     return g.make_object("marks", mb, m)
 
 
-def render_strip(arm_ob, act, P, path_prefix, nframes, view):
+def render_strip(arm_ob, act, P, path_prefix, nframes, view, loop=True):
     sc = bpy.context.scene
     arm_ob.animation_data.action = act
     if hasattr(arm_ob.animation_data, "action_slot") and len(act.slots):
@@ -305,21 +472,23 @@ def render_strip(arm_ob, act, P, path_prefix, nframes, view):
     N = P["frames"]
     paths = []
     for i in range(nframes):
-        f = round(i * N / nframes)
+        f = round(i * N / nframes) if loop else round(i * N / (nframes - 1))
         sc.frame_set(f)
         t = f / P["fps"]
-        marks.location.y = (P["v"] * t) % 0.25           # земля уезжает назад (в Blender назад — +Y)
+        marks.location.y = (P.get("v", 0.0) * t) % 0.25           # земля уезжает назад (в Blender назад — +Y)
         p = "%s_%02d.png" % (path_prefix, i)
         if view == "side":
-            g.render_png(p, target=(0, 0, 0.86), half_width=0.78, az=90.0, el=3.0, fov=30.0, res=(300, 560),
+            g.render_png(p, target=(0, 0.12 if not loop else 0, 0.80 if not loop else 0.86),
+                         half_width=0.85 if not loop else 0.78, az=90.0, el=3.0, fov=30.0, res=(300, 560),
                          engine="eevee", samples=16, sun_dir=(0.35, -0.6, 0.72))
         else:
-            g.render_png(p, target=(0, 0, 0.75), half_width=0.95, az=35.0, el=55.0, fov=30.0, res=(380, 420),
-                         engine="eevee", samples=16)
+            g.render_png(p, target=(0, 0.1 if not loop else 0, 0.70 if not loop else 0.75), half_width=0.95,
+                         az=35.0, el=55.0, fov=30.0, res=(380, 420), engine="eevee", samples=16)
         paths.append(p)
     return paths
 
 
+# ---------------------------------------------------------------- сборка
 def main():
     A = args()
     os.makedirs(A.out, exist_ok=True)
@@ -333,29 +502,73 @@ def main():
     mat = g.make_material("mat_chr_vcol", rough=0.85)
     objs = [B.make_object(mb, arm_ob, mat) for mb in parts.values()]
     props = B.props()
+    sack = props["sack"]
+    sack.carry = ("UpperChest", L.carry_relation(sack, parts["chr_body"]))
     prop_obs = {}
-    for key, (mb, bone, grips) in props.items():
-        prop_obs[key] = B.make_object(mb, arm_ob, mat)
+    for key, pr in props.items():
+        prop_obs[key] = B.make_object(pr.mb, arm_ob, mat)
         objs.append(prop_obs[key])
     t1 = time.perf_counter()
-    clips, acts, evs, diags, diag_reach = {}, {}, {}, {}, {}
-    for key in A.clips.split(","):
+    clips, acts, info_out = {}, {}, {}
+    keys = A.clips.split(",")
+    walk_ref = {}
+    for key in keys:
+        if key in LIFTS:
+            lf = L.Lift(LIFTS[key], sack, parts["chr_body"])
+            lf.setup(sack.carry[1])
+            poses, infos = lf.poses()
+            if A.probe:
+                probe(key, None, poses, lf)
+            P = dict(lf.P, frames=lf.N, fps=L.FPS, v=0.0)
+            bal = lift_balance(lf, poses)
+            bal_ok = all(v is None or v >= BAL_MM for k, v in bal.items() if k != "leaning")
+            name = P["name"]
+            ev = lift_events(lf)
+            kn = [x for i in infos for x in i["knee"]]
+            dz = [x for i in infos for x in i["dorsi"]]
+            info_out[name] = dict(
+                events=ev, load="sack", loop=False,
+                stance={("L" if s > 0 else "R"): dict(ankle=[round(c, 4) for c in A_], toe_out_deg=L.STANCE[s][2])
+                        for s, (A_, _, _) in lf.feet.items()},
+                lift=dict(knee_max_deg=round(max(kn), 1), ankle_dorsi_max_deg=round(max(dz), 1),
+                          leg_margin_min_mm=round(1000 * min(x for i in infos for x in i["margin"]), 2),
+                          arm_reach_margin_min_mm=round(1000 * lf.reach_min, 1), elbow_flex_max_deg=round(lf.elbow_max, 1),
+                          balance_margin_mm=bal, sack_ground_z_m=round(lf.z_ground, 4),
+                          norm="колено до 130°, голеностоп до 40° (пятки на земле), локоть до 155°, руки дотягиваются"),
+                next_clip="anm_walk_sack-loop" if lf.kind == "pickup" else "anm_stand-loop",
+                playback_rule="играть ×1; игра ставит человека так, чтобы Root + prop_from_root пришёлся на мешок на земле, "
+                              "и подменяет мешок на событии")
+            acts[name] = bake(arm_ob, name, poses)
+            clips[name] = dict(P=P, anim=name, loop=False, load="sack", holding=[lf.holding(f / L.FPS) for f in range(lf.N + 1)],
+                               event=ev[0], balance=bal, balance_ok=bal_ok)
+            continue
         P = G.stand_params() if key == "stand" else G.walk_params(key)
         if P.get("load"):
-            _, P["prop_bone"], P["grips"] = props[P["load"]]
-        W, poses, infos = clip_poses(P, probe=A.probe)
-        if P.get("load"):
-            diag_reach[P["name"]] = round(1000 * getattr(W, "reach", 0.0), 1)
-        acts[P["name"]] = bake(arm_ob, P["name"] + "-loop", poses)
-        clips[P["name"]] = P
-        if P.get("kind") == "stand":
-            evs[P["name"]] = []
+            P["prop"] = props[P["load"]]
+        W, poses, infos = loop_poses(P)
+        if A.probe:
+            probe(key, P, poses)
+        name = P["name"]
+        ent = dict(P=P, anim=name + "-loop", loop=True, load=P.get("load"), holding=[True] * (P["frames"] + 1))
+        if key in ("field", "sack"):
+            walk_ref[key] = walk_com_offset(poses, infos, P.get("prop"))
+        if key == "stand":
             kn = [f["knee"] for i in infos for f in i["feet"].values()]
-            diags[P["name"]] = dict(knee_min_deg=round(min(kn), 1), knee_max_deg=round(max(kn), 1),
-                                    leg_margin_min_mm=round(1000 * min(f["margin"] for i in infos for f in i["feet"].values()), 2))
+            gd = dict(knee_min_deg=round(min(kn), 1), knee_max_deg=round(max(kn), 1),
+                      leg_margin_min_mm=round(1000 * min(f["margin"] for i in infos for f in i["feet"].values()), 2))
+            ev = []
         else:
-            evs[P["name"]] = events_of(W, P)
-            diags[P["name"]] = diag(W, poses, infos, P)
+            gd = diag(W, poses, infos, P)
+            ev = events_of(W, P)
+        info_out[name] = dict(events=ev, gait=gd, load=P.get("load"), loop=True,
+                              arm_reach_margin_mm=round(1000 * getattr(W, "reach", 0.0), 1) if P.get("load") else None)
+        acts[name] = bake(arm_ob, name + "-loop", poses)
+        clips[name] = ent
+    if "field" in walk_ref and "sack" in walk_ref:
+        d = 1000 * (walk_ref["sack"] - walk_ref["field"])
+        bal = dict(com_ahead_of_support_field_mm=round(1000 * walk_ref["field"], 1),
+                   com_ahead_of_support_sack_mm=round(1000 * walk_ref["sack"], 1), diff_mm=round(d, 1))
+        clips["anm_walk_sack"].update(balance=bal, balance_ok=abs(d) <= WALK_COM_MM)
     t2 = time.perf_counter()
     arm_ob.animation_data.action = None
     for pb in arm_ob.pose.bones:
@@ -376,27 +589,36 @@ def main():
                               export_frame_step=1, export_optimize_animation_size=False, export_def_bones=False,
                               export_extras=False, export_morph=False)
     t3 = time.perf_counter()
-    chk = check_glb(glb, clips)
+    chk = check_glb(glb, clips, props)
     t4 = time.perf_counter()
     with open(glb, "rb") as fh:
         sha = hashlib.sha256(fh.read()).hexdigest()
     info = g.glb_info(glb)
     tri = {k: mb.tris() for k, mb in parts.items()}
     stats = dict(
-        figure=dict(height_m=S.REF_H, bones=len(S.NAMES), bone_names=S.NAMES, triangles=tri,
+        figure=dict(height_m=S.REF_H, bones=len(S.NAMES), bone_names=S.NAMES, extra_bones=list(S.EXTRA), triangles=tri,
                     triangles_total=sum(tri.values()), vertices_total=sum(len(mb.V) for mb in parts.values()),
                     bbox_m=dict(y_max=round(max(p.y for mb in parts.values() for p in mb.V), 3),
                                 x_halfspan_tpose=round(max(abs(p.x) for mb in parts.values() for p in mb.V), 3)),
                     closed_parts_bad_edges=sum(B.edge_errors(mb) for mb in parts.values()),
-                    rig_build_axes_err=float("%.2e" % rig_err)),
-        clips={n: dict(name=n + "-loop", frames=P["frames"], fps=P["fps"], duration_s=round(P["T"], 4),
-                       speed_mps=P["v"], step_m=round(P.get("step", 0.0), 4), stride_m=round(P.get("stride", 0.0), 4),
-                       cadence_steps_per_min=round(120.0 / P["T"], 1) if P["v"] else 0.0,
-                       stance_fraction=P.get("beta", 1.0),
-                       phase_convention="фаза 0 — удар левой пятки, 0,5 — удар правой; клип на месте, вперёд — +Z glTF",
-                       playback_rule="скорость клипа = v / (%.2f · рост/1,70) — тогда стопа не скользит" % P["v"],
-                       events=evs[n], gait=diags[n], load=P.get("load"),
-                       arm_reach_margin_mm=diag_reach.get(n)) for n, P in clips.items()},
+                    rig_build_axes_err=float("%.2e" % rig_err), body_mass_kg=L.BODY_MASS),
+        props={k: dict(mesh="prop_" + k, bone="Prop", triangles=pr.mb.tris(), mass_kg=pr.mass,
+                       size_m=[round(x, 3) for x in pr.size], com_m=[round(x, 4) for x in pr.com],
+                       volume_m3=round(getattr(pr, "volume", 0.0), 4) or None,
+                       origin="середина низа, как лежит на земле; оси glTF: Y вверх",
+                       symmetric_yaw=pr.symmetric_yaw, bad_edges=B.edge_errors(pr.mb),
+                       carry=dict(bone=pr.carry[0], prop_in_bone=mat_json(pr.carry[1]))) for k, pr in props.items()},
+        clips={n: dict(name=C["anim"], frames=C["P"]["frames"], fps=C["P"]["fps"],
+                       duration_s=round(C["P"]["frames"] / C["P"]["fps"], 4), speed_mps=C["P"].get("v", 0.0),
+                       step_m=round(C["P"].get("step", 0.0), 4), stride_m=round(C["P"].get("stride", 0.0), 4),
+                       cadence_steps_per_min=round(120.0 / C["P"]["T"], 1) if C["P"].get("v") else 0.0,
+                       phase_convention="фаза 0 — удар левой пятки, 0,5 — удар правой; клип на месте, вперёд — +Z glTF"
+                       if C["P"].get("v") else "стопы на месте; вперёд — +Z glTF",
+                       playback_rule=("скорость клипа = v / (%.2f · рост/1,70) — тогда стопа не скользит" % C["P"]["v"])
+                       if C["P"].get("v") else info_out[n].get("playback_rule", "играть ×1"),
+                       prop_track=("Prop едет за костью %s" % props[C["load"]].carry[0]) if C["load"] and C["loop"]
+                       else ("Prop: мешок с земли и обратно" if C["load"] else "Prop стоит у Root (ноши нет — игра её прячет)"),
+                       **{k: v for k, v in info_out[n].items() if k != "playback_rule"}) for n, C in clips.items()},
         checks=chk, glb=dict(bytes=info["bytes"], sha256=sha, nodes=len(info["nodes"])),
         seconds=dict(figure=round(t1 - t0, 2), clips=round(t2 - t1, 2), export=round(t3 - t2, 2),
                      check=round(t4 - t3, 2)))
@@ -405,28 +627,33 @@ def main():
         tmp = os.path.join(A.out, "frames")
         os.makedirs(tmp, exist_ok=True)
         t5 = time.perf_counter()
-        for n, P in clips.items():
+        for n, C in clips.items():
             for key, ob in prop_obs.items():
-                ob.hide_render = key != P.get("load")
+                ob.hide_render = key != C["load"]
             short = n.replace("anm_walk_", "walk_").replace("anm_", "")
-            ps = render_strip(arm_ob, acts[n], P, os.path.join(tmp, short + "_side"), A.frames_side, "side")
+            loop = C["loop"]
+            ps_ = render_strip(arm_ob, acts[n], C["P"], os.path.join(tmp, short + "_side"), A.frames_side, "side", loop)
             stats.setdefault("previews", {})[short + "_side"] = g.compose_png(
-                ps, A.frames_side, os.path.join(A.previews, short + "_side.png"))
-            pg = render_strip(arm_ob, acts[n], P, os.path.join(tmp, short + "_game"), 6, "game")
+                ps_, A.frames_side, os.path.join(A.previews, short + "_side.png"))
+            pg = render_strip(arm_ob, acts[n], C["P"], os.path.join(tmp, short + "_game"), 6, "game", loop)
             stats["previews"][short + "_game"] = g.compose_png(pg, 6, os.path.join(A.previews, short + "_game.png"))
         stats["seconds"]["render"] = round(time.perf_counter() - t5, 2)
     stats["seconds"]["total_in_blender"] = round(time.perf_counter() - T0, 2)
     with open(os.path.join(A.out, "chr_man.json"), "w") as fh:
         json.dump(stats, fh, indent=1, ensure_ascii=False)
-    print("CLIPS", json.dumps(dict(checks=chk, gait={n: d for n, d in diags.items()}, seconds=stats["seconds"],
+    short = {n: dict(verdict=c["verdict"], bad=[k for k, ok in c["checks"].items() if not ok]) for n, c in chk["clips"].items()}
+    print("CLIPS", json.dumps(dict(skeleton=chk["skeleton"], clips=short, seconds=stats["seconds"],
                                    tris=stats["figure"]["triangles_total"], sha=sha[:16]), ensure_ascii=False))
     bad = [n for n, c in chk["clips"].items() if c["verdict"] != "в норме"]
     if A.probe:
-        if len(bad) != len(chk["clips"]):
-            raise SystemExit("подсадка не поймана: проверка не сказала «мимо» — " + json.dumps(chk["clips"], ensure_ascii=False))
-        print("PROBE поймана:", {n: (c["slide_max_mm"], c["skirt_poke_vertices_max"]) for n, c in chk["clips"].items()})
+        names_all = sorted({k for c in chk["clips"].values() for k in c["checks"]})
+        caught = {k: [n for n, c in chk["clips"].items() if not c["checks"].get(k, True)] for k in names_all}
+        missed = [k for k, v in caught.items() if not v]
+        if missed:
+            raise SystemExit("подсадка не поймана проверками: " + ", ".join(missed))
+        print("PROBE поймана всеми проверками:", json.dumps(caught, ensure_ascii=False))
     elif bad:
-        raise SystemExit("проверка стоп и подола: мимо — " + ", ".join(bad))
+        raise SystemExit("проверка: мимо — " + json.dumps({n: short[n] for n in bad}, ensure_ascii=False))
 
 
 main()
