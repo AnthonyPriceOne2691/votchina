@@ -71,6 +71,8 @@ public sealed class Resident
     public long Progress { get; internal set; }
     /// <summary>Клетка цели последнего запроса пути; −1 — не посылали.</summary>
     public int Target { get; internal set; } = -1;
+    /// <summary>Постройка, к входу которой идёт; 0 — цель клетка.</summary>
+    public int TargetBuilding { get; internal set; }
     /// <summary>Путь без ×offnet (воин, бегущий, зверь).</summary>
     public bool Free { get; internal set; }
     /// <summary>Номер последнего запроса пути: старые запросы в очереди пропускаются.</summary>

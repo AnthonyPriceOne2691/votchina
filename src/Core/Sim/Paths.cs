@@ -1,7 +1,10 @@
 namespace Votchina.Core.Sim;
 
-/// <summary>Запрос пути в очереди: житель, клетка цели, «свободно» (без ×offnet). Очередь — в состоянии: сохранение и хэш.</summary>
-public readonly record struct PathRequest(long Seq, int Resident, int To, bool Free);
+/// <summary>
+/// Запрос пути в очереди: житель, клетка цели, «свободно» (без ×offnet), постройка (0 — цель клетка; иначе путь — по полю
+/// к её входу). Очередь — в состоянии: сохранение и хэш.
+/// </summary>
+public readonly record struct PathRequest(long Seq, int Resident, int To, bool Free, int Building = 0);
 
 /// <summary>
 /// Пути и шаг (механика 13.4, 13.7; производство §9). Поиск — внутри тика, по очереди и с бюджетом в узлах: фоновый
@@ -16,21 +19,73 @@ public sealed partial class Game
 
     Steps? steps;
     PathFinder? finder;
+    readonly Dictionary<int, Field> fields = [];
+    int fieldVersion;
+
+    /// <summary>Поле к входу постройки (кэш): следующая клетка к входу от каждой клетки; Version — каких построек.</summary>
+    sealed class Field(int cells)
+    {
+        public int[] Next { get; } = new int[cells];
+        public int Version { get; set; } = -1;
+    }
 
     internal Steps Steps => steps ??= new Steps(B, W.Settings.Season);
 
     internal PathFinder Finder => finder ??= new PathFinder();
 
-    /// <summary>Постройки поменялись: кэш путей пересоберётся.</summary>
-    internal void BuildingsChanged() => finder?.Invalidate();
+    /// <summary>Постройки поменялись: кэш путей и поля к входам пересоберутся; поля снесённых построек — вон.</summary>
+    internal void BuildingsChanged()
+    {
+        finder?.Invalidate();
+        fieldVersion++;
+        foreach (int id in fields.Keys.Where(id => FindBuilding(id) is null).ToList()) fields.Remove(id);
+    }
 
     /// <summary>Послать жителя к клетке: запрос встаёт в очередь, путь посчитает тик. Новый запрос отменяет прежний.</summary>
-    internal void Send(Resident r, int to, bool free)
+    internal void Send(Resident r, int to, bool free) => Enqueue(r, to, free, 0);
+
+    /// <summary>Послать жителя к постройке: путь к её входу — по полю, без поиска (частые ходки: изба → амбар, амбар → стройка).</summary>
+    internal void SendTo(Resident r, MapBuilding b) => Enqueue(r, W.Map.Index(b.Entry.X, b.Entry.Y), false, b.Id);
+
+    void Enqueue(Resident r, int to, bool free, int building)
     {
         r.Target = to;
         r.Free = free;
+        r.TargetBuilding = building;
         r.PathSeq = W.NextSeq++;
-        W.PathRequests.Add(new PathRequest(r.PathSeq, r.Id, to, free));
+        W.PathRequests.Add(new PathRequest(r.PathSeq, r.Id, to, free, building));
+    }
+
+    /// <summary>
+    /// Путь к входу постройки по полю. Плата из бюджета — длина пути, а не работа над полем: поле — кэш, после загрузки
+    /// его пересчитают, а бюджет тика от этого меняться не должен (закон 5). Житель стоит в постройке — обычный поиск.
+    /// </summary>
+    int FieldPath(Resident r, int buildingId)
+    {
+        r.Path.Clear();
+        var b = FindBuilding(buildingId);
+        if (b is null) return 1;
+        int from = W.Map.Index(r.X, r.Y), entry = W.Map.Index(b.Entry.X, b.Entry.Y);
+        if (Finder.Blocked(this, from)) return Finder.Find(this, from, entry, false, r.Path);
+        var next = FieldOf(b);
+        if (next[from] < 0) return 1;
+        for (int c = from; c != entry; c = next[c]) r.Path.Add(next[c]);
+        return r.Path.Count + 1;
+    }
+
+    int[] FieldOf(MapBuilding b)
+    {
+        if (!fields.TryGetValue(b.Id, out var f))
+        {
+            f = new Field(W.Map.Cells);
+            fields[b.Id] = f;
+        }
+        if (f.Version != fieldVersion)
+        {
+            Finder.Field(this, W.Map.Index(b.Entry.X, b.Entry.Y), f.Next);
+            f.Version = fieldVersion;
+        }
+        return f.Next;
     }
 
     void ProcessPaths()
@@ -43,7 +98,7 @@ public sealed partial class Game
             W.PathRequests.RemoveAt(0);
             var r = FindResident(q.Resident);
             if (r is null || r.PathSeq != q.Seq) continue; // запрос устарел: житель ушёл или послан заново — бюджет не тратит
-            budget -= Finder.Find(this, r.Y * W.Map.Size + r.X, q.To, q.Free, r.Path);
+            budget -= q.Building != 0 ? FieldPath(r, q.Building) : Finder.Find(this, r.Y * W.Map.Size + r.X, q.To, q.Free, r.Path);
             r.PathAt = 0;
             r.Progress = 0;
         }
@@ -65,7 +120,8 @@ public sealed partial class Game
                     r.Path.Clear();
                     r.PathAt = 0;
                     r.Progress = 0;
-                    Send(r, r.Target, r.Free);
+                    if (r.TargetBuilding != 0 && FindBuilding(r.TargetBuilding) is { } b) SendTo(r, b);
+                    else Send(r, r.Target, r.Free);
                     break;
                 }
                 long cost = Steps.Of(W.Map, next);
@@ -98,5 +154,19 @@ public sealed partial class Game
         if (!Finder.Reachable(this, map.Index(r.X, r.Y), to)) return Outcome.No("unreachable", $"до клетки ({c.X}, {c.Y}) не дойти по суше");
         Send(r, to, c.Free);
         return Outcome.Done($"житель №{r.Id} пойдёт к ({c.X}, {c.Y})", r.Id);
+    }
+
+    /// <summary>Чит для тестов и ботов: послать жителя к входу постройки — путь по полю.</summary>
+    Outcome CheatGo(Command.CheatGo c)
+    {
+        var r = FindResident(c.Resident);
+        if (r is null) return Outcome.No("unknown_id", $"нет жителя №{c.Resident}");
+        if (r.Settlement != c.Settlement) return Outcome.No("not_yours", $"№{c.Resident} — житель чужого поселения");
+        var b = FindBuilding(c.Building);
+        if (b is null) return Outcome.No("unknown_id", $"нет постройки №{c.Building}");
+        if (!W.Map.In(b.Entry.X, b.Entry.Y) || !Finder.Reachable(this, W.Map.Index(r.X, r.Y), W.Map.Index(b.Entry.X, b.Entry.Y)))
+            return Outcome.No("unreachable", $"до входа «{B.BuildingOrThrow(b.Type).Name}» №{b.Id} не дойти по суше");
+        SendTo(r, b);
+        return Outcome.Done($"житель №{r.Id} пойдёт к «{B.BuildingOrThrow(b.Type).Name}» №{b.Id}", r.Id);
     }
 }

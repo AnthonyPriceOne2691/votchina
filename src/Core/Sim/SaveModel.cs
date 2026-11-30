@@ -21,7 +21,7 @@ public static class SaveFormat
     [
         (1, "3024276aed01e762"),
         (2, "d7e37c4e6ad00be1"),
-        (3, "55ad187bc4ce9a95"),
+        (3, "b072b810688b792f"),
     ];
 
     /// <summary>Отпечаток схемы сохранения: имена и типы полей всех записей файла и номера видов в слоях карты.</summary>
@@ -122,6 +122,8 @@ public sealed class PathRequestDto
     public required int Resident { get; init; }
     public required int To { get; init; }
     public required bool Free { get; init; }
+    /// <summary>Постройка, к входу которой путь (по полю); 0 — цель клетка.</summary>
+    public required int Building { get; init; }
 }
 
 public sealed class SettingsDto
@@ -207,6 +209,7 @@ public sealed class ResidentDto
     public required int PathAt { get; init; }
     public required long Progress { get; init; }
     public required int Target { get; init; }
+    public required int TargetBuilding { get; init; }
     public required bool Free { get; init; }
     public required long PathSeq { get; init; }
 }

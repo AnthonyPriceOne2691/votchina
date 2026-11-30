@@ -300,4 +300,97 @@ public static class PathTests
         Assert.True(r.Path.Count > 0, "ещё идёт");
         Assert.Equal(0L, bytes, "шаг по пути ничего не выделяет");
     }
+
+    // ---------- поле к входу постройки ----------
+
+    static MapBuilding Barn(Game g) => g.W.Buildings.First(b => b.Stock is not null);
+
+    /// <summary>Тиков до входа постройки: по полю (cheat go) или поиском к той же клетке (cheat walk).</summary>
+    static int TicksTo(Game g, (int X, int Y) from, MapBuilding b, bool field)
+    {
+        var r = g.W.Residents[0];
+        r.X = from.X;
+        r.Y = from.Y;
+        var o = g.Submit(field ? $"cheat go {r.Id} {b.Id}" : $"cheat walk {r.Id} {b.Entry.X} {b.Entry.Y}");
+        Assert.True(o.Ok, o.Text);
+        for (int t = 1; t < 100_000; t++)
+        {
+            g.Tick();
+            if ((r.X, r.Y) == b.Entry) return t;
+        }
+        throw new InvalidOperationException("не дошёл");
+    }
+
+    [Probe("путь: поле к входу")]
+    [Test("13.7")]
+    public static void Field_to_the_barn_is_as_fast_as_the_search()
+    {
+        var m = Meadow();
+        Trail(m, 1, 10, 22, 10);
+        Trail(m, 22, 10, 22, 30);
+        foreach (var from in new[] { (2, 2), (1, 10), (5, 28), (12, 15), (30, 2) })
+        {
+            var a = New(m);
+            var b = New(m);
+            int byField = TicksTo(a, from, Barn(a), field: true), bySearch = TicksTo(b, from, Barn(b), field: false);
+            Assert.Equal(bySearch, byField, $"от {from} до амбара: по полю {byField} тиков, поиском {bySearch}");
+        }
+    }
+
+    [Test("13.7")]
+    public static void Field_is_rebuilt_when_a_building_stands_in_the_way()
+    {
+        var g = New(Meadow());
+        var barn = Barn(g);
+        var r = g.W.Residents[0];
+        TicksTo(g, (2, 12), barn, field: true); // поле посчитано и прогрето
+        var house = g.Submit(TestWorld.Build("house", 8, 11));
+        Assert.True(house.Ok, "изба поперёк прежнего пути");
+        var cells = g.FindBuilding(house.Id)!;
+        r.X = 2;
+        r.Y = 12;
+        Assert.True(g.Submit($"cheat go {r.Id} {barn.Id}").Ok, "снова к амбару");
+        for (int t = 0; t < 3000 && (r.X, r.Y) != barn.Entry; t++)
+        {
+            g.Tick();
+            Assert.False(cells.Covers(g.W.Map.Index(r.X, r.Y)), $"тик {t}: житель в избе ({r.X}, {r.Y}) — поле не пересчитали");
+        }
+        Assert.Equal(barn.Entry, (r.X, r.Y), "дошёл до амбара в обход");
+    }
+
+    [Probe("путь: поле к входу")]
+    [Test("закон 5")]
+    public static void Cold_field_after_load_spends_the_same_budget()
+    {
+        // в одной партии поле к амбару уже посчитано, в загруженной — нет: тик платит длиной пути, поэтому ход игры один
+        var g = New(Meadow(64));
+        var barn = Barn(g);
+        TicksTo(g, (2, 2), barn, field: true);
+        var b = Game.Load(T, g.Save());
+        foreach (var game in new[] { g, b })
+            foreach (var r in game.W.Residents)
+            {
+                r.X = 2 + r.Id;
+                r.Y = 3;
+                Assert.True(game.Submit($"cheat go {r.Id} {barn.Id}").Ok, "все к амбару");
+            }
+        for (int t = 0; t < 600; t++)
+        {
+            g.Tick();
+            b.Tick();
+        }
+        Assert.Equal(g.Hash(), b.Hash(), "тёплое поле и холодное после загрузки — одна игра");
+    }
+
+    [Test("закон 6")]
+    public static void Go_command_refuses_without_changing_anything()
+    {
+        var g = New(Meadow());
+        string before = g.Hash();
+        int id = g.W.Residents[0].Id, barn = Barn(g).Id;
+        Assert.Equal("unknown_id", g.Submit($"cheat go 999 {barn}").Code, "нет жителя");
+        Assert.Equal("unknown_id", g.Submit($"cheat go {id} 999").Code, "нет постройки");
+        Assert.Equal("bad_command", g.Submit($"cheat go {id}").Code, "без постройки");
+        Assert.Equal(before, g.Hash(), "отказы ничего не меняют");
+    }
 }

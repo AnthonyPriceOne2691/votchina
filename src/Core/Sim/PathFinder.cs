@@ -170,6 +170,56 @@ internal sealed class PathFinder
         return nodes;
     }
 
+    /// <summary>
+    /// Поле к входу постройки: Дейкстра от входа назад, с теми же ценами, что у поиска (вход в клетку — её время,
+    /// вне сети ×offnet). next[c] — следующая клетка к входу, −1 — от c не дойти, у самого входа — он сам.
+    /// Один обход области — как два поиска, а дальше путь к постройке от любой клетки — по полю, без поиска.
+    /// </summary>
+    public void Field(Game game, int entry, int[] next)
+    {
+        Ensure(game);
+        Array.Fill(next, -1);
+        var map = game.W.Map;
+        var steps = game.Steps;
+        bool ice = steps.IceWalkable;
+        if (!Open(map, entry, ice)) return;
+        if (++stamp == int.MaxValue)
+        {
+            Array.Clear(seen);
+            Array.Clear(done);
+            stamp = 1;
+        }
+        count = 0;
+        g[entry] = 0;
+        seen[entry] = stamp;
+        next[entry] = entry;
+        Push(entry);
+        while (count > 0)
+        {
+            int v = (int)(Pop() & 0xFFFF);
+            if (done[v] == stamp) continue;
+            done[v] = stamp;
+            int vx = v % n, vy = v / n;
+            long into = steps.Of(map, v) * (long)(steps.Network(map, v) ? Straight : steps.OffnetRaw);
+            for (int k = 0; k < 8; k++)
+            {
+                int ux = vx + Dx[k], uy = vy + Dy[k];
+                if (!map.In(ux, uy)) continue;
+                int u = uy * n + ux;
+                if (done[u] == stamp || !Open(map, u, ice)) continue;
+                bool diag = k >= 4;
+                if (diag && (!Open(map, vy * n + ux, ice) || !Open(map, uy * n + vx, ice))) continue;
+                long cost = into * (diag ? Diagonal : Straight) / Straight;
+                long d = g[v] + cost;
+                if (seen[u] == stamp && d >= g[u]) continue;
+                seen[u] = stamp;
+                g[u] = d;
+                next[u] = v;
+                Push(d << 16 | (uint)u);
+            }
+        }
+    }
+
     /// <summary>Нижняя граница остатка: восьмисторонняя длина × самый быстрый шаг сезона, без ×offnet.</summary>
     long Estimate(int i, int tx, int ty, int fastest)
     {
