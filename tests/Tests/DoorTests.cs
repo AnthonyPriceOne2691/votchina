@@ -207,6 +207,73 @@ public static class DoorTests
                 }
     }
 
+    /// <summary>
+    /// Полосы под любым углом — сверка с простой геометрией в дробях: углы раздутых прямоугольников, тени на четыре оси.
+    /// Пары и места — по своему счётчику (без Random), спорные в 2 см от касания пропускаем: ядро считает в целых.
+    /// </summary>
+    [Probe("закладка: клетки и зазор")]
+    [Test("14.9")]
+    public static void Strips_at_any_angle_match_plain_geometry()
+    {
+        var m = new Margins(300, 150);
+        ulong r = 12345;
+        int Next(int n) { r = r * 6364136223846793005UL + 1442695040888963407UL; return (int)((r >> 33) % (ulong)n); }
+        int pairs = 0, near = 0, close = 0, edges = 0, inside = 0;
+        for (int k = 0; k < 20000; k++)
+        {
+            var a = new Footprint(6000 + Next(400), 6000 + Next(400), Next(360), 1 + Next(4), 1 + Next(4));
+            var b = new Footprint(6000 + Next(2400) - 800, 6000 + Next(2400) - 800, Next(360), 1 + Next(4), 1 + Next(4));
+            double gap = Gap(Corners(a, m), Corners(b, m));
+            if (Math.Abs(gap) < 2) { near++; continue; }
+            Assert.Equal(gap < 0, Footprint.Overlap(a, b, Cell, m), $"{a} и {b}: просвет между полосами {gap:0.0} см");
+            Assert.Equal(gap < 0, Footprint.Overlap(b, a, Cell, m), $"{b} и {a}: проверка не зависит от порядка");
+            pairs++;
+            if (gap < 0) close++;
+        }
+        // край: постройка у любого края карты 12 000 см; раздутая — внутри карты, ужатой на полосу с боков
+        for (int k = 0; k < 20000; k++)
+        {
+            int along = Next(12000), depth = Next(1500);
+            var (cx, cy) = Next(4) switch { 0 => (depth, along), 1 => (12000 - depth, along), 2 => (along, depth), _ => (along, 12000 - depth) };
+            var f = new Footprint(cx, cy, Next(360), 1 + Next(4), 1 + Next(4));
+            double edge = Corners(f, m).Min(p => Math.Min(Math.Min(p.X, 12000 - p.X), Math.Min(p.Y, 12000 - p.Y))) - m.Side;
+            if (Math.Abs(edge) < 2) continue;
+            Assert.Equal(edge >= 0, f.InsideMap(Cell, 12000, m, m.Side), $"{f} у края: запас {edge:0.0} см");
+            edges++;
+            if (edge >= 0) inside++;
+        }
+        Assert.True(pairs > 15000 && close > 2000 && pairs - close > 2000, $"пар {pairs}, тесных {close}, спорных {near}");
+        Assert.True(inside > 3000 && edges - inside > 3000, $"у края {edges}, из них внутри {inside}");
+    }
+
+    /// <summary>Углы прямоугольника, раздутого на полосы: с боков и сзади Side, спереди (по n) Front, см.</summary>
+    static (double X, double Y)[] Corners(Footprint f, Margins m)
+    {
+        double th = f.Angle * Math.PI / 180, ux = Math.Cos(th), uy = Math.Sin(th), nx = -Math.Sin(th), ny = Math.Cos(th);
+        double hu = f.W * Cell / 2.0 + m.Side;
+        var list = new List<(double, double)>();
+        foreach (double a in new[] { -hu, hu })
+            foreach (double b in new[] { -(f.H * Cell / 2.0 + m.Side), f.H * Cell / 2.0 + m.Front })
+                list.Add((f.Cx + a * ux + b * nx, f.Cy + a * uy + b * ny));
+        return [.. list];
+    }
+
+    /// <summary>Просвет между выпуклыми четырёхугольниками по разделяющим осям (их сторонам), см: меньше нуля — пересеклись.</summary>
+    static double Gap((double X, double Y)[] p, (double X, double Y)[] q)
+    {
+        double best = double.NegativeInfinity;
+        foreach (var poly in new[] { p, q })
+            for (int i = 0; i < 2; i++)
+            {
+                double ex = poly[i == 0 ? 1 : 2].X - poly[0].X, ey = poly[i == 0 ? 1 : 2].Y - poly[0].Y, len = Math.Sqrt(ex * ex + ey * ey);
+                double lx = ex / len, ly = ey / len;
+                double pMin = p.Min(c => c.X * lx + c.Y * ly), pMax = p.Max(c => c.X * lx + c.Y * ly);
+                double qMin = q.Min(c => c.X * lx + c.Y * ly), qMax = q.Max(c => c.X * lx + c.Y * ly);
+                best = Math.Max(best, Math.Max(qMin - pMax, pMin - qMax));
+            }
+        return best;
+    }
+
     [Test("14.9")]
     public static void No_strip_and_no_gap_is_a_load_error()
     {
