@@ -15,30 +15,46 @@ command -v dotnet >/dev/null 2>&1 || PATH="/usr/local/share/dotnet:$PATH"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 build() { dotnet build Votchina.slnx -c Release -nologo -v quiet -tl:off -clp:ErrorsOnly; }
 
-# Замок: сборка одна на всех сессии студии (docs/студия.md, «Сборка»). mkdir атомарен; замок умершего прогона снимается.
-lock="$PWD/.stand.lock"
-while ! mkdir "$lock" 2>/dev/null; do
-  owner=$(cat "$lock/pid" 2>/dev/null || true)
-  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
-    rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
-    continue
-  fi
-  [ -n "${waited:-}" ] || echo "стенд занят другим прогоном (pid ${owner:-?}) — жду…" >&2
-  waited=1
-  sleep 1
-done
-echo $$ > "$lock/pid"
-trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT
+# Замок: сборка одна на всех сессии студии (docs/студия.md, «Сборка»). flock через /usr/bin/lockf, как у гейта (заявка
+# ведущего 30.11): замок держит сторож — lockf, а под ним цикл, что ждёт смерти этого скрипта. Скрипт вышел или убит, даже
+# kill -9, — сторож уходит, и замок снимает система: застрявших замков не бывает, чистить нечего. Дети сторожа замок не
+# держат (lockf не отдаёт его по наследству). Сигналы — самому скрипту, как раньше: Ctrl-C и kill останавливают прогон,
+# а не сторожа. Сторожа убили — замок потерян: held() перед каждым шагом, и прогон стоит. Проверка — StandScriptTests.
+lock="$PWD/.stand.flock"
+LOCKF=/usr/bin/lockf
+[ -x "$LOCKF" ] || { echo "стенд: нет $LOCKF (он из macOS) — замок не взять" >&2; exit 1; }
+flag="$lock.$$"
+rm -f "$flag"
+"$LOCKF" -k "$lock" /bin/sh -c 'touch "$1"; while kill -0 "$2" 2>/dev/null; do sleep 0.2; done' сторож "$flag" "$$" </dev/null >/dev/null 2>&1 &
+guard=$!
+release() { pkill -P "$guard" 2>/dev/null || true; kill "$guard" 2>/dev/null || true; wait "$guard" 2>/dev/null || true; rm -f "$flag"; }
+trap release EXIT
 trap 'exit 130' INT TERM # Ctrl-C — выход (замок снимет EXIT), а не дальше без замка
+waits=0
+while [ ! -e "$flag" ]; do
+  kill -0 "$guard" 2>/dev/null || { echo "стенд: замок $(basename "$lock") не взять" >&2; exit 1; }
+  waits=$((waits + 1))
+  if [ "$waits" = 3 ]; then
+    others=$(/usr/sbin/lsof -t -- "$lock" 2>/dev/null | grep -vx "$guard" | tr '\n' ' ' || true)
+    echo "стенд занят другим прогоном (pid ${others% }) — жду…" >&2
+  fi
+  sleep 0.1
+done
+rm -f "$flag"
+# Замок ещё наш: сторож жив и держит нынешний файл замка — его не убили, а .stand.flock не удаляли и не подменяли.
+held() { /usr/sbin/lsof -a -p "$guard" -- "$lock" >/dev/null 2>&1 || { echo "стенд: замок потерян (убит сторож или удалён $(basename "$lock")) — стоп" >&2; exit 1; }; }
 case "${1:-help}" in
   check)
+    held
     build
     # Тесты красные — слой 0 всё равно идёт: его сводка (А1 с файлом, путём и текстом) нужна автору данных.
     # Тесты прерваны (код от 128: Ctrl-C, kill) — дальше не идём. Последняя строка при красных тестах — про них,
     # а не зелёная сводка слоя 0. Код выхода держит StandScriptTests: от него зависит гейт.
     tests=0
+    held
     dotnet artifacts/bin/Tests/release/Votchina.Tests.dll || tests=$?
     [ "$tests" -lt 128 ] || exit "$tests"
+    held
     layer0=0
     dotnet artifacts/bin/Tools/release/stand.dll check || layer0=$?
     if [ "$tests" != 0 ]; then
@@ -47,6 +63,7 @@ case "${1:-help}" in
     fi
     exit "$layer0" ;;
   test)
+    held
     build
     shift
     dotnet artifacts/bin/Tests/release/Votchina.Tests.dll "$@" ;;
@@ -56,6 +73,7 @@ case "${1:-help}" in
     # в dotnet, и код выхода — его (проверка 30.11: без exec партию не останавливал обычный kill). Копия —
     # stand-play.<pid>: после exec pid тот же; копии с мёртвым pid (после выхода, kill -9, упавшего cp) убираются здесь,
     # под замком. Вывод сборки — в stderr: в stdout у агента только партия. Проверка — StandScriptTests.
+    held
     build >&2
     tmp="${TMPDIR:-/tmp}"
     tmp="${tmp%/}"
@@ -69,10 +87,13 @@ case "${1:-help}" in
     rm -rf "$run"
     mkdir "$run"
     cp -R artifacts/bin/Tools/release/. "$run/"
-    rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true
+    held
+    release
     trap - EXIT INT TERM
     exec dotnet "$run/stand.dll" "$@" ;;
   *)
+    held
     build
+    held
     dotnet artifacts/bin/Tools/release/stand.dll "$@" ;;
 esac
