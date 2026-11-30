@@ -30,6 +30,10 @@ public static class Program
                 }
                 Console.WriteLine("отпечатки порогов записаны: " + Path.GetRelativePath(root, Stand.Thresholds.Lock(root, args[1])));
                 return 0;
+            case "speed":
+                return SpeedCommand.Run(root, args[1..], Console.Out, Console.Error, Path.Combine(root, "reports", "latest"));
+            case "play":
+                return PlayCommand.Run(root, args[1..], Console.In, Console.Out, Console.Error);
             case "help":
             case "--help":
                 Console.WriteLine("""
@@ -41,6 +45,10 @@ public static class Program
                       ./stand.sh diff <до> [<после>]   сверка двух отчётов layer0.json по каждой находке и метрике;
                                           пути от корня проекта; без «после» — с нынешним состоянием (для заявок судье)
                       ./stand.sh lock <решение>   отпечатки порогов — только сессия-судья после решения
+                      ./stand.sh speed [карт] [суток]   скорость ядра: постоянные карты × сутки на каждом размере, одна нить
+                                          (по умолчанию 50 × 30); замер, а не проверка — итог и в reports/latest/speed.txt
+                      ./stand.sh play <зерно> [small|normal|war] [сезон] [файл команд]   партия для ботов и агентов:
+                                          итог каждой команды, сводка и хэш; без файла — команды со стандартного входа
                     Отчёты: reports/latest/ (digest.txt — для сессии, owner.md — для владельца).
                     """);
                 return 0;

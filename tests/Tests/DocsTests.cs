@@ -160,8 +160,31 @@ public static class DocsTests
     {
         var b = Data();
         var rows = DocTables.Build("food", b)!;
-        Assert.Equal(b.AllGoods.Count(g => g.Nutrition is not null) + 2, rows.Count, "строка на каждую еду и шапка");
-        Assert.Contains("| Мясо | 1,2 |", rows.First(r => r.StartsWith("| Мясо", StringComparison.Ordinal)), "сытность из goods.json");
+        var foods = b.AllGoods.Where(g => g.Nutrition is not null).ToList();
+        var body = rows.Skip(2).Select(Cells).ToList();
+        Assert.Equal(foods.Count, body.Count, "строка на каждую еду");
+        for (int i = 0; i < foods.Count; i++)
+        {
+            var (g, c) = (foods[i], body[i]);
+            Assert.True(string.Equals(g.Name, c[0], StringComparison.OrdinalIgnoreCase), $"еда «{g.Name}», а в строке «{c[0]}»");
+            Assert.Equal(g.FoodKind ?? "—", c[2], $"вид еды у «{g.Name}» — из goods.json");
+            Assert.Equal(g.Stage, c[3], $"этап у «{g.Name}»");
+            Assert.Equal(g.St.Ru(), c[4], $"пометка у «{g.Name}»");
+            Assert.Equal(g.Note ?? "", c[5], $"заметка у «{g.Name}»");
+        }
+        Assert.Contains("| Мясо | 1,2 | мясо |", rows.First(r => r.StartsWith("| Мясо", StringComparison.Ordinal)), "сытность и вид еды из goods.json");
+        Assert.Contains("| Репа | 0,5 | овощи |", rows.First(r => r.StartsWith("| Репа", StringComparison.Ordinal)), "сытность дробью и вид еды");
+    }
+
+    [Test("проверка ведущего 29.11: в таблице запаса «не показано» видит и число по сезону")]
+    public static void Start_stock_unshown_sees_season_numbers()
+    {
+        var b = Data();
+        Assert.Equal(0, DocTables.Unshown("start-stock", b).Count, "сейчас таблица запаса показывает всё");
+        // Новое поле start.field.sown_plots (число по сезону), которого таблица не выводит: берём чужую запись и даём ей путь.
+        var ps = b.Entries.OfType<PS>().First(e => e.Path.StartsWith("seasons.", StringComparison.Ordinal));
+        typeof(Entry).GetProperty(nameof(Entry.Path))!.SetValue(ps, "start.field.sown_plots");
+        Assert.Equal("start.field.sown_plots (PS)", string.Join("; ", DocTables.Unshown("start-stock", b)), "число по сезону, которого нет в строках таблицы, — не показано");
     }
 
     [Test("разбор stand docs 29.11: у избы посадника пустая цена при «открыто»")]

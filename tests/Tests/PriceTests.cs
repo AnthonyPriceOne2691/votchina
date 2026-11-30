@@ -95,6 +95,20 @@ public static class PriceTests
             root["guests_buy"]!["food_surplus"] = false;
         });
         Assert.Equal(Verdict.NoNumber, r.Findings.FirstOrDefault(f => f.Key == "Д10")?.Verdict, "гостям нечего продать — «нет числа», а не тишина и не «в норме»");
+        Assert.Equal("гости не покупают ни одного товара", r.Findings.First(f => f.Key == "Д10").Text, "без «0 товаров»");
+    }
+
+    [Test("проверка ведущего 29.11: цена у гостей не посчиталась ни у одного товара — «нет числа» у товара, без общей второй")]
+    public static void D10_open_prices_are_not_reported_twice()
+    {
+        var r = Run("trade", root =>
+        {
+            root["guests_buy"]!["goods"] = new JsonArray("honey"); // мёд — с вывозной надбавкой, а она открыта
+            root["guests_buy"]!["food_surplus"] = false;
+            root["prices"]!["export_mult"]!.AsObject().Remove("v");
+        });
+        Assert.Equal(Verdict.NoNumber, r.Findings.FirstOrDefault(f => f.Key == "Д10:honey")?.Verdict, "надбавка открыта — у мёда «нет числа»");
+        Assert.True(r.Findings.All(f => f.Key != "Д10"), "общей «нет числа» сверху нет — она повторила бы то же число");
     }
 
     [Probe("Д10")]

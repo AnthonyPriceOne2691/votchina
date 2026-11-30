@@ -29,6 +29,12 @@ public partial class Bench : Node
     public double Seconds { get; set; } = 60;
     public string RunName { get; set; } = "bench";
 
+    /// <summary>Камера стоит на виде (замер одного вида), иначе летает по кругу.</summary>
+    public bool Still { get; set; }
+
+    /// <summary>Что мерили: вид, сглаживание, сколько изб — пишется в итог.</summary>
+    public string Setup { get; set; } = "";
+
     readonly List<double> intervals = [];
     readonly List<double> stamps = [];
     ulong startUsec;
@@ -46,7 +52,8 @@ public partial class Bench : Node
         intervals.Add((now - lastUsec) / 1000.0);
         stamps.Add(t);
         lastUsec = now;
-        Fly(t);
+        if (!Still)
+            Fly(t);
         if (t < Seconds)
             return;
         SetProcess(false);
@@ -87,6 +94,8 @@ public partial class Bench : Node
         var json = new JsonObject
         {
             ["имя"] = RunName,
+            ["что"] = Setup,
+            ["камера"] = Still ? "стоит" : "летает",
             ["когда"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
             ["окно_пикселей"] = DisplayServer.WindowGetSize().ToString(),
             ["вертикальная_синхронизация"] = DisplayServer.WindowGetVsyncMode() != DisplayServer.VSyncMode.Disabled,
@@ -97,7 +106,7 @@ public partial class Bench : Node
         File.WriteAllText(Path.Combine(dir, RunName + ".json"), json.ToJsonString(Pretty));
         foreach (JsonNode? line in minutes)
             GD.Print("нагрев: " + line!.ToJsonString(Line));
-        GD.Print("нагрев, весь прогон: " + json["весь_прогон"]!.ToJsonString(Line));
+        GD.Print($"нагрев, весь прогон ({Setup}, окно {DisplayServer.WindowGetSize()}): " + json["весь_прогон"]!.ToJsonString(Line));
     }
 
     static JsonObject Summary(int minute, List<double> ms)
