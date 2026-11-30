@@ -17,6 +17,33 @@ public partial class Ground : Node3D
     public MapData Map { get; init; } = null!;
     public int Seed { get; init; } = 1;
 
+    /// <summary>Подсадки самопроверки «окно = ядро»: height — вся земля на 0,3 м выше; seam — нормали края по шагу 1 м.</summary>
+    public string Fault { get; init; } = "";
+
+    /// <summary>Высота узла сетки 1 м на карте (gx, gz — метры от угла).</summary>
+    public float FineHeight(int gx, int gz) => fine[gz * (side + 1) + gx];
+
+    /// <summary>Вершины края карты у кусков карты и у каймы: высота и нормаль — то, что ушло в сетки (для охраны шва).</summary>
+    readonly Dictionary<(int X, int Z), (float Y, Vector3 N)> edgeFine = [];
+    readonly Dictionary<(int X, int Z), (float Y, Vector3 N)> edgeMargin = [];
+
+    /// <summary>Шов по краю карты: у куска карты и у каймы общая вершина — одна высота и одна нормаль. Ответ — расхождения.</summary>
+    public List<string> SeamMismatches()
+    {
+        var bad = new List<string>();
+        foreach (var (key, m) in edgeMargin)
+        {
+            if (!edgeFine.TryGetValue(key, out var f))
+                continue;
+            float angle = Mathf.RadToDeg(f.N.AngleTo(m.N));
+            if (MathF.Abs(f.Y - m.Y) > 1e-3f || angle > 0.1f)
+                bad.Add($"шов у ({key.X}; {key.Z}): высота {f.Y:0.###}/{m.Y:0.###}, нормали врозь на {angle:0.#}°");
+        }
+        if (edgeFine.Count == 0 || edgeMargin.Count == 0)
+            bad.Add("шов: вершин края нет — сравнить нечего");
+        return bad;
+    }
+
     /// <summary>Сторона карты, м.</summary>
     public float Size => side;
 
@@ -64,7 +91,7 @@ public partial class Ground : Node3D
         var h = new float[w * w];
         for (int gz = 0; gz <= side; gz++)
             for (int gx = 0; gx <= side; gx++)
-                h[gz * w + gx] = shape.MapHeight(gx, gz);
+                h[gz * w + gx] = shape.MapHeight(gx, gz) + (Fault == "height" ? 0.3f : 0f);
         SealEdges(h);
         return h;
     }
@@ -135,11 +162,16 @@ public partial class Ground : Node3D
             {
                 float x = x0 + i * stride, z = z0 + j * stride;
                 float y = HeightAt(x, z);
-                var normal = new Vector3(HeightAt(x - stride, z) - HeightAt(x + stride, z), 2f * stride, HeightAt(x, z - stride) - HeightAt(x, z + stride)).Normalized();
+                // На краю карты нормаль — по шагу каймы у обоих кусков: свет по шву один (у сетки 1 м и каймы расходился до 11°).
+                bool edge = x == 0f || z == 0f || x == side || z == side;
+                int d = edge && !(Fault == "seam" && stride == 1) ? step : stride;
+                var normal = new Vector3(HeightAt(x - d, z) - HeightAt(x + d, z), 2f * d, HeightAt(x, z - d) - HeightAt(x, z + d)).Normalized();
                 int k = j * w + i;
                 verts[k] = new Vector3(x, y, z);
                 normals[k] = normal;
                 colors[k] = shape.ColorAt(x, z, y - WaterLevel, normal.Y);
+                if (edge && x >= 0f && z >= 0f && x <= side && z <= side)
+                    (stride == 1 ? edgeFine : edgeMargin)[((int)x, (int)z)] = (y, normal);
             }
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);

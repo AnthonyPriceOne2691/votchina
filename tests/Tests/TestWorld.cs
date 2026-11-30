@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Votchina.Core;
 using Votchina.Core.Balance;
 using Votchina.Core.Maps;
@@ -19,6 +20,34 @@ public static class TestWorld
     {
         var r = BalanceLoader.LoadDir(Repo.Balance);
         return r.Ok ? r.Data! : throw new InvalidOperationException("таблицы не загрузились: " + string.Join("; ", r.Errors.Select(e => $"{e.File} {e.Path}: {e.Text}")));
+    }
+
+    /// <summary>
+    /// Таблицы с прежней полосой: gap 3 м — по 1,5 м со всех сторон, без front_margin, side_margin и сдвига двери у всех построек.
+    /// На них — тесты мест и входов, чьи клетки посчитаны до полос 14.9 и сдвига двери 14.5: числа полос — прикидка
+    /// геймдизайнера и будут двигаться, а эти тесты держат правила, а не числа. Полосы и сдвиг держат DoorTests на своих таблицах.
+    /// </summary>
+    public static BalanceData Gap3 { get; } = Patched("buildings", root =>
+    {
+        var c = root["construction"]!.AsObject();
+        c.Remove("front_margin");
+        c.Remove("side_margin");
+        c["gap"] = new JsonObject { ["name"] = "прежний зазор", ["v"] = 3, ["unit"] = "м", ["st"] = "прикидка" };
+        foreach (var b in root["buildings"]!.AsArray()) b!.AsObject().Remove("door_offset");
+    });
+
+    /// <summary>Настоящие таблицы с правкой одного файла; не загрузились — исключение с ошибками.</summary>
+    public static BalanceData Patched(string file, Action<JsonNode> patch)
+    {
+        var r = BalanceLoader.Load(n =>
+        {
+            string text = Repo.ReadBalance(n);
+            if (n != file) return text;
+            var root = JsonNode.Parse(text)!;
+            patch(root);
+            return root.ToJsonString();
+        });
+        return r.Ok ? r.Data! : throw new InvalidOperationException("таблицы с правкой не загрузились: " + string.Join("; ", r.Errors.Select(e => $"{e.File} {e.Path}: {e.Text}")));
     }
 
     public static MapData Map()
@@ -47,8 +76,9 @@ public static class TestWorld
         return m;
     }
 
-    public static Game New(Season season = Season.Summer, ulong seed = 1) =>
-        Game.New(B, new Settings(seed, 32, season), Map());
+    /// <summary>Партия на ручной карте: таблицы — настоящие или свои (<see cref="Gap3"/>).</summary>
+    public static Game New(Season season = Season.Summer, ulong seed = 1, BalanceData? b = null) =>
+        Game.New(b ?? B, new Settings(seed, 32, season), Map());
 
     /// <summary>Команда стройки по клеткам: постройка без поворота, левый верхний угол — клетка (x, y); середина — в см.</summary>
     public static string Build(string type, int x, int y, int angle = 0)

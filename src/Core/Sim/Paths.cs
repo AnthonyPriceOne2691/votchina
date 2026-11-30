@@ -182,7 +182,7 @@ public sealed partial class Game
                 r.X = next % n;
                 r.Y = next / n;
                 r.PathAt++;
-                Tread(next);
+                Trails.Tread(this, next);
             }
             if (r.Path.Count > 0 && r.PathAt >= r.Path.Count)
             {

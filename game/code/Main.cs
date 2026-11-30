@@ -13,6 +13,7 @@ public partial class Main : Node3D
 
     Launch launch = new();
     Wind? wind;
+    Smoke? smoke;
     int frames;
 
     public override void _Ready()
@@ -57,6 +58,11 @@ public partial class Main : Node3D
             GetTree().Quit(SnapCompare.Run(launch.CompareA, launch.CompareB));
             return;
         }
+        if (launch.Sweep > 0)
+        {
+            GetTree().Quit(SceneParts.Sweep(this, launch));
+            return;
+        }
         Build();
     }
 
@@ -84,7 +90,8 @@ public partial class Main : Node3D
             Cascades = launch.Shadows,
         };
         AddChild(clock);
-        wind = AddWind();
+        wind = SceneParts.AddWind(this, launch);
+        smoke = SceneParts.AddSmoke(this, launch, scene, wind, clock, rig);
         RenderModes.Apply(GetViewport(), launch.Aa);
         AddChild(new ViewPanel
         {
@@ -96,10 +103,13 @@ public partial class Main : Node3D
             StartOpen = launch.Panel,
         });
         AddMode(scene, rig, clock);
+        if (launch.CheckFrames > 0 && !SceneParts.CheckScene(scene))
+            GetTree().Quit(1);
         ShowNotice(CoreGame.Notice(scene.Party));
         var w = scene.Party.Game.W;
         GD.Print($"Вотчина: окно готово; карта {w.Map.Size}×{w.Map.Size} клеток, зерно {w.Settings.Seed}; " +
-            $"свет — {scene.LookPath}, построек старта {w.Buildings.Count}, изб {scene.Houses.Count}, модель избы — {(scene.IzbaPath.Length > 0 ? scene.IzbaPath : "нет")}");
+            $"свет — {scene.LookPath}, построек старта {w.Buildings.Count}, изб {scene.Houses.Count}, модель избы — {(scene.IzbaPath.Length > 0 ? scene.IzbaPath : "нет")}, " +
+            $"источников дыма {scene.Smoke.Count}");
     }
 
     /// <summary>Мир сцены: партия ядра по зерну, земля по её карте, свет, избы старта и (для замеров) деревня.</summary>
@@ -107,7 +117,12 @@ public partial class Main : Node3D
     {
         var party = CoreGame.New(launch.Seed, launch.MapCells, launch.Fault == "dishonest" ? launch.Seed : null);
         var game = party.Game;
-        var ground = new Ground { Name = "Ground", Map = game.W.Map, Seed = (int)(game.W.Settings.Seed % int.MaxValue) };
+        SceneParts.Faults(launch);
+        int missing = launch.CheckFrames > 0 ? SceneCheck.AddAngled(game) : 0;   // стройки под углами — только в проверке
+        var ground = new Ground
+        {
+            Name = "Ground", Map = game.W.Map, Seed = (int)(game.W.Settings.Seed % int.MaxValue), Fault = launch.Fault ?? "",
+        };
         AddChild(ground);
 
         string lookPath = Looks.First(p => ResourceLoader.Exists(p));
@@ -122,9 +137,10 @@ public partial class Main : Node3D
             : new Vector3((map.StartX + 0.5f) * Ground.Cell, 0f, (map.StartY + 0.5f) * Ground.Cell);
         site.Y = ground.HeightAt(site.X, site.Z);
 
+        var smoke = placed.SelectMany(p => p.Smoke).ToList();
         int village = TestVillage.Build(this, site, launch.Village, ground.HeightAt,
-            (x, z) => ground.HeightAt(x, z) > 0.2f && placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f));
-        return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village);
+            (x, z) => ground.HeightAt(x, z) > 0.2f && placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f), smoke);
+        return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village, placed, smoke, missing);
     }
 
     /// <summary>Что делает окно: замер, снимок или игра (с самопроверкой камеры по ключу).</summary>
@@ -173,32 +189,6 @@ public partial class Main : Node3D
             AddChild(new CameraSelfTest { Name = "CameraSelfTest", Rig = rig, Controller = input, Home = scene.Site });
         else if (launch.CheckFrames <= 0)
             DisplayServer.WindowSetMode(DisplayServer.WindowMode.Maximized);
-    }
-
-    /// <summary>
-    /// Ветер сцены (до ветра ядра — из ключа и панели). На снимке и в проверке воздух стоит — кадр повторяется.
-    /// В проверке с окном — шейдер-проба во всё окно: по её цветам проверка видит, дошёл ли ветер до шейдеров.
-    /// </summary>
-    Wind AddWind()
-    {
-        var w = new Wind
-        {
-            Name = "Wind",
-            From = launch.WindSetting.From,
-            Force = launch.WindSetting.Force,
-            Frozen = launch.Snap is not null || launch.CheckFrames > 0,
-            FaultSkip = launch.Fault == "wind",
-        };
-        AddChild(w);
-        if (launch.CheckFrames > 0 && DisplayServer.GetName() != "headless")
-        {
-            var layer = new CanvasLayer { Name = "WindProbe", Layer = 100 };
-            var rect = new ColorRect { Material = new ShaderMaterial { Shader = Wind.ProbeShader() } };
-            rect.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-            layer.AddChild(rect);
-            AddChild(layer);
-        }
-        return w;
     }
 
     /// <summary>Надпись игроку сверху на десять секунд (нечестное зерно и другое, что окно должно сказать сразу).</summary>
@@ -258,10 +248,17 @@ public partial class Main : Node3D
             }
             GD.Print($"ветер: в шейдерах как задано — откуда {wind.NowFrom:0}°, сила {wind.NowForce:0.##}, куда ({wind.Dir.X:0.##}; {wind.Dir.Y:0.##})");
         }
+        if (smoke is not null && wind is not null && SceneCheck.SmokeDrift(smoke, wind) is { Count: > 0 } drift)
+        {
+            GD.PushError("окно ≠ ядро: " + string.Join("; ", drift));
+            GetTree().Quit(1);
+            return;
+        }
         GetTree().Quit();
     }
 }
 
 /// <summary>Что построено на сцене: партия ядра, земля, свет, избы старта; Site — первая изба (точка камеры).</summary>
 internal sealed record Scenery(
-    NewParty Party, Ground Ground, Node3D Look, string LookPath, string IzbaPath, List<Vector3> Houses, Vector3 Site, int Village);
+    NewParty Party, Ground Ground, Node3D Look, string LookPath, string IzbaPath, List<Vector3> Houses, Vector3 Site, int Village,
+    IReadOnlyList<Placed> Placed, IReadOnlyList<SmokeSource> Smoke, int MissingAngles);

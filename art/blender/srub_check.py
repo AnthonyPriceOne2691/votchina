@@ -34,6 +34,8 @@ CASES = (
     ("canopy_shed", "canopy", 4.0, 2.6, dict()),
     ("canopy_gable", "canopy", 6.0, 4.0, dict(kind="gable", pitch=30.0)),
     ("canopy_long", "canopy", 9.0, 3.0, dict(h_eave=2.3)),
+    ("dran_small", "srub", 4.0, 3.2, dict(openings=[("y-", 0.0, 0.85, 1, 5)], courses=8, height=2.0, pitch=38.0,
+                                          roof_kind="dran")),   # дрань: 30.11 — пластины вдоль ската, без «шахматки»
 )
 REF = {}   # заполняется ниже строкой REF_JSON
 
@@ -91,6 +93,6 @@ def main():
         raise SystemExit(1)
 
 
-REF.update(json.loads('{"square6": "6c5121acbaaa", "barn9x6": "e4c9ed0b6907", "long_door": "b875c214971e", "noroof": "a4e517831568", "barn_stulya_poval": "35b2d0a5e4dd", "small_stulya": "d81745a7edbb", "noroof_lift": "dde3628de8b9", "canopy_shed": "698f233bf333", "canopy_gable": "289f37400a11", "canopy_long": "2dede6da3d78"}'))   # 30.11.2026, первые четыре — как до стульев и навеса
+REF.update(json.loads('{"square6": "6c5121acbaaa", "barn9x6": "e4c9ed0b6907", "long_door": "b875c214971e", "noroof": "a4e517831568", "barn_stulya_poval": "35b2d0a5e4dd", "small_stulya": "d81745a7edbb", "noroof_lift": "dde3628de8b9", "canopy_shed": "698f233bf333", "canopy_gable": "289f37400a11", "canopy_long": "2dede6da3d78", "dran_small": "fcf6bcfd7055"}'))   # 30.11.2026, первые четыре — как до стульев и навеса; дрань — после правки 30.11 (пластины вдоль ската)
 if __name__ == "__main__":
     main()

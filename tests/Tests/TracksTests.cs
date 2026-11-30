@@ -8,7 +8,8 @@ namespace Votchina.Tests;
 
 /// <summary>
 /// Тропы протаптываются сами (механика 13.10). Числа — из механики (прикидка): раздела tracks в таблицах ещё нет —
-/// его завело ядро, числа внесёт геймдизайнер, поэтому таблицы здесь с патчем.
+/// его завело ядро, числа внесёт геймдизайнер, поэтому таблицы здесь с патчем. Двери в них посередине: клетки входов
+/// в тестах посчитаны без сдвига двери (14.5) — тесты держат тропы, а не числа двери.
 /// </summary>
 public static class TracksTests
 {
@@ -28,6 +29,12 @@ public static class TracksTests
                 time["walk"]!["offnet_cost"] = P("шаг вне сети троп при выборе пути", 4, "×");
                 return time.ToJsonString();
             }
+            if (n == "buildings")
+            {
+                var bs = JsonNode.Parse(text)!;
+                foreach (var b in bs["buildings"]!.AsArray()) b!.AsObject().Remove("door_offset");
+                return bs.ToJsonString();
+            }
             if (n != "map") return text;
             var root = JsonNode.Parse(text)!;
             root["tracks"] = new JsonObject
@@ -36,7 +43,7 @@ public static class TracksTests
                 ["decay"] = P("натоптанность за час", 0.992, "×"), ["cap"] = P("больше не копится", 600, "проход"),
                 ["path_from"] = P("тропа от", 30, "проход"), ["road_from"] = P("дорога от", 300, "проход"),
                 ["keep"] = P("ступень уходит ниже доли порога", 0.667, "×"),
-                ["width_path"] = P("тропа в одну ногу", 0.4, "м"), ["width_road"] = P("дорога", 2, "м"), ["width_full"] = P("во всю клетку", 3, "м"),
+                ["width_path"] = P("тропа в одну ногу", 0.4, "м"), ["width_road"] = P("дорога", 2, "м"), ["width_max"] = P("во всю клетку", 3, "м"),
                 ["new_path"] = P("тропа к новой постройке", 60, "проход"),
             };
             return root.ToJsonString();

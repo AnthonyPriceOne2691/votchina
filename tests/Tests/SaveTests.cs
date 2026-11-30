@@ -107,12 +107,41 @@ public static class SaveTests
     {
         string script = Fixture("determinism-20.txt");
         var full = CommandScript.Run(TestWorld.New(), script);
-        var refused = full.Lines.Where(l => l.Outcome is { Ok: false }).Select(l => l.Line).ToHashSet();
-        string[] lines = script.Split('\n');
-        string clean = string.Join('\n', lines.Where((_, i) => !refused.Contains(i + 1)));
-        var r = CommandScript.Run(TestWorld.New(), clean);
+        var r = CommandScript.Run(TestWorld.New(), WithoutRefused(script, full, TestWorld.New().W.Tick));
         Assert.Equal(0, r.Refused, "без отклонённых строк отказов нет");
         Assert.Equal(full.Hash, r.Hash, "отклонённые команды хэш не меняют");
+    }
+
+    /// <summary>
+    /// Сценарий без отклонённых строк. Отклонённая «@тик команда» уходит без команды, но не без времени: на её месте —
+    /// wait до того же тика. Иначе хэш менял бы не отказ, а пропавший прыжок времени (закон 6 — про команды).
+    /// </summary>
+    static string WithoutRefused(string script, ScriptResult full, long start)
+    {
+        string[] lines = script.Split('\n');
+        var instead = new Dictionary<int, string>();
+        long before = start;
+        foreach (var l in full.Lines)
+        {
+            if (l.Outcome is { Ok: false })
+                instead[l.Line] = lines[l.Line - 1].TrimStart().StartsWith('@') ? $"wait {l.Tick - before}" : "";
+            before = l.Tick;
+        }
+        return string.Join('\n', lines.Select((s, i) => instead.TryGetValue(i + 1, out string? x) ? x : s));
+    }
+
+    [Test("закон 6")]
+    public static void Refused_command_at_a_tick_leaves_its_time_in_the_clean_script()
+    {
+        // изба в озере по «@» — отказ; без неё сценарий должен прийти к тому же тику и хэшу
+        string script = "build house 3300 3300\n@3000 build house 900 900\nwait 1h\nbuild house 4500 3000";
+        var full = CommandScript.Run(TestWorld.New(), script);
+        Assert.Equal(1, full.Refused, "изба в озере — отказ");
+        string clean = WithoutRefused(script, full, TestWorld.New().W.Tick);
+        Assert.Contains("wait ", clean.Split('\n')[1], "на месте «@» — wait: " + clean);
+        var r = CommandScript.Run(TestWorld.New(), clean);
+        Assert.Equal(full.Tick, r.Tick, "тот же тик в конце");
+        Assert.Equal(full.Hash, r.Hash, "и тот же хэш");
     }
 
     [Test("закон 5")]

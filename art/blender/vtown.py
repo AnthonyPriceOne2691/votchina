@@ -1036,6 +1036,90 @@ FINE_COL = dict(chip="#CDB58E", pebble="#A8A196")
 # Щепа земли города: насколько крапина уходит в цвет щепы (0,8 — как в пробе города 29.11). Старая щепа серая, как
 # выветренное дерево; в общем виде деревни (village.py) — мягче, иначе двор с 14 м читается гравием.
 TOWN_CHIP = dict(alpha=0.8)
+
+# Фотофактуры CC0 с Poly Haven (docs/лицензии.md; слово владельца 30.11: «текстуры земли нужны еще выше разрешением,
+# еще выше качество»). Поверх цвета земли — множитель из фото со средним 1 по каждому каналу (палитра та же) и
+# нормали фото. Доли фактур — по месту: дорога, пашня, трава (и лес), остальное — двор (утоптанный грунт).
+# Наборов четыре: у EEVEE на Metal не больше 16 текстур на материал (12 своих и служебные); хвойная подстилка
+# (forrest_ground_03 скачана) — в Godot, там наборы лягут массивом текстур. Повтор плитки не виден: у каждой фактуры две выборки (своя плитка и в 1,37 раза крупнее под 37°),
+# смешанные крупным шумом. Плитка 1,3–3 м на 2048 точек — 0,6–1,5 мм на точку; с 14 м точка экрана 4,5–7 мм.
+# По умолчанию выключено (k = 0): узлов нет, превью и хэши прежние; общий вид (village.py) ставит k = 1.
+PHOTO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "textures", "ground"))
+PHOTO = dict(k=0.0, col=0.75, nrm=0.7, noise_m=7.0, sets=dict(
+    yard=("park_dirt", 3.0), road=("dry_mud_field_001", 3.0), field=("brown_mud_dry", 1.3),
+    grass=("sparse_grass", 2.0)))
+_PHOTO_IMG = {}
+
+
+def photo_image(pid, kind):
+    """Карта фото (diff — цвет sRGB, nor — нормали) и для цвета — среднее линейное по каналам."""
+    key = (pid, kind)
+    if key not in _PHOTO_IMG:
+        name = "%s_%s" % (pid, "diff_2k" if kind == "diff" else "nor_gl_2k")
+        im = bpy.data.images.load(os.path.join(PHOTO_DIR, pid, name + ".jpg"), check_existing=True)
+        mean = None
+        if kind == "diff":
+            buf = np.empty(im.size[0] * im.size[1] * 4, np.float32)
+            im.pixels.foreach_get(buf)
+            c = buf.reshape(-1, 4)[:, :3]
+            c = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+            mean = tuple(float(x) for x in c.mean(0))
+            del buf, c
+        else:
+            im.colorspace_settings.name = "Non-Color"
+        _PHOTO_IMG[key] = (im, mean)
+    return _PHOTO_IMG[key]
+
+
+def photo_weights(M, soil):
+    """Доли фактур (0…1) в каналах: R — дорога, G — пашня, B — лес (пока трава: см. PHOTO), A — трава;
+    двор — что осталось (считает материал)."""
+    z = np.zeros_like(soil)
+    fin = np.clip(M.fin, 0, 1)
+    road = (M.road if M.road is not None else z) * soil * (1 - fin)
+    field = (M.fld if M.fld is not None else z) * soil * (1 - fin)
+    grass = (1 - soil) * (1 - fin) + fin
+    return np.clip(np.stack([road, field, z, grass], -1), 0, 1).astype(np.float32)
+
+
+def _photo_nodes(nt, tc, wsock, k):
+    """Слой фото: множитель цвета (среднее 1) и цвет карты нормалей, смешанные долями wsock (road, field, forest,
+    grass; двор — 1 − сумма). Возвращает (множитель, цвет нормалей)."""
+    N, Lk = nt.nodes, nt.links
+    nz = N.new("ShaderNodeTexNoise")
+    Lk.new(tc.outputs["Object"], nz.inputs["Vector"])
+    nz.inputs["Scale"].default_value = 1.0 / PHOTO["noise_m"]
+    blend = _mnode(nt, "MULTIPLY_ADD", _mnode(nt, "SUBTRACT", nz.outputs["Fac"], 0.5), 4.0, 0.5, clamp=True)
+    yard = _mnode(nt, "SUBTRACT", 1.0, _mnode(nt, "ADD", _mnode(nt, "ADD", wsock["road"], wsock["field"]),
+                                              wsock["grass"]), clamp=True)
+    weights = dict(wsock, yard=yard)
+    col_sum = nrm_sum = None
+    for j, (key, (pid, size)) in enumerate(sorted(PHOTO["sets"].items())):
+        imc, mean = photo_image(pid, "diff")
+        imn, _ = photo_image(pid, "nor")
+        maps = []
+        for sc, rot, loc in ((size, 0.0, (0.0, 0.0)), (size * 1.37, 37.0, (0.29 + 0.11 * j, 0.53 + 0.07 * j))):
+            mp = N.new("ShaderNodeMapping")
+            Lk.new(tc.outputs["Object"], mp.inputs["Vector"])
+            mp.inputs["Scale"].default_value = (1.0 / sc, 1.0 / sc, 1.0 / sc)
+            mp.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(rot))
+            mp.inputs["Location"].default_value = (loc[0], loc[1], 0.0)
+            maps.append(mp.outputs["Vector"])
+
+        def img(im, vec):
+            t = N.new("ShaderNodeTexImage")
+            t.image, t.interpolation, t.extension = im, "Linear", "REPEAT"
+            Lk.new(vec, t.inputs["Vector"])
+            return t.outputs["Color"]
+        ca, cb = img(imc, maps[0]), img(imc, maps[1])
+        cm = _vmix(nt, ca, cb, blend)
+        mult = _vnode(nt, "DIVIDE", cm, tuple(max(m, 1e-4) for m in mean))
+        mult = _vmix(nt, (1.0, 1.0, 1.0), mult, _mnode(nt, "MULTIPLY", PHOTO["col"], k))
+        part = _vnode(nt, "SCALE", mult, scale=weights[key])
+        col_sum = part if col_sum is None else _vnode(nt, "ADD", col_sum, part)
+        npart = _vnode(nt, "SCALE", img(imn, maps[0]), scale=weights[key])   # нормали — с выборки без поворота
+        nrm_sum = npart if nrm_sum is None else _vnode(nt, "ADD", nrm_sum, npart)
+    return col_sum, nrm_sum
 _FINE = {}
 
 
@@ -1133,11 +1217,12 @@ def _vmix(nt, a, colv, f):
     return _vnode(nt, "ADD", a, _vnode(nt, "SCALE", _vnode(nt, "SUBTRACT", colv, a), scale=f))
 
 
-def ground_material(G, comp, soil, chips, season="summer", seed=1, name="mat_ground_town"):
+def ground_material(G, comp, soil, chips, season="summer", seed=1, name="mat_ground_town", photo_w=None):
     """Как vground.ground_material (цвет + шероховатость одной картинкой, мелкий рельеф — картинкой высот через
     Bump), и поверх — мелкий слой (fine_tile): тон почвы, мелкие комья, крошка щепы (по густоте щепы chips) и
     камешки; на траве слабее (soil — доля голой земли), на снегу — только зерно наста. В картинке высот: R — высота,
-    G — soil, B — chips. Сила слоя — узел «fine_k» (0 — земля как без слоя: так снимается замер «до»)."""
+    G — soil, B — chips. Сила слоя — узел «fine_k» (0 — земля как без слоя: так снимается замер «до»).
+    photo_w — доли фотофактур (photo_weights): тогда поверх — слой фото (PHOTO), сила — узел «photo_k»."""
     T = G.T
     rgba = np.empty((T, T, 4), np.float32)
     rgba[..., :3] = comp["alb"]
@@ -1195,6 +1280,20 @@ def ground_material(G, comp, soil, chips, season="summer", seed=1, name="mat_gro
     bp.inputs["Strength"].default_value = 1.0
     if "Distance" in bp.inputs:
         bp.inputs["Distance"].default_value = 1.0
+    if photo_w is not None and PHOTO["k"] > 0:
+        im_w = vg.np_image(name + "_photo_w", photo_w, "Non-Color")
+        tw = tex(im_w, "Linear", "EXTEND")
+        wr, wf, _ = sep(tw.outputs["Color"])
+        pk = N.new("ShaderNodeValue")
+        pk.name = pk.label = "photo_k"
+        pk.outputs[0].default_value = float(PHOTO["k"])
+        mult, ncol = _photo_nodes(nt, tc, dict(road=wr, field=wf, grass=tw.outputs["Alpha"]), pk.outputs[0])
+        c = _vnode(nt, "MULTIPLY", c, mult)
+        nm = N.new("ShaderNodeNormalMap")
+        nm.space = "TANGENT"
+        Lk.new(ncol, nm.inputs["Color"])
+        Lk.new(_mnode(nt, "MULTIPLY", pk.outputs[0], PHOTO["nrm"]), nm.inputs["Strength"])
+        Lk.new(nm.outputs["Normal"], bp.inputs["Normal"])
     Lk.new(c, bs.inputs["Base Color"])
     Lk.new(ta.outputs["Alpha"], bs.inputs["Roughness"])
     Lk.new(hh, bp.inputs["Height"])
@@ -1715,7 +1814,13 @@ def build_ground(layout, season="summer", seed=1, px_per_m=32, keep=False):
         soil, chipm = np.ones((G.T, G.T), np.float32), np.zeros((G.T, G.T), np.float32)
     else:
         soil, chipm = np.clip(1 - extra["b_grass_w"], 0, 1), extra.pop("chip_w")
-    rep["ground"], Vg = ground_mesh(F, comp, ground_material(G, comp, soil, chipm, season, seed))
+    pw = photo_weights(M, soil) if PHOTO["k"] > 0 and not winter else None
+    rep["ground"], Vg = ground_mesh(F, comp, ground_material(G, comp, soil, chipm, season, seed, photo_w=pw))
+    if pw is not None:
+        rep["photo"] = dict(k=PHOTO["k"], sets={k_: v[0] for k_, v in PHOTO["sets"].items()},
+                            share={k_: round(float(pw[..., i][F.win].mean()), 3)
+                                   for i, k_ in ((0, "road"), (1, "field"), (3, "grass"))})
+    del pw
     rep["fine"] = dict(tile_m=FINE["tile"], px_per_m=FINE["px"], tile2_m=FINE["tile2"], rot2_deg=FINE["rot2"],
                        **FINE[season])
     del soil, chipm

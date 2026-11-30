@@ -58,7 +58,7 @@ internal static partial class SaveIO
         if (x.Angle is < 0 or > 359) throw new SaveException($"постройка №{x.Id}: угол {x.Angle}");
         var bl = g.MakeBuilding(x.Id, x.Settlement, def, x.Cx, x.Cy, x.Angle);
         if (bl.Cells.Length == 0) throw new SaveException($"постройка №{x.Id}: середина ({x.Cx}, {x.Cy}) см — вне карты");
-        if (!bl.Shape.InsideMap(g.CellCm, g.W.Map.Size * g.CellCm, 0, 0))
+        if (!bl.Shape.InsideMap(g.CellCm, g.W.Map.Size * g.CellCm, default, 0))
             throw new SaveException($"постройка №{x.Id}: стены выходят за край карты");
         bl.Built = x.Built;
         if (x.Stock is { } stock)

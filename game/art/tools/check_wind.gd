@@ -5,7 +5,8 @@ extends SceneTree
 # - CUSTOM0 есть и он RGBA_FLOAT (иначе шейдер читает нули — дерево стоит столбом);
 # - sway, flutter, phase в 0…1;
 # - sway растёт с высотой: у земли (ниже 3 % высоты) не больше 0,05 — корень не ездит; вверху больше, чем внизу;
-# - у дерева с листвой есть дрожь (flutter > 0,5 хотя бы у 10 % вершин), у ствола у земли её нет.
+# - у дерева с листвой есть дрожь (flutter > 0,15 хотя бы у 10 % вершин: у хвои 0,35–0,45, у листвы до 1);
+#   у дерева выше 3 м у земли ствол — там дрожи нет (у куста комья лежат у самой земли и дрожат — так и надо).
 # Для файлов в res:// — ещё и сцена после импорта, как её берёт окно: CUSTOM0 пережил сжатие (столько же весов),
 # материал — ShaderMaterial на шейдере ветра (tree_wind у tree_*, grass_wind у grass_*): забытая строка материала
 # в .import — дерево стоит столбом.
@@ -17,6 +18,8 @@ extends SceneTree
 
 const LOW_FRAC := 0.03
 const LOW_SWAY_MAX := 0.05
+const LEAF_MIN := 0.15
+const TRUNK_TREE_M := 3.0
 
 
 func _glbs(args: PackedStringArray) -> PackedStringArray:
@@ -93,7 +96,7 @@ func _judge(fmt: int, arrays: Array, leafy: bool) -> Array:
 		elif f > 0.66:
 			sum_hi += sway
 			n_hi += 1
-		if flutter > 0.5:
+		if flutter > LEAF_MIN:
 			leafy_n += 1
 	if out_of_range > 0:
 		bad.append("вне 0…1: %d вершин" % out_of_range)
@@ -103,7 +106,7 @@ func _judge(fmt: int, arrays: Array, leafy: bool) -> Array:
 		bad.append("sway вверху %.3f не больше, чем внизу %.3f" % [sum_hi / n_hi, sum_lo / n_lo])
 	if leafy and leafy_n < 0.1 * v.size():
 		bad.append("дрожь листвы у %d из %d вершин" % [leafy_n, v.size()])
-	if low_flutter > 0.5:
+	if h > TRUNK_TREE_M and low_flutter > 0.5:
 		bad.append("у земли дрожь %.2f" % low_flutter)
 	return bad
 

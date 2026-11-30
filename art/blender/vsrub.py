@@ -21,7 +21,9 @@ PROFILE = ((0.0, 0.84), (0.07, 1.0))
 
 def _kit(rng, mb, info, origin, segs=12):
     """Общие руки сруба и навеса: бревно и доска со сдвигом на origin (x, y; z — как дано), счёт в info:
-    брёвна, доски, погонные метры брёвен, оценка объёма дерева (π·r²·L и 8·hx·hy·hz) для сверки с сеткой."""
+    брёвна, доски, погонные метры брёвен, оценка объёма дерева для сверки с сеткой: бревно — многогранник
+    segs граней, сечение (segs/2)·r²·sin(2π/segs) (у жерди в 4–6 граней круг π·r² завышал на 17–36 %), доска —
+    8·hx·hy·hz."""
     light, dark, end = g.hexs(g.PAL["wood_light"]), g.hexs(g.PAL["wood_dark"]), g.hexs(g.PAL["end_grain"])
     ox, oy = origin[0], origin[1]
     info.setdefault("vol_est", 0.0)
@@ -48,7 +50,7 @@ def _kit(rng, mb, info, origin, segs=12):
         L = (Vector(p1) - Vector(p0)).length
         info["logs"] += 1
         info["log_m"] += L
-        info["vol_est"] += math.pi * rr * rr * L
+        info["vol_est"] += 0.5 * segs_ * math.sin(2 * math.pi / segs_) * rr * rr * L
         note("log", n0, L=L, r=rr)
 
     def board(center, ex, ey, ez, hx, hy, hz, c, col, side_col, nw=1):
@@ -80,9 +82,11 @@ def _tes(rng, board, info, x_lo, x_hi, top, side, p, Ls, nb, roof_a, roof_b, dar
         board(ctr, ex, dvec, nrm, bw / 2 * 1.04, (s1 - s0) / 2, hz, 0.016, col, g.mixs(col, dark, 0.5), nw=3)
 
 
-def _dran(rng, board, x_lo, x_hi, top, side, p, Ls, roof_a, roof_b, dark, row=0.30, piece=(0.28, 0.55)):
-    """Дрань одного ската: ряды тонких колотых пластин поперёк ската, внахлёст сверху вниз (ряд по row м);
-    в ряду — куски по piece м с разным тоном: с камеры читается как полосы вдоль конька, а не вдоль ската."""
+def _dran(rng, board, x_lo, x_hi, top, side, p, Ls, roof_a, roof_b, dark, row=0.28, piece=(0.16, 0.34)):
+    """Дрань одного ската: ряды тонких колотых пластин внахлёст сверху вниз (ряд по row м); пластина — вдоль ската
+    (волокно листа фактуры идёт вниз по скату, как у колотой драни), в ряду куски по piece м. Тон спокойный: у ряда
+    свой, у куска — малый разброс и изредка выбивается. С камеры — полосы рядов вдоль конька и частые щели, а не
+    «шахматка квадратов» (было до 30.11: куски 0,28–0,55 м с тоном вразброс — замечание агента построек)."""
     cp, sp = math.cos(p), math.sin(p)
     dvec = Vector((0, side * cp, -sp))
     ex = Vector((side * 1.0, 0, 0))
@@ -93,12 +97,14 @@ def _dran(rng, board, x_lo, x_hi, top, side, p, Ls, roof_a, roof_b, dark, row=0.
         d1 = min(Ls, (k + 1) * row) + rng.uniform(-0.02, 0.02)   # нижний край ряда, м по скату от конька
         d0 = d1 - 2 * hl
         lift = 0.012 + 0.010 * (k % 2)
-        x = x_lo - rng.uniform(0.0, 0.25)
+        x = x_lo - rng.uniform(0.0, 0.15)
+        t_row = min(1.0, max(0.0, rng.gauss(0.5, 0.12)))           # у ряда свой тон
         while x < x_hi - 0.05:
             w = min(rng.uniform(*piece), x_hi - x)
-            col = g.mixs(roof_a, roof_b, rng.uniform(0.0, 1.0))
+            t = t_row + rng.gauss(0.0, 0.07) + (rng.uniform(-0.35, 0.35) if rng.random() < 0.08 else 0.0)
+            col = g.mixs(roof_a, roof_b, min(1.0, max(0.0, t)))
             ctr = Vector((x + w / 2, top[0], top[1])) + dvec * ((d0 + d1) / 2) + nrm * (0.014 + lift)
-            board(ctr, ex, dvec, nrm, w / 2 * 1.01, hl, 0.012, 0.004, col, g.mixs(col, dark, 0.5))
+            board(ctr, dvec, -ex, nrm, hl, w / 2 * 0.97, 0.012, 0.004, col, g.mixs(col, dark, 0.5))   # dvec × (−ex) = nrm
             x += w
 
 

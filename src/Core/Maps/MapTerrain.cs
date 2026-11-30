@@ -74,6 +74,8 @@ internal sealed partial class MapBuilder
 
     /// <summary>
     /// Холм под детинец — у реки, по ту же сторону, что старт, вдоль русла от старта; склон не задевает площадку старта.
+    /// Просторно (место под город) — сперва так, чтобы склон почти не заходил в круг честности; не влез — как можно дальше,
+    /// но не ближе обычного.
     /// Ставится сразу после русла, озёра его обходят. Не влез (малая карта) — карта без холма, строкой в отчёте.
     /// </summary>
     void PlaceHill()
@@ -81,10 +83,14 @@ internal sealed partial class MapBuilder
         int top = rng.Range(HillTopMin, HillTopMax);
         hillCm = rng.Range(HillCmMin, HillCmMax);
         int sign = rng.Next(2) == 0 ? -1 : 1;
-        // не влез — вершина поменьше, но не меньше HillTopMin
-        for (int t = top; t >= HillTopMin && !hasHill; t--) TryHill(t, sign);
+        // не влез — вершина поменьше, но не меньше HillTopMin; просторно — сначала склоном за кругом места под город,
+        // не влез и так — как можно дальше от старта, но не ближе обычного
+        for (int t = top; t >= HillTopMin && !hasHill; t--) TryHill(t, sign, roomy ? FarAlong(t) : NearAlong(t), 1, 20);
+        bool far = hasHill;
+        for (int t = top; t >= HillTopMin && !hasHill && roomy; t--) TryHill(t, sign, FarAlong(t) - 1, -1, FarAlong(t) - NearAlong(t));
         if (!hasHill) SearchHill();
         if (!hasHill) notes.Add("холм под детинец не поместился: карта мала");
+        else if (roomy) notes.Add(far ? "просторно: холм отодвинут дальше по реке" : "просторно: дальше по реке холм не влез — стоит ближе, как обычно");
     }
 
     /// <summary>Запасной поиск: любая клетка по ту же сторону, что старт, где край вершины в 1–4 клетках от русла, потом в 1–8.</summary>
@@ -103,12 +109,19 @@ internal sealed partial class MapBuilder
         }
     }
 
-    void TryHill(int top, int sign)
+    /// <summary>Обычно вершина вдоль русла не ближе этого: склон не задевает площадку старта.</summary>
+    static int NearAlong(int top) => HillOuter(top * 16) + StartPadCells + 1;
+
+    /// <summary>Просторно: склон заходит в круг места под город не больше чем на 2 клетки.</summary>
+    int FarAlong(int top) => Math.Max(NearAlong(top), Noise.Sqrt(room2) + HillOuter(top * 16) - 2);
+
+    /// <summary>Вершина вдоль русла от старта: steps шагов в клетку от from (step +1 — вдаль, −1 — к старту), в обе стороны.</summary>
+    void TryHill(int top, int sign, int from, int step, int steps)
     {
-        int outer = HillOuter(top * 16), along0 = outer + StartPadCells + 1;
-        for (int t = 0; t < 40 && !hasHill; t++)
+        int outer = HillOuter(top * 16);
+        for (int t = 0; t < 2 * steps && !hasHill; t++)
         {
-            int along = along0 + t / 2, side = t % 2 == 0 ? sign : -sign;
+            int along = from + step * (t / 2), side = t % 2 == 0 ? sign : -sign;
             int k = Math.Clamp(zeroStep + side * along * 4, 0, offset16.Length - 1);
             // вершина — в двух клетках от воды
             long v16 = offset16[k] - half16[k] - top * 16 * 5 / 4 - 2 * 16;
@@ -236,12 +249,12 @@ internal sealed partial class MapBuilder
         }
     }
 
-    /// <summary>Болото — в сырых низинах, не ближе 12 клеток к старту и не на холме; пятна без крапинок.</summary>
+    /// <summary>Болото — в сырых низинах, не ближе 12 клеток к старту и не на холме; пятна без крапинок. Просторно — не в круге (<see cref="Crowds"/>).</summary>
     void MarkBog(byte[] kind)
     {
         var spots = Noise.Field(rng, n, [30, 12], [2, 1]);
         int far2 = BogFromStart * BogFromStart;
-        var cells = Cells(kind, c => Dist2Start(c) >= far2 && hillR16[c] == int.MaxValue && height[c] <= BogMaxCm);
+        var cells = Cells(kind, c => Dist2Start(c) >= far2 && hillR16[c] == int.MaxValue && height[c] <= BogMaxCm && !Crowds(c));
         var score = new int[n * n];
         foreach (int i in cells) score[i] = (spots[i] * 3 + moist[i]) / 4;
         Pick(kind, cells, score, BogPermille, 1023, Land.Bog, 6);

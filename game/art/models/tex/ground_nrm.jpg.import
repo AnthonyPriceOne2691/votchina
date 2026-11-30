@@ -1,0 +1,30 @@
+[remap]
+
+importer="2d_array_texture"
+type="CompressedTexture2DArray"
+uid="uid://d1ixfxtbxbd4t"
+path.bptc="res://.godot/imported/ground_nrm.jpg-596a4b92361bf251667b59c29a9a96e1.bptc.ctexarray"
+path.astc="res://.godot/imported/ground_nrm.jpg-596a4b92361bf251667b59c29a9a96e1.astc.ctexarray"
+metadata={
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
+}
+
+[deps]
+
+source_file="res://art/models/tex/ground_nrm.jpg"
+dest_files=["res://.godot/imported/ground_nrm.jpg-596a4b92361bf251667b59c29a9a96e1.bptc.ctexarray", "res://.godot/imported/ground_nrm.jpg-596a4b92361bf251667b59c29a9a96e1.astc.ctexarray"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=true
+compress/lossy_quality=0.7
+compress/uastc_level=0
+compress/rdo_quality_loss=0.0
+compress/hdr_compression=1
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+slices/horizontal=1
+slices/vertical=5
