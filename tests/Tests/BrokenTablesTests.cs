@@ -24,6 +24,28 @@ public static class BrokenTablesTests
         Assert.True(stand.Count > 0 && stand[0].StartsWith("stand/checks.json", StringComparison.Ordinal), "и данные стенда: " + string.Join(" | ", stand));
     }
 
+    [Test("проверка 30.11: прогонщик на битых таблицах выходит сразу, кодом 1")]
+    public static void Runner_stops_on_broken_tables()
+    {
+        using var o = new StringWriter();
+        int code = Program.Run(["Count_word_agrees"], n => n == "buildings" ? "{" : Repo.ReadBalance(n), Stand, o);
+        Assert.Equal(1, code, "битые таблицы — 1, хотя выбранный тест сам зелёный: " + o);
+        Assert.Contains("ТАБЛИЦЫ НЕ ГРУЗЯТСЯ", o.ToString(), "сказано, что не так");
+        Assert.False(o.ToString().Contains("Тесты:", StringComparison.Ordinal), "тесты не шли");
+        using var g = new StringWriter();
+        Assert.Equal(0, Program.Run(["Count_word_agrees"], Repo.ReadBalance, Stand, g), "на целых таблицах тот же тест зелёный: " + g);
+    }
+
+    [Test("проверка 30.11: разные длинные тексты с одним началом — разные ключи без номера")]
+    public static void Long_texts_with_one_start_get_their_own_keys()
+    {
+        var f = new List<Finding>();
+        string start = new('ж', 60);
+        Layer0.Schema(f, [new("laws.json", "", null, start + " — первое"), new("laws.json", "", null, start + " — второе")], "stand/");
+        Assert.True(f.All(x => !x.Key.Contains('#', StringComparison.Ordinal)), "без номеров: " + string.Join(" | ", f.Select(x => x.Key)));
+        Assert.Equal(2, f.Select(x => x.Key).Distinct(StringComparer.Ordinal).Count(), "ключи разные");
+    }
+
     [Test("проверка core/tree 30.11: полный повтор ошибки — номер, ключ не повторяется")]
     public static void Same_schema_error_twice_gets_a_number()
     {
@@ -52,7 +74,9 @@ public static class BrokenTablesTests
         foreach (var f in r.Findings.Where(f => f.Key.StartsWith("А1:stand/checks.json", StringComparison.Ordinal)))
         {
             string text = f.Text[(f.Text.IndexOf(": ", StringComparison.Ordinal) + 2)..];
-            Assert.Equal("А1:stand/checks.json:" + (text.Length <= 60 ? text : text[..60]), f.Key, "без пути в файле ключ — по началу текста, без номера: не сдвинется, когда соседнюю ошибку починят");
+            string hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..6];
+            Assert.Equal("А1:stand/checks.json:" + (text.Length <= 60 ? text : text[..60] + "~" + hash), f.Key,
+                "без пути в файле ключ — начало текста (у длинного — с хэшем всего текста), без номера: не сдвинется, когда соседнюю ошибку починят");
         }
         Assert.Equal(r.Findings.Count, r.Findings.Select(f => f.Key).Distinct(StringComparer.Ordinal).Count(), "во всём отчёте ключи без повторов");
         var s = Snapshot.Of(r);

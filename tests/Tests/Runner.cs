@@ -63,7 +63,11 @@ public static class Assert
 public static class Program
 {
     /// <summary>Без аргументов — все тесты; с аргументом — только те, в чьём имени есть эта строка.</summary>
-    public static int Main(string[] args)
+    public static int Main(string[] args) =>
+        Run(args, Repo.ReadBalance, n => File.ReadAllText(Path.Combine(Repo.Root, "stand", n + ".json")), Console.Out);
+
+    /// <summary>Прогон с подменным чтением таблиц: тест проверяет ранний выход на битых таблицах (проверка 30.11).</summary>
+    public static int Run(string[] args, Func<string, string> readBalance, Func<string, string> readStand, TextWriter output)
     {
         string? filter = args.Length > 0 ? args[0] : null;
         var tests = typeof(Program).Assembly.GetTypes()
@@ -77,10 +81,10 @@ public static class Program
         // Сломанные таблицы роняют почти каждый тест — нет данных, статический помощник не поднялся, — и сотня падений
         // прячет одну понятную строку (проверка core/tree, 30.11). Поэтому сначала сами таблицы и данные стенда:
         // не грузятся — их ошибки по строке и ни одного теста; ./stand.sh check после этого всё равно гонит слой 0.
-        if (Unloadable(Repo.ReadBalance, n => File.ReadAllText(Path.Combine(Repo.Root, "stand", n + ".json"))) is { Count: > 0 } broken)
+        if (Unloadable(readBalance, readStand) is { Count: > 0 } broken)
         {
-            Console.WriteLine($"ТАБЛИЦЫ НЕ ГРУЗЯТСЯ — тесты не гоняю, сначала их ({broken.Count}):");
-            foreach (string line in broken) Console.WriteLine("  " + line);
+            output.WriteLine($"ТАБЛИЦЫ НЕ ГРУЗЯТСЯ — тесты не гоняю, сначала их ({broken.Count}):");
+            foreach (string line in broken) output.WriteLine("  " + line);
             return 1;
         }
 
@@ -107,8 +111,8 @@ public static class Program
         }
         sw.Stop();
 
-        foreach (string f in failures) Console.WriteLine(f);
-        Console.WriteLine($"Тесты: {passed} из {tests.Count} прошли за {sw.Elapsed.TotalSeconds:0.00} с" +
+        foreach (string f in failures) output.WriteLine(f);
+        output.WriteLine($"Тесты: {passed} из {tests.Count} прошли за {sw.Elapsed.TotalSeconds:0.00} с" +
                           (failures.Count > 0 ? $" · упало {failures.Count}" : ""));
         return failures.Count == 0 && tests.Count > 0 ? 0 : 1;
     }

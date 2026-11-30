@@ -94,7 +94,9 @@ public static class Layer0
         var used = new HashSet<string>(findings.Select(x => x.Key), StringComparer.Ordinal);
         foreach (var e in errors)
         {
-            string at = $"А1:{dir}{e.File}" + (e.Path.Length > 0 ? ":" + e.Path : ":" + (e.Text.Length <= 60 ? e.Text : e.Text[..60]));
+            // без пути — начало текста, а у длинного ещё короткий хэш всего текста: разные ошибки с одинаковым началом
+            // не получают номер, который сдвинется, когда соседнюю починят (проверка 30.11)
+            string at = $"А1:{dir}{e.File}" + (e.Path.Length > 0 ? ":" + e.Path : ":" + (e.Text.Length <= 60 ? e.Text : e.Text[..60] + "~" + Short(e.Text)));
             string key = at;
             for (int n = 2; !used.Add(key); n++) key = at + "#" + n.ToString(CultureInfo.InvariantCulture);
             findings.Add(new("А1", key, Verdict.Miss, "0а", $"{dir}{e.File}: не по схеме",
@@ -177,6 +179,9 @@ public static class Layer0
             if (keys.TryGetValue(findings[i].Key, out var a) && findings[i].Verdict is Verdict.Miss or Verdict.Edge or Verdict.NoNumber)
                 findings[i] = findings[i] with { Verdict = Verdict.Accepted, Text = $"{findings[i].Text}. Принято {a.Date}: {a.Why}" };
     }
+
+    /// <summary>Короткий отпечаток текста для ключа: первые 6 знаков SHA-256.</summary>
+    static string Short(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..6];
 
     /// <summary>Отпечаток таблиц: первые 8 знаков SHA-256 по всем balance/*.json.</summary>
     public static string Hash(Func<string, string> readBalance)
