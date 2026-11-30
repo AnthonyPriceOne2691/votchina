@@ -35,15 +35,14 @@ public sealed partial class Game
 
     void ProcessPaths()
     {
+        // бюджет в начале тика больше нуля, поэтому первый запрос тика считается всегда — и целиком
         int budget = PathNodesPerTick;
-        bool first = true;
-        while (W.PathRequests.Count > 0 && (first || budget > 0))
+        while (W.PathRequests.Count > 0 && budget > 0)
         {
             var q = W.PathRequests[0];
             W.PathRequests.RemoveAt(0);
             var r = FindResident(q.Resident);
-            if (r is null || r.PathSeq != q.Seq) continue; // запрос устарел: житель ушёл или послан заново
-            first = false;
+            if (r is null || r.PathSeq != q.Seq) continue; // запрос устарел: житель ушёл или послан заново — бюджет не тратит
             budget -= Finder.Find(this, r.Y * W.Map.Size + r.X, q.To, q.Free, r.Path);
             r.PathAt = 0;
             r.Progress = 0;

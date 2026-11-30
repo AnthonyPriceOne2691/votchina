@@ -177,9 +177,109 @@ public static class PathTests
         Walk(g, (2, 12), (14, 12));
         g.Advance(40); // прошёл пару клеток
         Assert.True(r.X is > 2 and < 8, $"идёт: ({r.X}, {r.Y})");
-        Assert.True(g.Submit(TestWorld.Build("house", 8, 11)).Ok, "изба поперёк пути: клетки (8–9, 11–12)");
-        g.Advance(1000);
+        var house = g.Submit(TestWorld.Build("house", 8, 11));
+        Assert.True(house.Ok, "изба поперёк пути: клетки (8–9, 11–12)");
+        var cells = g.FindBuilding(house.Id)!;
+        for (int t = 0; t < 1000; t++)
+        {
+            g.Tick();
+            Assert.False(cells.Covers(g.W.Map.Index(r.X, r.Y)), $"тик {t}: житель в избе ({r.X}, {r.Y}) — прошёл сквозь стену");
+        }
         Assert.Equal((14, 12), (r.X, r.Y), "обошёл избу и дошёл");
+    }
+
+    [Test("13.4")]
+    public static void Diagonal_step_is_1_414_of_a_straight_one()
+    {
+        var g = New(Meadow());
+        var r = g.W.Residents[0];
+        Assert.Equal(10, Walk(g, (2, 2), (12, 12)).Count, "по диагонали 10 клеток");
+        // 10 × 23 810 × 1,414 = 336 673 тысячных тика: на 337-м тике
+        g.Advance(335);
+        Assert.Equal((11, 11), (r.X, r.Y), "за 336 тиков — 9 клеток");
+        g.Tick();
+        Assert.Equal((12, 12), (r.X, r.Y), "на 337-м — на месте");
+    }
+
+    static int TicksToWalk(Game g, (int X, int Y) from, (int X, int Y) to)
+    {
+        var r = g.W.Residents[0];
+        Walk(g, from, to);
+        for (int t = 1; t < 100_000; t++)
+        {
+            if ((r.X, r.Y) == to) return t;
+            g.Tick();
+        }
+        throw new InvalidOperationException("не дошёл");
+    }
+
+    [Test("13.4")]
+    public static void Trail_is_never_slower_than_grass_and_forest_does_not_slow_it()
+    {
+        var m = Meadow();
+        Trail(m, 2, 5, 12, 5);
+        for (int x = 2; x <= 12; x++) m.LandLayer[m.Index(x, 7)] = (byte)Land.Forest;
+        Trail(m, 2, 7, 12, 7);
+        // лето: тропа ×1,2 — 10 клеток по 19 841 тысячной тика, 199 тиков; тропа через лес — так же
+        Assert.Equal(199, TicksToWalk(New(m), (2, 5), (12, 5)), "летом по тропе");
+        Assert.Equal(199, TicksToWalk(New(m), (2, 7), (12, 7)), "тропа через лес — лес на сети не замедляет");
+        // весна: распутица ×0,7, тропа 1,2 × 0,7 = 0,84 — медленнее травы, поэтому идут обочиной: как по траве, 239 тиков
+        Assert.Equal(239, TicksToWalk(New(m, Season.Spring), (2, 5), (12, 5)), "весной тропа не медленнее травы");
+    }
+
+    [Test("13.7")]
+    public static void On_a_winter_map_ice_is_network_too()
+    {
+        // две ровные дороги от (2, 10) к (12, 10): по льду озера (ряд 10) и по тропе в обход (ряды 8–12);
+        // лёд — сеть и быстрее тропы (×1,3 против ×1,2), поэтому зимой идут по льду, а не по тропе
+        var m = Meadow();
+        for (int x = 3; x <= 11; x++) m.LandLayer[m.Index(x, 10)] = (byte)Land.Water;
+        m.Waters.Add(new WaterBody { Id = 1, River = false, Cells = 9, Fish = Fx.Zero });
+        for (int x = 3; x <= 11; x++) m.WaterLayer[m.Index(x, 10)] = 1;
+        Trail(m, 2, 9, 2, 9);
+        Trail(m, 2, 8, 12, 8);
+        var path = Walk(Game.New(T, new Settings(1, 32, Season.Winter), m), (2, 10), (12, 10));
+        Assert.True(path.All(p => p.Y == 10), "зимой — по льду, он сам дорога: " + Show(path));
+    }
+
+    [Test("13.7")]
+    public static void Old_request_of_a_resident_sent_again_spends_no_budget()
+    {
+        var g = New(Meadow(128));
+        var a = g.W.Residents[0];
+        var b = g.W.Residents[1];
+        a.X = 2;
+        a.Y = 2;
+        b.X = 2;
+        b.Y = 4;
+        Assert.True(g.Submit($"cheat walk {a.Id} 110 10").Ok, "первый через всю карту");
+        Assert.True(g.Submit($"cheat walk {b.Id} 110 30").Ok, "второй через всю карту");
+        Assert.True(g.Submit($"cheat walk {a.Id} 3 2").Ok, "первого передумали: в соседнюю клетку");
+        g.Tick();
+        Assert.True(b.Path.Count > 0, "старый запрос первого пропущен и бюджет не съел: второй посчитан в первый же тик");
+        Assert.Equal(1, g.W.PathRequests.Count, "новый запрос первого — за вторым, ждёт следующего тика");
+        g.Tick();
+        Assert.Equal($"{2 * 128 + 3}", string.Join(" ", a.Path), "первый идёт к новой цели — в соседнюю клетку");
+    }
+
+    [Test("вопрос 9")]
+    public static void Broken_path_in_a_save_is_named()
+    {
+        var g = New(Meadow());
+        Walk(g, (2, 2), (20, 2));
+        var root = JsonNode.Parse(g.Save())!;
+        var res = root["state"]!["residents"]![0]!;
+        string Load(Action<JsonNode> edit)
+        {
+            var r = JsonNode.Parse(root.ToJsonString())!;
+            edit(r);
+            return Assert.Throws<SaveException>(() => Game.Load(T, r.ToJsonString()), "порча пути").Message;
+        }
+        Assert.Contains("путь рвётся", Load(r => r["state"]!["residents"]![0]!["path"]![3] = 5 * 32 + 9), "клетка пути не рядом с прошлой");
+        Assert.Contains("путь рвётся", Load(r => r["state"]!["residents"]![0]!["path"]![0] = -1), "клетка вне карты");
+        Assert.Contains("шаг", Load(r => r["state"]!["residents"]![0]!["path_at"] = 99), "шаг за концом пути");
+        Assert.Contains("цель", Load(r => r["state"]!["residents"]![0]!["target"] = 5000), "цель вне карты");
+        Assert.True(res["path"]!.AsArray().Count > 10, "путь в файле");
     }
 
     static long Allocated(Action act)
