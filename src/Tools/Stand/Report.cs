@@ -87,8 +87,10 @@ public static class Report
         string owner = Path.Combine(dir, "owner.md");
         string json = Path.Combine(dir, "layer0.json");
         File.WriteAllText(digest, Digest(r) + "\n");
-        string speed = Path.Combine(dir, "speed.txt"); // последний замер ./stand.sh speed — строкой владельцу
-        File.WriteAllText(owner, Owner(r) + (File.Exists(speed) ? Speed(File.ReadAllLines(speed)) : ""));
+        // последние прогоны отдельных команд — разделами владельцу: замер скорости и честность карт
+        string speed = Path.Combine(dir, "speed.txt"), maps = Path.Combine(dir, "maps.txt");
+        File.WriteAllText(owner, Owner(r) + (File.Exists(speed) ? Section("Скорость ядра — последний замер", File.ReadAllLines(speed)) : "")
+            + (File.Exists(maps) ? Section("Честность карт — последний прогон", File.ReadAllLines(maps)) : ""));
         File.WriteAllText(json, JsonSerializer.Serialize(new
         {
             tables = r.TablesHash,
@@ -100,9 +102,9 @@ public static class Report
         return [digest, owner, json];
     }
 
-    /// <summary>Последний замер скорости ядра (reports/latest/speed.txt): шапка с датой, порог плана, строки размеров.</summary>
-    static string Speed(string[] lines) =>
-        lines.Length == 0 ? "" : "\n## Скорость ядра — последний замер\n\n" + string.Join("\n", lines.Where(l => l.Trim().Length > 0).Select(l => "- " + l.Trim())) + "\n";
+    /// <summary>Последний прогон отдельной команды (reports/latest/*.txt): шапка с датой и строки — списком.</summary>
+    static string Section(string title, string[] lines) =>
+        lines.Length == 0 ? "" : $"\n## {title}\n\n" + string.Join("\n", lines.Where(l => l.Trim().Length > 0).Select(l => "- " + l.Trim())) + "\n";
 
     static string Owner(Layer0Result r)
     {
