@@ -45,7 +45,7 @@ FAR = dict(target=(-4.3, -3.5), dist=28.0, yaw=-20.0)   # наклон 47,6° (g
 NEAR = dict(target=(-6.5, 0.0), dist=14.0, yaw=-20.0)   # 42°: край города, тропа у валуна, дорога, огород
 PALETTE_L_TOL = 10.0
 SHEET_MAX = 1.5e6
-BOULDER = (-6.4, 2.9, 0.45)
+BOULDER = (-6.4, 2.9, 0.55)                 # r — как у сетки камня (stone_mesh 0,55): тропа обходит весь камень
 
 LAYOUT = dict(
     size=(38.0, 33.0),

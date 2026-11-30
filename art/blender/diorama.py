@@ -257,6 +257,7 @@ def main():
             for _ in range(trng.randint(2, 3)):
                 trees.append(("bush", x + trng.uniform(-0.8, 0.8), y + trng.uniform(-0.6, 0.6), trng.uniform(1.2, 2.2)))
     tree_mat = g.make_material("mat_vcol_tree", rough=0.95)
+    tree_mat.use_backface_culling = False        # розетки, пряди и лапы — листы: изнанку видно, как в игре (cull_disabled)
     tree_sets = {}
     for season in ("summer", "winter"):
         objs = []

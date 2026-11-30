@@ -13,7 +13,9 @@ title, src (откуда по истории, с пометкой), build(rng, w
 два кадра камерой игры: <id>_vN.png с 28 м и <id>_vN_close.png с 14 м (vbuild.preview_pair). Числа —
 <out>/<id>.json, строки страницы — <page>/data/<id>.js (страница читает их сама).
 Проверки — «мимо», выход 1: у сеток есть рёбра не у двух граней; объём дерева не 0,75…1,05 от оценки по брёвнам
-и доскам; стены и площадки (ниже 1,2 м) выходят за участок больше чем на 0,8 м; кадр тяжелее 220 КБ.
+и доскам; стены и площадки (ниже 1,2 м) выходят за участок больше чем на 0,8 м; кадр тяжелее 220 КБ; бревно или
+доска не кровли выше низа кровли над ними (физика, «ничто не проходит сквозь другое»): правило построителя
+vroof.trim_under_roof стёсывает их по скату на 1,5 см ниже, проверка vroof.through_roof после него — ноль.
 """
 import argparse
 import importlib
@@ -33,6 +35,7 @@ import bpy            # noqa: E402
 import vbuild         # noqa: E402
 import vcloth         # noqa: E402
 import vgeo as g      # noqa: E402
+import vroof          # noqa: E402
 import woodtex as wt  # noqa: E402
 
 ORDER = ["barn", "woodcutters", "carpentry", "gumno", "mill", "bakery", "fishery", "hunters", "foragers", "garden",
@@ -80,11 +83,21 @@ def build_variant(bid, mod, i, var, seed, page_dir, render):
     wood, props = g.MB(salt=seed * 100 + i), g.MB(salt=seed * 100 + i + 50)
     props.cloth, props.wood = g.MB(salt=seed * 100 + i + 70), wood      # ткань и деревянные предметы (vprops)
     cloth = props.cloth
+    wood.rec = []                        # куски с ролями (vsrub): кровлю отличить от стен для правила построителя
     t0 = time.perf_counter()
     info = var["build"](rng, wood, props)
+    # Правило построителя (физика, слово владельца 30.11): бревно и доска не кровли — ниже низа кровли над ними на
+    # 1,5 см; концы брёвен под свесом стёсаны по скату. Грани — по доскам с ролью «кровля» (vroof).
+    faces = vroof.faces_from_pieces([dict(pts=wood.V[pc["v0"]:pc["v1"]], what="доска") for pc in wood.rec
+                                     if pc["role"] in vroof.ROOF_STAGES and pc["kind"] == "board"])
+    skip = {k for k, pc in enumerate(wood.rec) if pc["role"] in vroof.ROOF_STAGES}
+    trim_n, trim_deep = vroof.trim_under_roof(wood.V, wood.P, skip, faces)
+    left = vroof.through_roof(wood.V, wood.P, skip, faces)
     name = "%s_v%d" % (bid, i + 1)
     facts = re.sub(r"(\d)\.(\d)", r"\1,\2", info.get("facts", ""))     # дроби по-русски, с запятой
     rep = dict(title=var["title"], src=var["src"], facts=facts,
+               under_roof=dict(trimmed_vertices=trim_n, deepest_m=round(trim_deep, 3), left=len(left),
+                               roof_faces=len(faces)),
                tris_wood=wood.tris(), tris_props=props.tris() + cloth.tris(),
                bad_edges=[g.manifold_errors(wood), (g.manifold_errors(props) if props.V else 0)
                           + (g.manifold_errors(cloth) if cloth.V else 0)])
@@ -131,6 +144,8 @@ def checks(bid, mod, rep):
     bad = []
     if any(rep["bad_edges"]):
         bad.append("рёбра не у двух граней: %s" % rep["bad_edges"])
+    if rep["under_roof"]["left"]:
+        bad.append("сквозь кровлю кусков: %d" % rep["under_roof"]["left"])
     if "vol_ratio" in rep and not 0.75 <= rep["vol_ratio"] <= 1.05:
         bad.append("объём дерева %.3f от оценки" % rep["vol_ratio"])
     W, D = mod.LOT

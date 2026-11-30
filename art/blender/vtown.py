@@ -301,7 +301,7 @@ def layout_masks(F, lay, seed):
     M.paths = [Line(p, smooth=2) for p in lay.get("paths", [])]
     M.obstacles = [tuple(float(v) for v in o) for o in lay.get("obstacles", [])]
     if M.obstacles:                                                         # тропы огибают препятствия
-        M.paths = [bypass(p, M.obstacles) for p in M.paths]
+        M.paths = [bypass(p, M.obstacles, margin=BYPASS_MARGIN) for p in M.paths]
     M.lv = None
     if lay.get("river"):
         rv = lay["river"]
@@ -402,6 +402,13 @@ FIELD_SNOW = 0.3                                           # доля релье
 REAL = dict(paths=True, doors=True, tongues=True, chips=True, pebbles=True, props=True)
 PATH = dict(hw=0.30, vary=0.30, edge=0.09, mud_depth=0.035, mud_min_m=4.0, prop_min_m=2.5, pebbles_m2=0.08,
             edge_tufts_m2=14.0)
+# Ходовая полоса тропы (физика, слово владельца 30.11: «ничто не проходит сквозь другое»; разведка физики по кадрам:
+# камень и трава на тропе): от оси до WALK[0]·полуширины — 1, к WALK[1] — 0. Там не рассеивается ничего: ни пучки
+# травы, ни камень и корень — они у края тропы (path_hollows). Камешки в пыли — часть земли, их можно.
+WALK = (0.6, 0.85)
+# Тропа огибает препятствие так, чтобы весь её край с рваной кромкой прошёл в 10 см от него: полуширина бывает до
+# hw·(1 + 1,6·vary), край — ещё 0,10 (real_masks)
+BYPASS_MARGIN = PATH["hw"] * (1 + 1.6 * PATH["vary"]) + 0.10 + 0.10
 
 
 def real_opts(lay):
@@ -585,13 +592,13 @@ def real_masks(F, M, lay, seed):
         for x, y, r in M.sites:
             sl, xs, ys = _window(G, x, y, r + 2.5)
             np.maximum(M.site[sl], sstep(r + 2.0, 0.4 * r, np.hypot(xs - x, ys - y)), out=M.site[sl])
-    M.path_w = M.path_core = M.path_edge = M.mud = None
+    M.path_w = M.path_core = M.path_edge = M.path_walk = M.mud = None
     M.props, M.muds = [], []
     if not ({"paths", "doors"} & M.real) or not M.paths:
         return
     rng = np.random.default_rng([seed, 27])
     n_e = vg.noise(G, 0.22, rng, 2)
-    M.path_w, M.path_core, M.path_edge = (np.zeros((T, T), np.float32) for _ in range(3))
+    M.path_w, M.path_core, M.path_edge, M.path_walk = (np.zeros((T, T), np.float32) for _ in range(4))
     for line in M.paths:
         if "paths" in M.real:
             b = road_band(G, line, 1.0)
@@ -601,6 +608,7 @@ def real_masks(F, M, lay, seed):
             _flat_max(M.path_w, ids, sstep(hw + 0.10, hw - 0.12, av) * b["cap"])
             _flat_max(M.path_core, ids, sstep(0.6 * hw, 0.15 * hw, np.abs(b["v"])) * b["cap"])
             _flat_max(M.path_edge, ids, np.exp(-((av - hw) / 0.09) ** 2) * b["cap"])
+            _flat_max(M.path_walk, ids, sstep(WALK[1] * hw, WALK[0] * hw, np.abs(b["v"])) * b["cap"])
         if "doors" in M.real:                                      # вытоптанный пятачок у двери, край неровный
             x0, y0, h0 = line.at(0.0)
             sl, xs, ys = _window(G, x0, y0, 1.6)
@@ -609,6 +617,7 @@ def real_masks(F, M, lay, seed):
             r = np.hypot(u / 0.85, v / 1.05) + 0.15 * n_e[sl]
             np.maximum(M.path_w[sl], sstep(1.0, 0.55, r), out=M.path_w[sl])
             np.maximum(M.path_core[sl], 0.45 * sstep(0.6, 0.1, r), out=M.path_core[sl])
+            np.maximum(M.path_walk[sl], sstep(0.85, 0.6, r), out=M.path_walk[sl])
             np.maximum(M.path_edge[sl], 0.7 * np.exp(-((r - 1.0) / 0.12) ** 2), out=M.path_edge[sl])
 
 
@@ -642,7 +651,8 @@ def path_hollows(F, M, H, seed):
                 sp = rng.uniform(0.3 * L, 0.8 * L)
                 if sm is None or abs(sp - sm) > 1.5:
                     break
-            x, y, hd = line.at(sp, rng.normal(0, 0.05))
+            side = 1.0 if rng.random() < 0.5 else -1.0     # у края тропы, не на ходовой полосе (WALK)
+            x, y, hd = line.at(sp, side * (PATH["hw"] * (1 + 1.6 * PATH["vary"]) + 0.08))
             M.props.append(dict(kind="stone" if k % 2 == 0 else "root", path=k, s_m=round(sp, 2), x=x, y=y, hd=hd))
 
 
@@ -1005,7 +1015,7 @@ def path_pebbles(F, M, B, tr, Hm, seed):
     return V, Fc, (C * 0.8).astype(np.float32), k                 # в пыли и тени — темнее береговых
 
 
-def edge_tufts(F, M, B, tr, Hm, P, seed):
+def edge_tufts(F, M, B, tr, Hm, P, seed, out_xy=None):
     """Трава наползает на тропы и дорогу с краёв (real): пучки гуще по краю троп и пятачков у дверей, у дороги —
     примятые (vground.summer_tufts; цвет — трава с пылью)."""
     G = F.G
@@ -1019,6 +1029,11 @@ def edge_tufts(F, M, B, tr, Hm, P, seed):
         return None
     xy, u, prm = vg.tuft_cands(G, seed + 7, 60000)
     k = G.at(m, xy[:, 0], xy[:, 1]) > 0.15
+    ko = keep_out(M)                         # наползает с краёв, но не на ходовую полосу (физика)
+    if ko is not None:
+        k &= G.at(ko, xy[:, 0], xy[:, 1]) < KO_MAX
+    if out_xy is not None:
+        out_xy.append(xy[k])
     bs, ts = vg.Base(), Masks()
     bs.meza, bs.wet, ts.wear, ts.press = B.meza, B.wet, (0.4 * tr.wear).astype(np.float32), tr.press
     alb = np.broadcast_to(mix(vg.col("grass"), vg.col("grass_dry"), 0.3), (G.T, G.T, 3))
@@ -1706,6 +1721,34 @@ def shore_pebbles(F, M, B, Hm, seed):
     return vg.pebbles(F.G, bp, tp, dict(Hm=Hm), PEBBLES, seed)
 
 
+KO_MAX = 0.2    # пучок ставится, только где запрет рассева слабее этого (у края ходовой полосы трава наползает)
+
+
+def keep_out(M):
+    """Где рассев запрещён (физика: по тропе и дороге ходят): ходовая полоса троп (M.path_walk) и полотно дороги
+    (M.road). Маска 0…1 или None."""
+    m = M.path_walk if getattr(M, "path_walk", None) is not None else None
+    if getattr(M, "roads", None) and M.road is not None:
+        m = M.road if m is None else np.maximum(m, M.road)
+    return m
+
+
+def keep_out_report(F, M, cands_xy):
+    """Проверка с подсадкой: сколько мест рассева (пучки, камень и корень у тропы) легло на ходовую полосу или
+    дорогу (запрет > 0,5) — должно быть 0; подсадка — точка на оси первой тропы обязана попасться."""
+    ko = keep_out(M)
+    if ko is None:
+        return dict(checked=False)
+    G = F.G
+    bad = int(np.count_nonzero(G.at(ko, cands_xy[:, 0], cands_xy[:, 1]) > 0.5)) if len(cands_xy) else 0
+    props = [p for p in (M.props or []) if float(G.at(ko, np.array([p["x"]]), np.array([p["y"]]))[0]) > 0.5]
+    plant = None
+    if M.paths:
+        x, y, _ = M.paths[0].at(0.5 * M.paths[0].length)
+        plant = bool(float(G.at(ko, np.array([x]), np.array([y]))[0]) > 0.5)
+    return dict(checked=True, tufts_on_walk=bad, props_on_walk=len(props), plant_caught=plant)
+
+
 def _cands(F, seed, keep_fn):
     xy, u, prm = vg.tuft_cands(F.G, seed, 60000)
     k = keep_fn(xy[:, 0], xy[:, 1])
@@ -1839,8 +1882,10 @@ def build_ground(layout, season="summer", seed=1, px_per_m=32, keep=False):
         _obj(rep, "reeds", reeds(F, M, B, Hm, tr.wear, winter, seed), vg.vcol_material("mat_vcol_reed", 0.8))
     if winter:
         meadow = np.clip(1 - M.tin - M.fin, 0, 1)
+        ko = keep_out(M)                     # по ходовой полосе тропы и по дороге стеблей нет (физика)
         cands = _cands(F, seed, lambda x, y: ((G.at(meadow, x, y) > 0.5) | (G.at(B.meza, x, y) > 0.15))
-                       & (G.at(ins, x, y) > 0.5))
+                       & (G.at(ins, x, y) > 0.5) & ((G.at(ko, x, y) < KO_MAX) if ko is not None else True))
+        rep["keep_out"] = keep_out_report(F, M, cands[0])
         del meadow
         _obj(rep, "stalks", vg.winter_stalks(G, B, new.wear, dict(depth=comp["depth"], ice=comp["ice"], Hm=Hm),
                                              cands, seed, STALKS), vg.vcol_material("mat_vcol_straw", 0.8))
@@ -1849,7 +1894,10 @@ def build_ground(layout, season="summer", seed=1, px_per_m=32, keep=False):
         s4 = (slice(None, None, 4), slice(None, None, 4))
         pf = np.clip(b0[s4] ** 1.5 * (1 - tr.wear[s4]) ** 2 + 0.7 * B.meza[s4], 0, 1) * (1 - B.wet[s4])
         Pt = dict(P, tufts=int(round(TUFTS_PER_M2 * float(pf.sum()) * 16 * F.pa)))
-        cands = _cands(F, seed, lambda x, y: G.at(ins, x, y) > 0.5)
+        ko = keep_out(M)                     # по ходовой полосе тропы и по дороге трава не растёт (физика)
+        cands = _cands(F, seed, lambda x, y: (G.at(ins, x, y) > 0.5)
+                       & ((G.at(ko, x, y) < KO_MAX) if ko is not None else True))
+        ko_xy = [cands[0]]
         _obj(rep, "tufts", vg.summer_tufts(G, B, tr, dict(b=[b0], Hm=Hm, alb=extra["alb_meadow"]), cands, Pt, seed),
              vg.vcol_material("mat_vcol_grass", 0.8))
         del b0, pf
@@ -1861,7 +1909,8 @@ def build_ground(layout, season="summer", seed=1, px_per_m=32, keep=False):
         if "pebbles" in M.real:
             _obj(rep, "pebbles_path", path_pebbles(F, M, B, tr, Hm, seed), vg.vcol_material("mat_vcol_pebble", 0.7))
         if "paths" in M.real:
-            _obj(rep, "tufts_edge", edge_tufts(F, M, B, tr, Hm, Pt, seed), vg.vcol_material("mat_vcol_grass_edge", 0.8))
+            _obj(rep, "tufts_edge", edge_tufts(F, M, B, tr, Hm, Pt, seed, ko_xy), vg.vcol_material("mat_vcol_grass_edge", 0.8))
+        rep["keep_out"] = keep_out_report(F, M, np.concatenate(ko_xy) if ko_xy else np.zeros((0, 2)))
     tm["objects"] = secs(t)
     give_back()
     rss["objects"], fp["objects"] = rss_mb(), footprint_mb()

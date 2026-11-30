@@ -250,6 +250,46 @@ class Body:
         return c
 
 
+ROOF_STAGES = ("roof", "roof_left", "roof_right", "ridge", "smoke", "canopy_roof")   # кровля и то, что на ней
+UNDER_ROOF = 0.015   # м: бревно и доска не кровли — ниже низа кровли над ними на столько (правило построителя)
+
+
+def _over(faces, v):
+    """Самый низкий низ кровли над вершиной v (в плане — внутри грани) или None."""
+    zs = [f.z_under(v.x, v.y) for f in faces if f.outside(v.x, v.y) <= 0.0]
+    return min(zs) if zs else None
+
+
+def trim_under_roof(V, P, skip, faces, margin=UNDER_ROOF):
+    """Правило построителя (физика, слово владельца 30.11: «ничто не проходит сквозь другое»): вершины кусков не
+    кровли, что выше низа кровли над ними, опускаются до низа − margin — конец бревна под свесом стёсан по скату,
+    как у плотников. V — вершины (Vector, меняются на месте), P — номер куска каждой вершины, skip — номера кусков
+    кровли и того, что лежит на ней (охлупень). Возвращает (сколько вершин опущено, наибольшая глубина, м)."""
+    n, deep = 0, 0.0
+    for v, p in zip(V, P):
+        if p in skip:
+            continue
+        z = _over(faces, v)
+        if z is not None and v.z > z - margin:
+            deep = max(deep, v.z - (z - margin))
+            v.z = z - margin
+            n += 1
+    return n, deep
+
+
+def through_roof(V, P, skip, faces, margin=0.01):
+    """Проверка «сквозь кровлю»: куски не кровли, у которых вершина выше низа кровли над ней минус margin.
+    Возвращает {кусок: наибольшая глубина, м}; пусто — в порядке."""
+    bad = {}
+    for v, p in zip(V, P):
+        if p in skip:
+            continue
+        z = _over(faces, v)
+        if z is not None and v.z > z - margin:
+            bad[p] = max(bad.get(p, 0.0), round(v.z - (z - margin), 4))
+    return bad
+
+
 def source_point(body, c, n, out=R_OUT):
     """Середина источника дыма у проёма c (Vector или тройка, оси Blender) со стороны n = (x, y): на out снаружи
     наружной плоскости той стены сруба, что ближе к проёму по n; высота и место вдоль стены — как у проёма.
@@ -329,6 +369,8 @@ def boxes_from_logs(logs):
     items = []
     for pts in logs:
         xs, ys, zs = [p.x for p in pts], [p.y for p in pts], [p.z for p in pts]
+        if max(zs) - min(zs) > max(max(xs) - min(xs), max(ys) - min(ys)):
+            continue                                      # стоячее — столб или стул, не стена
         items.append(dict(b=(min(xs), max(xs), min(ys), max(ys)), z=(min(zs), max(zs)),
                           along_x=(max(xs) - min(xs)) >= (max(ys) - min(ys))))
     par = list(range(len(items)))

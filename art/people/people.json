@@ -1,0 +1,760 @@
+{
+  "about": "Шесть жителей «Вотчины» — три мужчины и три женщины, все взрослые (техарт, 30.11.2026; слово владельца: «Трех мужчин-крестьян, разной внешности, трех женщин тоже»). Описание для аниматора (сетка, цвет вершин, жёсткие части) и для окна (параметры шейдера на экземпляр). Не путать с balance/people.json — там числа механики.",
+  "contract": {
+    "shader": "game/art/shaders/chr_cloth.gdshader, материал game/art/materials/chr_cloth.tres",
+    "mesh": "art/anim/cloth.py (правит аниматор): ткань — номер в альфе цвета вершин (номер / 7), RGB — цвет крашения в sRGB; TEXCOORD_0 — метры по части; лицо — прямая проекция спереди",
+    "fabric": {
+      "skin": 0,
+      "linen": 1,
+      "linen_white": 2,
+      "wool": 3,
+      "poneva": 4,
+      "leather": 5,
+      "fur": 6,
+      "face": 7
+    },
+    "fabric_note": "Ткань у каждой части указана ниже по человеку: рубаха бывает linen и linen_white, порты — wool и linen, пояс — wool и leather. Где ткань не как в PART_FABRIC аниматора — брать отсюда.",
+    "colors": "Все цвета — sRGB. Ткань — множитель со средним 1: цвет вершин и есть средний цвет части. Понёва — исключение: её цвет — раскраска (poneva ниже), RGB вершин — только тон (#FFFFFF — как в раскраске).",
+    "instance": "Окно ставит на сетку тела: face_id = face.column, mood 0 спокойное / 1 довольное / 2 голодное, sick 0–1, poneva = clothes.poneva.colorway (у кого понёвы нет — 0).",
+    "height_m": "рост, м (прикидка техарта и аниматора 30.11): мужчины 1,65–1,75, женщины 1,55–1,62 — средний рост по раскопкам домонгольской Руси около 1,65–1,70 у мужчин и 1,55–1,60 у женщин (уточнить разведкой); в игре — масштаб узла фигуры"
+  },
+  "skin_tones": {
+    "A": {
+      "hex": "#EBC0B0",
+      "title": "светлая, розоватая"
+    },
+    "B": {
+      "hex": "#E0AA98",
+      "title": "розово-бежевая"
+    },
+    "C": {
+      "hex": "#D39886",
+      "title": "румяная"
+    },
+    "D": {
+      "hex": "#C4887A",
+      "title": "обветренная, смуглее"
+    },
+    "mark": "прикидка; уведено в розовое (визуальный стиль §4: #E6BFA0 и #CF9F7C сливаются с торцом и светлым деревом). Разница с деревом по ΔE — в выводе art/blender/people_cloth.py"
+  },
+  "hair_colors": {
+    "русые": "#9C7650",
+    "светло-русые": "#B39064",
+    "тёмно-русые": "#6E5038",
+    "тёмные": "#4A3426",
+    "рыжие": "#A85A32",
+    "mark": "прикидка; седины нет — все взрослые (стиль §10)"
+  },
+  "poneva_colorways": [
+    {
+      "id": 0,
+      "title": "синяя",
+      "ground": "#1F2D4F",
+      "red": "#A33A2C",
+      "light": "#E3DCCB"
+    },
+    {
+      "id": 1,
+      "title": "чёрная",
+      "ground": "#1C1A1D",
+      "red": "#A8382B",
+      "light": "#DCD3C0"
+    },
+    {
+      "id": 2,
+      "title": "тёмная, вишнёвая",
+      "ground": "#182238",
+      "red": "#8A2A2E",
+      "light": "#D8CFBA"
+    },
+    {
+      "mark": "прикидка; клетка 5 см: тёмное поле 3,25 см, красная полоса с белой нитью посередине; понёва XII века — аналогия из этнографии (справка §3, «уточнить»). Числа те же в art/blender/vcloth.py (PONEVA) и в шейдере"
+    }
+  ],
+  "blanket": {
+    "fabric": "fur",
+    "variants": {
+      "светлая овчина": "#D2C4A8",
+      "серая": "#9C8E7C",
+      "бурая": "#6E5A48"
+    },
+    "note": "покрывало спящего — овчина мехом вверх, укрывает ноги (слово владельца); ответ аниматору 30.11 — в art/anim/cloth.py (BLANKET_FABRIC)",
+    "mark": "прикидка"
+  },
+  "people": [
+    {
+      "id": "zhdan",
+      "name": "Ждан",
+      "sex": "м",
+      "married": true,
+      "age": "около 35",
+      "look": "крепкий носильщик, спокойный; русая борода лопатой",
+      "face": {
+        "column": 0,
+        "eyes": "dot",
+        "eye_size": 0.0058,
+        "eye_gap": 0.031,
+        "brows": "straight",
+        "brow_w": 0.0042,
+        "mouth": 0.014,
+        "blush": 0.0,
+        "freckles": 0.0,
+        "smile_lines": true,
+        "lips": false
+      },
+      "skin": "B",
+      "hair": {
+        "color": "#9C7650",
+        "kind": "русые",
+        "cut": "в кружок до мочек ушей, прямая чёлка до бровей"
+      },
+      "beard": {
+        "color": "#8A6744",
+        "form": "окладистая лопатой, 7 см ниже подбородка, нижний край ровный"
+      },
+      "mustache": {
+        "form": "густые, вислые, сливаются с бородой, рот закрыт наполовину"
+      },
+      "headwear": null,
+      "clothes": {
+        "shirt": {
+          "fabric": "linen",
+          "color": "#D3C7AE",
+          "length": "до колен",
+          "note": "лён небелёный, будничная"
+        },
+        "embroidery": {
+          "color": "#A8493A",
+          "dye": "марена",
+          "where": "ворот, подол и обшлага — полосы 2–3 см"
+        },
+        "belt": {
+          "fabric": "wool",
+          "color": "#B23A2E",
+          "note": "тканый, красный акцент"
+        },
+        "pants": {
+          "fabric": "wool",
+          "color": "#857561",
+          "note": "некрашеная шерсть"
+        },
+        "onuchi": {
+          "fabric": "linen",
+          "color": "#C4B89F",
+          "straps": {
+            "fabric": "leather",
+            "color": "#6E5A45"
+          }
+        },
+        "shoes": {
+          "fabric": "leather",
+          "color": "#5A4030",
+          "kind": "поршни"
+        },
+        "poneva": null
+      },
+      "wear": {
+        "patches": [
+          {
+            "where": "правый локоть",
+            "color": "#DDD3BD",
+            "size_cm": "8 × 6",
+            "note": "холст светлее рубахи"
+          },
+          {
+            "where": "левое колено портов",
+            "color": "#6F6250",
+            "size_cm": "9 × 8",
+            "note": "шерсть темнее"
+          }
+        ],
+        "worn": [
+          {
+            "where": "спина и плечи — носит мешки",
+            "how": "темнее и серее на 8 %"
+          },
+          {
+            "where": "подол рубахи",
+            "how": "полоса 3 см темнее на 6 %"
+          }
+        ]
+      },
+      "seasons": {
+        "svita": {
+          "fabric": "wool",
+          "color": "#7A6450"
+        },
+        "kozhukh": {
+          "fabric": "leather",
+          "color": "#4A3A2E",
+          "trim": {
+            "fabric": "fur",
+            "color": "#CDBFA4"
+          }
+        },
+        "hat": {
+          "crown": {
+            "fabric": "wool",
+            "color": "#5E5044"
+          },
+          "trim": {
+            "fabric": "fur",
+            "color": "#8C7A66"
+          }
+        }
+      },
+      "mark": "прикидка, кроме кроя (справка §3)",
+      "height_m": 1.7
+    },
+    {
+      "id": "tretyak",
+      "name": "Третьяк",
+      "sex": "м",
+      "married": false,
+      "age": "около 24",
+      "look": "молодой, рыжий, весноватый; носит брёвна и тёс",
+      "face": {
+        "column": 1,
+        "eyes": "oval",
+        "eye_size": 0.0055,
+        "eye_gap": 0.03,
+        "brows": "arch",
+        "brow_w": 0.003,
+        "mouth": 0.012,
+        "blush": 0.3,
+        "freckles": 0.85,
+        "smile_lines": false,
+        "lips": false
+      },
+      "skin": "A",
+      "hair": {
+        "color": "#A85A32",
+        "kind": "рыжие",
+        "cut": "до плеч, на прямой пробор, за ушами"
+      },
+      "beard": {
+        "color": "#9A5230",
+        "form": "короткая клинышком, 3 см"
+      },
+      "mustache": {
+        "form": "короткие, рот открыт"
+      },
+      "headwear": null,
+      "clothes": {
+        "shirt": {
+          "fabric": "linen_white",
+          "color": "#ECE5D5",
+          "length": "до колен"
+        },
+        "embroidery": {
+          "color": "#3F5A7A",
+          "dye": "синь (вайда)",
+          "where": "ворот и обшлага — полосы 2 см"
+        },
+        "belt": {
+          "fabric": "wool",
+          "color": "#34476B",
+          "note": "тканый, синий"
+        },
+        "pants": {
+          "fabric": "linen",
+          "color": "#B9AE98",
+          "note": "холст потемнее рубахи"
+        },
+        "onuchi": {
+          "fabric": "wool",
+          "color": "#D8CFC0",
+          "straps": {
+            "fabric": "leather",
+            "color": "#6E5A45"
+          }
+        },
+        "shoes": {
+          "fabric": "leather",
+          "color": "#4A3428",
+          "kind": "мягкие туфли"
+        },
+        "poneva": null
+      },
+      "wear": {
+        "patches": [
+          {
+            "where": "правое плечо — носит брёвна",
+            "color": "#E2DACB",
+            "size_cm": "12 × 10",
+            "note": "холст чуть желтее рубахи"
+          }
+        ],
+        "worn": [
+          {
+            "where": "обшлага рукавов",
+            "how": "темнее на 6 %"
+          },
+          {
+            "where": "колени портов",
+            "how": "светлее и серее на 6 %"
+          }
+        ]
+      },
+      "seasons": {
+        "svita": {
+          "fabric": "wool",
+          "color": "#8C8070"
+        },
+        "kozhukh": {
+          "fabric": "leather",
+          "color": "#3E3028",
+          "trim": {
+            "fabric": "fur",
+            "color": "#D2C4A8"
+          }
+        },
+        "hat": {
+          "crown": {
+            "fabric": "wool",
+            "color": "#4A4A52"
+          },
+          "trim": {
+            "fabric": "fur",
+            "color": "#D2C4A8"
+          }
+        }
+      },
+      "mark": "прикидка",
+      "height_m": 1.75
+    },
+    {
+      "id": "zavid",
+      "name": "Завид",
+      "sex": "м",
+      "married": true,
+      "age": "около 42",
+      "look": "старший, суровый, тёмная длинная борода; одна на всех красная рубаха",
+      "face": {
+        "column": 2,
+        "eyes": "stroke",
+        "eye_size": 0.0072,
+        "eye_gap": 0.031,
+        "brows": "slant",
+        "brow_w": 0.0048,
+        "mouth": 0.013,
+        "blush": 0.0,
+        "freckles": 0.0,
+        "smile_lines": true,
+        "lips": false
+      },
+      "skin": "D",
+      "hair": {
+        "color": "#4A3426",
+        "kind": "тёмные",
+        "cut": "коротко, до середины уха, назад"
+      },
+      "beard": {
+        "color": "#3E2C20",
+        "form": "длинная клином, 12 см ниже подбородка"
+      },
+      "mustache": {
+        "form": "длинные вислые, концы ниже рта"
+      },
+      "headwear": null,
+      "clothes": {
+        "shirt": {
+          "fabric": "linen",
+          "color": "#A8402F",
+          "length": "до колен",
+          "note": "красная, крашена мареной — редкость, одна на шестерых"
+        },
+        "embroidery": {
+          "color": "#2E3F5E",
+          "dye": "синь",
+          "where": "ворот и подол — полосы 2 см"
+        },
+        "belt": {
+          "fabric": "leather",
+          "color": "#5E4430",
+          "buckle": "#8E7A50",
+          "note": "кожаный, пряжка бронзовая — цветом вершин"
+        },
+        "pants": {
+          "fabric": "wool",
+          "color": "#6B5D4E"
+        },
+        "onuchi": {
+          "fabric": "wool",
+          "color": "#9A8F80",
+          "straps": {
+            "fabric": "leather",
+            "color": "#5A4636"
+          }
+        },
+        "shoes": {
+          "fabric": "leather",
+          "color": "#4A3428",
+          "kind": "мягкие сапоги до икры"
+        },
+        "poneva": null
+      },
+      "wear": {
+        "patches": [
+          {
+            "where": "правое колено портов",
+            "color": "#5E5245",
+            "size_cm": "9 × 8"
+          }
+        ],
+        "worn": [
+          {
+            "where": "локти рубахи",
+            "how": "светлее и выцветше на 10 % — краска стёрлась"
+          }
+        ]
+      },
+      "seasons": {
+        "svita": {
+          "fabric": "wool",
+          "color": "#5E5044"
+        },
+        "kozhukh": {
+          "fabric": "leather",
+          "color": "#523E30",
+          "trim": {
+            "fabric": "fur",
+            "color": "#6E5A48"
+          }
+        },
+        "hat": {
+          "crown": {
+            "fabric": "wool",
+            "color": "#3E3A40"
+          },
+          "trim": {
+            "fabric": "fur",
+            "color": "#6E5A48"
+          }
+        }
+      },
+      "mark": "прикидка",
+      "height_m": 1.65
+    },
+    {
+      "id": "gostyata",
+      "name": "Гостята",
+      "sex": "ж",
+      "married": true,
+      "age": "около 30",
+      "look": "приветливая, румяная; синяя понёва",
+      "face": {
+        "column": 3,
+        "eyes": "dot",
+        "eye_size": 0.0056,
+        "eye_gap": 0.03,
+        "brows": "arch",
+        "brow_w": 0.0032,
+        "mouth": 0.012,
+        "blush": 0.65,
+        "freckles": 0.0,
+        "smile_lines": false,
+        "lips": true
+      },
+      "skin": "B",
+      "hair": {
+        "color": "#6E5038",
+        "kind": "тёмно-русые",
+        "cut": "под убором, не видны",
+        "note": "цвет нужен для бровей в атласе"
+      },
+      "beard": null,
+      "mustache": null,
+      "headwear": {
+        "kind": "замужняя: повойник и платок поверх (справка §3; названия уборов XII века — уточнить)",
+        "povoinik": {
+          "fabric": "linen_white",
+          "color": "#EAE3D3",
+          "note": "мягкая шапочка, волосы целиком под ней"
+        },
+        "kerchief": {
+          "fabric": "linen_white",
+          "color": "#EAE3D3",
+          "border": "#A8493A",
+          "note": "платок на голову и плечи, по краю полоса 2 см"
+        }
+      },
+      "clothes": {
+        "shirt": {
+          "fabric": "linen_white",
+          "color": "#ECE5D5",
+          "length": "до пят"
+        },
+        "embroidery": {
+          "color": "#A8493A",
+          "dye": "марена",
+          "where": "ворот, обшлага рукавов, подол"
+        },
+        "belt": {
+          "fabric": "wool",
+          "color": "#B23A2E"
+        },
+        "pants": null,
+        "onuchi": {
+          "fabric": "linen",
+          "color": "#C4B89F",
+          "note": "под подолом, видны у щиколоток"
+        },
+        "shoes": {
+          "fabric": "leather",
+          "color": "#5A4030",
+          "kind": "мягкие туфли"
+        },
+        "poneva": {
+          "fabric": "poneva",
+          "colorway": 0,
+          "tone": "#FFFFFF",
+          "length": "от пояса до середины голени"
+        }
+      },
+      "wear": {
+        "patches": [
+          {
+            "where": "левый рукав у локтя",
+            "color": "#E0D8C8",
+            "size_cm": "7 × 6"
+          }
+        ],
+        "worn": [
+          {
+            "where": "подол понёвы",
+            "how": "тон темнее и серее: #E6E0D8 вместо #FFFFFF, полоса 6 см"
+          }
+        ]
+      },
+      "blanket": "светлая овчина",
+      "seasons": {
+        "svita": {
+          "fabric": "wool",
+          "color": "#7A6450"
+        },
+        "kozhukh": {
+          "fabric": "leather",
+          "color": "#4A3A2E",
+          "trim": {
+            "fabric": "fur",
+            "color": "#D2C4A8"
+          }
+        }
+      },
+      "mark": "прикидка, кроме убора замужней и кроя (справка §3)",
+      "height_m": 1.58
+    },
+    {
+      "id": "milusha",
+      "name": "Милуша",
+      "sex": "ж",
+      "married": true,
+      "age": "около 36",
+      "look": "смуглее, с родинкой, морщинки у глаз от улыбки; чёрная понёва",
+      "face": {
+        "column": 4,
+        "eyes": "oval",
+        "eye_size": 0.0052,
+        "eye_gap": 0.031,
+        "brows": "straight",
+        "brow_w": 0.0036,
+        "mouth": 0.013,
+        "blush": 0.2,
+        "freckles": 0.0,
+        "smile_lines": true,
+        "lips": true,
+        "mole": [
+          0.032,
+          -0.028
+        ]
+      },
+      "skin": "C",
+      "hair": {
+        "color": "#3E2C22",
+        "kind": "тёмные",
+        "cut": "под убором, не видны",
+        "note": "цвет нужен для бровей в атласе"
+      },
+      "beard": null,
+      "mustache": null,
+      "headwear": {
+        "kind": "замужняя: повойник и платок поверх (справка §3; названия — уточнить)",
+        "povoinik": {
+          "fabric": "wool",
+          "color": "#5A4A3A"
+        },
+        "kerchief": {
+          "fabric": "linen",
+          "color": "#D3C7AE",
+          "border": "#3F5A7A",
+          "note": "по краю синяя полоса 2 см"
+        }
+      },
+      "clothes": {
+        "shirt": {
+          "fabric": "linen",
+          "color": "#D3C7AE",
+          "length": "до пят"
+        },
+        "embroidery": {
+          "color": "#3F5A7A",
+          "dye": "синь и марена",
+          "where": "ворот и обшлага — синь, подол — марена #A8493A"
+        },
+        "belt": {
+          "fabric": "wool",
+          "color": "#34476B"
+        },
+        "pants": null,
+        "onuchi": {
+          "fabric": "linen",
+          "color": "#C4B89F"
+        },
+        "shoes": {
+          "fabric": "leather",
+          "color": "#6B4632",
+          "kind": "поршни"
+        },
+        "poneva": {
+          "fabric": "poneva",
+          "colorway": 1,
+          "tone": "#E8E2DA",
+          "length": "от пояса до середины голени",
+          "note": "тон чуть ниже — понёва ношеная"
+        }
+      },
+      "wear": {
+        "patches": [
+          {
+            "where": "понёва справа, у бедра",
+            "color": "#3A3638",
+            "size_cm": "10 × 9",
+            "note": "латка тёмной шерстью — цветом вершин поверх клетки, ткань та же (4)"
+          }
+        ],
+        "worn": [
+          {
+            "where": "подол рубахи",
+            "how": "полоса 4 см темнее на 8 %"
+          }
+        ]
+      },
+      "blanket": "серая",
+      "seasons": {
+        "svita": {
+          "fabric": "wool",
+          "color": "#6B5D4E"
+        },
+        "kozhukh": {
+          "fabric": "leather",
+          "color": "#3E3028",
+          "trim": {
+            "fabric": "fur",
+            "color": "#9C8E7C"
+          }
+        }
+      },
+      "mark": "прикидка, кроме убора замужней и кроя (справка §3)",
+      "height_m": 1.55
+    },
+    {
+      "id": "nezhka",
+      "name": "Нежка",
+      "sex": "ж",
+      "married": false,
+      "age": "около 19",
+      "look": "девушка: светло-русая коса, венчик, весноватая; без понёвы",
+      "face": {
+        "column": 5,
+        "eyes": "dot",
+        "eye_size": 0.0062,
+        "eye_gap": 0.029,
+        "brows": "arch",
+        "brow_w": 0.0028,
+        "mouth": 0.011,
+        "blush": 0.5,
+        "freckles": 0.4,
+        "smile_lines": false,
+        "lips": true
+      },
+      "skin": "A",
+      "hair": {
+        "color": "#B39064",
+        "kind": "светло-русые",
+        "cut": "одна коса до пояса, на конце лента #A8402F; спереди пробор, волосы гладко назад"
+      },
+      "beard": null,
+      "mustache": null,
+      "headwear": {
+        "kind": "девушка: голова открыта, коса и венчик (справка §3 и 16.2)",
+        "venchik": {
+          "fabric": "wool",
+          "color": "#A8402F",
+          "plaques": "#B09060",
+          "note": "лента-венчик на лбу 3 см, бляшки — точками цвета вершин"
+        }
+      },
+      "clothes": {
+        "shirt": {
+          "fabric": "linen_white",
+          "color": "#ECE5D5",
+          "length": "до пят"
+        },
+        "embroidery": {
+          "color": "#A8493A",
+          "dye": "марена",
+          "where": "ворот, обшлага, подол — полосы 3 см"
+        },
+        "belt": {
+          "fabric": "wool",
+          "color": "#B23A2E"
+        },
+        "pants": null,
+        "onuchi": {
+          "fabric": "linen",
+          "color": "#C4B89F"
+        },
+        "shoes": {
+          "fabric": "leather",
+          "color": "#5A4030",
+          "kind": "мягкие туфли"
+        },
+        "poneva": null,
+        "bracelets": {
+          "color": "#4E8A86",
+          "where": "по два стеклянных браслета на запястьях",
+          "note": "горожанки носят стеклянные браслеты (справка §3)"
+        }
+      },
+      "wear": {
+        "patches": [],
+        "worn": [
+          {
+            "where": "подол рубахи",
+            "how": "полоса 3 см темнее на 5 %"
+          }
+        ]
+      },
+      "blanket": "бурая",
+      "seasons": {
+        "svita": {
+          "fabric": "wool",
+          "color": "#8C8070"
+        },
+        "kozhukh": {
+          "fabric": "leather",
+          "color": "#523E30",
+          "trim": {
+            "fabric": "fur",
+            "color": "#D2C4A8"
+          }
+        }
+      },
+      "mark": "прикидка, кроме убора девушки и кроя (справка §3)",
+      "height_m": 1.62
+    }
+  ],
+  "names_mark": "прикидка: простые имена тех лет по памяти (летописи и берестяные грамоты: Ждан, Третьяк, Завид, Гостята, Милуша, Нежка) — разведкой не сверено, уточнить",
+  "face_params": "eyes: dot — точки, oval — точки выше ширины, stroke — короткие штрихи; eye_size — полуширина глаза, м; eye_gap — полрасстояния между глазами, м (у шаров аниматора 0,031); brows: straight, arch, slant (внутренние концы ниже — суровый); brow_w — толщина брови, м; mouth — полуширина рта, м; blush, freckles 0–1; smile_lines — морщинки у глаз; lips — рот краснее; mole — родинка (x, y от середины головы, м; +x — левая щека человека). Рисует art/blender/vfaces.py"
+}
