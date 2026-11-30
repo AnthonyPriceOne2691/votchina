@@ -288,7 +288,7 @@ public static class CoreCommandsTests
         Assert.True(calls.All(c => c.Maps == 2 && c.Days == 5), "карты 2 и сутки 5 — не переставлены: " + string.Join(", ", calls.Distinct()));
         Assert.Equal(3, calls.Select(c => c.Cells).Distinct().Count(), "все три размера");
         Assert.Contains("2 карты × 5 суток на размер, одна нить, лучшее из 3 повторов", o.ToString(), "шапка — как было сделано");
-        Assert.Contains("итог: " + string.Join(", ", CoreArgs.Sizes(B).Select(s => $"{s.Name} 2 с")) + "; нечестных карт 0 — в норме", o.ToString(),
+        Assert.Contains("итог: " + string.Join(", ", CoreArgs.Sizes(B).Select(s => $"{s.Name} 2 с")) + "; 2 карты × 5 суток, лучшее из 3 — проба, не 50 × 30 × 3; карты честные", o.ToString(),
             "итог — время лучшего повтора по размерам и нечестные карты: строка для шапки сводки (проверка 30.11)");
     }
 

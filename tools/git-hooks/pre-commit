@@ -82,6 +82,12 @@ gate_ok() {
 }
 
 # Стенд-сирота: гейт убили (kill -9), а стенд или сборка окна в папке гейта ещё идут — ждём их конца, файлы не трогаем.
+# Стенд держит flock (.stand.flock — его сторож, stand.sh): занят — ждём. Сборка окна и прежний замок стенда (до 30.11) — по pid.
+while [ -e "$gate/.stand.flock" ] && ! "$LOCKF" -k -s -t 0 "$gate/.stand.flock" true 2>/dev/null; do
+  [ -n "${orphan:-}" ] || echo "гейт: в папке гейта ещё идёт прошлый прогон стенда — жду…" >&2
+  orphan=1
+  sleep 0.2
+done
 for l in "$gate/.stand.lock" "$gate/game/.godot/run.lock"; do
   while o=$(cat "$l/pid" 2>/dev/null) && [ -n "$o" ] && kill -0 "$o" 2>/dev/null; do
     [ -n "${orphan:-}" ] || echo "гейт: в папке гейта ещё идёт прошлый прогон (pid $o) — жду…" >&2

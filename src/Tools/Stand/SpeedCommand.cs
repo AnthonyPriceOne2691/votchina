@@ -20,6 +20,9 @@ public static class SpeedCommand
 {
     public const string Usage = "./stand.sh speed [карт] [суток] [повторов] — по умолчанию 50 карт × 30 суток, 3 повтора на каждом размере карты"; // не из таблиц: проба плана «Скорость ядра»
 
+    /// <summary>Проба плана («Скорость ядра»): карт, суток и повторов по умолчанию; меньше — в итоге «проба».</summary>
+    public const int Maps = 50, Days = 30, Repeats = 3; // не из таблиц: проба плана «Скорость ядра»
+
     /// <summary>Замер одного повтора на размере: таблицы, клеток, карт, суток, куда писать нечестные карты.</summary>
     public delegate Sample Measurer(BalanceData b, int cells, int maps, int days, List<string> dishonest);
 
@@ -27,14 +30,14 @@ public static class SpeedCommand
     public static int Run(string root, IReadOnlyList<string> args, TextWriter output, TextWriter error, string? reportDir, Measurer? measure = null)
     {
         measure ??= Measure;
-        if (args.Count > 3 || !Positive(args, 0, 50, out int maps) || !Positive(args, 1, 30, out int days) || !Positive(args, 2, 3, out int repeats))
+        if (args.Count > 3 || !Positive(args, 0, Maps, out int maps) || !Positive(args, 1, Days, out int days) || !Positive(args, 2, Repeats, out int repeats))
         {
             error.WriteLine(Usage);
             return 2;
         }
         if (CoreArgs.Tables(root, error) is not { } b) return 2;
         var sb = new StringBuilder();
-        sb.Append(CultureInfo.InvariantCulture, $"{Runs.Speed.Title} · {DateTime.Now:dd.MM.yyyy HH:mm} · таблицы {b.Fingerprint} · ")
+        sb.Append(Runs.Header(Runs.Speed, b.Fingerprint))
           .Append(CultureInfo.InvariantCulture, $"{RuWords.Count(maps, "карта", "карты", "карт")} × {RuWords.Count(days, "сутки", "суток", "суток")} на размер, одна нить, ")
           .Append(CultureInfo.InvariantCulture, $"лучшее из {RuWords.Count(repeats, "повтора", "повторов", "повторов")}\n")
           .Append("  порог плана: ").Append(PlanLine(root)).Append('\n');
@@ -51,8 +54,11 @@ public static class SpeedCommand
         }
         var bad = dishonest.Distinct(StringComparer.Ordinal).ToList();
         foreach (string d in bad) sb.Append("  мимо: ").Append(d).Append('\n');
-        // строка итога — для шапки сводки (Runs): время по размерам и нечестные карты
-        sb.Append(CultureInfo.InvariantCulture, $"итог: {string.Join(", ", totals)}; нечестных карт {bad.Count} — {(bad.Count == 0 ? "в норме" : "мимо")}\n");
+        // строка итога — для шапки сводки (Runs): время по размерам, объём замера (меньше пробы плана — «проба»), карты
+        bool probe = maps < Maps || days < Days || repeats < Repeats;
+        sb.Append(CultureInfo.InvariantCulture, $"итог: {string.Join(", ", totals)}; {RuWords.Count(maps, "карта", "карты", "карт")} × {RuWords.Count(days, "сутки", "суток", "суток")}, ")
+          .Append(CultureInfo.InvariantCulture, $"лучшее из {repeats}{(probe ? $" — проба, не {Maps} × {Days} × {Repeats}" : "")}; ")
+          .Append(bad.Count == 0 ? "карты честные\n" : $"нечестных карт {bad.Count} — мимо\n");
         output.Write(sb);
         if (reportDir is not null) Runs.Write(reportDir, Runs.Speed, sb.ToString());
         return dishonest.Count == 0 ? 0 : 1;

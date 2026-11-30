@@ -146,6 +146,35 @@ public static class MapsCommandTests
         Assert.Contains($"итог: карт {n * CoreArgs.Sizes(B).Count}, нечестных 0 — в норме", r.Out, "итог — по проверенным картам");
     }
 
+    [Probe("maps")]
+    [Test("проверка 30.11: на одном размере и честные карты, и нечестная — «мимо», а не «в норме»")]
+    public static void Maps_mixed_size_is_a_miss()
+    {
+        int small = B.Map.Size.Small.Value.Whole32;
+        var honest = Recording([]);
+        MapsCommand.Generator gen = (b, seed, cells, region) =>
+        {
+            var (map, report) = honest(b, seed, cells, region);
+            return seed == 2 && cells == small ? (map, report with { Honest = false }) : (map, report);
+        };
+        var r = Maps(Repo.Root, null, gen, "3");
+        Assert.Equal(1, r.Code, r.Out);
+        Assert.Contains($"  small {small}×{small}: честных 2 из 3; ", r.Out, "на малом — две честные из трёх");
+        Assert.Contains($"итог: карт {3 * CoreArgs.Sizes(B).Count}, нечестных 1 — мимо", r.Out, "одна нечестная среди честных — «мимо»");
+    }
+
+    [Probe("maps")]
+    [Test("проверка 30.11: в regions.json нет краёв — не «в норме» без единой карты")]
+    public static void Maps_without_regions_is_not_fine() => WithTables(
+        (name, node) => { if (name == "regions") node["regions"] = new JsonArray(); },
+        root =>
+        {
+            var r = Maps(root, null, Recording([]), "1");
+            Assert.True(r.Code != 0, "код не 0: " + r.Err + r.Out);
+            Assert.False(r.Out.Contains("в норме", StringComparison.Ordinal), "«в норме» без единой карты — нет: " + r.Out);
+            Assert.True(r.Err.Contains("нет краёв", StringComparison.Ordinal) || r.Err.Contains("regions", StringComparison.Ordinal), "сказано, что не так: " + r.Err);
+        });
+
     [Test("проверка 30.11: maps — каждый край из regions.json, второй не пропускается молча")]
     public static void Maps_runs_every_region() => WithTables(
         (name, node) =>
