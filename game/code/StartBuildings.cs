@@ -75,6 +75,9 @@ public static class StartBuildings
         return placed;
     }
 
+    /// <summary>Точки дыма модели (из её json стадий) для постройки на месте t — и для изб деревни замеров.</summary>
+    public static IEnumerable<SmokeSource> SmokeOfModel(string model, Transform3D t) => SmokeOf(Stages(model), t);
+
     /// <summary>Json стадий модели (bld_X.glb → bld_X_stages.json); нет — null.</summary>
     static JsonNode? Stages(string model)
     {
