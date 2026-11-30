@@ -385,6 +385,10 @@ public static class MapHonestyTests
         Assert.Equal("1,2,3,4,5,6,7,8", Tries(e.Report), "по строке «попытка N не честна» на каждую попытку");
         Assert.Contains("зерну 1", e.Message, "в ошибке — зерно");
         Assert.Contains(Honesty.Trees, e.Message, "и строка, что не сошлась");
+        // все восемь попыток промахиваются по одной строке — при равных промахах лучшей остаётся первая
+        var (map, report) = MapGen.Generate(greedy, 1, 32, MapTests.North);
+        string first = report.Repairs[0];
+        Assert.Equal(first[(first.IndexOf(": ", StringComparison.Ordinal) + 2)..], Honesty.Check(map, greedy).Misses, "отдана первая попытка: " + first);
     }
 
     [Test("3.4")]
