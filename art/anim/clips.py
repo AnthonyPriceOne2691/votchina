@@ -3,9 +3,11 @@
 Запуск из корня проекта, одной командой:
   blender -b --python-exit-code 1 -P art/anim/clips.py -- --out art/anim/out --previews art/anim/previews
 Пишет:
-  art/anim/out/chr_man.glb   — тело (рубаха, порты, онучи, туфли), волосы и борода на кости Head, ноша (мешок, бревно)
-                               на кости Prop; скелет 24 кости (23 по профилю гуманоида Godot и Prop); клипы 30 к/с:
-                               петли ходьбы и «стоит» (-loop, на месте: человека двигает игра), «поднимает» и «кладёт»;
+  art/anim/out/chr_man.glb   — тело (рубаха, порты, онучи, туфли) с ключом формы подола skirt_sit, волосы и борода на
+                               кости Head, ноша (мешок, бревно) на кости Prop, ложка и веретено на кости RightHand;
+                               скелет 24 кости (23 по профилю гуманоида Godot и Prop); у всех сеток развёртка TEXCOORD_0;
+                               клипы 30 к/с: петли ходьбы и «стоит» (-loop, на месте: человека двигает игра),
+                               «поднимает» и «кладёт», позы дома (сидит, ест, прядёт, спит — Root в точке места);
   art/anim/out/chr_man.json  — числа: кости, треугольники, шаг, события (шаг; захват и отпускание ноши с местом Prop),
                                проверки по сетке из GLB, хэш файла — от пересборки к пересборке тот же;
   art/anim/out/chr_man_build.json — время сборки (меняется каждый раз);
@@ -16,6 +18,7 @@
 """
 import argparse
 import hashlib
+import importlib
 import json
 import math
 import os
@@ -32,10 +35,13 @@ import numpy as np  # noqa: E402
 from mathutils import Matrix, Vector  # noqa: E402
 from mathutils.bvhtree import BVHTree  # noqa: E402
 
+import anchors as AN  # noqa: E402
 import body as B  # noqa: E402
 import gait as G  # noqa: E402
 import glbread as R  # noqa: E402
 import lift as L  # noqa: E402
+import poses as PO  # noqa: E402
+import poses_build as PB  # noqa: E402
 import skel as S  # noqa: E402
 import vgeo as g  # noqa: E402
 
@@ -51,16 +57,22 @@ HAND_MM = 5.0           # запястье у хвата не дальше эт�
 FLIP_DEG_S = 1000.0     # ни одна кость не вертится быстрее (иначе — переворот решения)
 BAL_MM = 0.0            # центр масс над опорой с запасом не меньше этого
 WALK_COM_MM = 30.0      # с ношей центр масс над опорой — как без ноши, ± 3 см
+LOOP_SEAM = 1e-5        # петля: последний ключ равен первому (иначе на стыке рывок)
 
 LOOPS = ("field", "road", "log", "sack", "stand")
 LIFTS = {"pickup": "pickup", "putdown": "putdown"}
+HOME = ("sit", "eat", "spin", "sleep")            # позы дома (poses.py): проверки — poses_build.check_glb
+HAND_OF = {"spoon": "eat", "spindle": "spin"}     # ручная ноша видна только в своей позе
+# Свои сборки со своими проверками — по договору: man_clips(ctx) -> got, man_check(glb, got), man_previews(…).
+# (ключ в --clips, модуль, раздел chr_man.json). Модуль импортируется в main(): сам он импортирует clips.
+EXTRA = (("logpair", "logpair_build", "log_pair"), ("meet", "meet_build", "meet"))
 
 
 def args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="art/anim/out")
     ap.add_argument("--previews", default="art/anim/previews")
-    ap.add_argument("--clips", default="field,road,log,sack,stand,pickup,putdown")
+    ap.add_argument("--clips", default="field,road,log,sack,stand,pickup,putdown,sit,eat,spin,sleep,logpair,meet")
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--frames-side", type=int, default=8)
     ap.add_argument("--probe", action="store_true",
@@ -69,8 +81,10 @@ def args():
 
 
 # ---------------------------------------------------------------- клипы в Blender
-def bake(arm_ob, name, poses):
-    """Позы кадров -> действие Blender: повороты всех костей (кватернионы), места Hips и Prop, ключ на каждый кадр."""
+def bake(arm_ob, name, poses, key_db=None, key_val=0.0):
+    """Позы кадров -> действие Blender: повороты всех костей (кватернионы), места Hips и Prop, ключ на каждый кадр.
+    key_db — ключи формы тела: вес ключа подола пишется в то же действие и явно в каждом клипе (1 сидя, 0 в остальных),
+    иначе Godot оставил бы вес от прошлого клипа."""
     RL = S.rest_local()
     act = bpy.data.actions.new(name)
     act.use_fake_user = True
@@ -93,8 +107,8 @@ def bake(arm_ob, name, poses):
             qr, tr = RL[b]
             loc[b].append(qr.inverted() @ (Lc[b][1] - tr))
 
-    def curve(path, idx, grp, vals):
-        fc = act.fcurve_ensure_for_datablock(arm_ob, path, index=idx, group_name=grp)
+    def curve(path, idx, grp, vals, owner=None):
+        fc = act.fcurve_ensure_for_datablock(arm_ob if owner is None else owner, path, index=idx, group_name=grp)
         fc.keyframe_points.add(n)
         fc.keyframe_points.foreach_set("co", [x for f in range(n) for x in (float(f), vals[f])])
         for kp in fc.keyframe_points:
@@ -108,6 +122,11 @@ def bake(arm_ob, name, poses):
     for b in S.Pose.FREE:
         for i in range(3):
             curve('pose.bones["%s"].location' % b, i, b, [v[i] for v in loc[b]])
+    if key_db is not None:
+        if key_db.animation_data is None:
+            key_db.animation_data_create()
+        key_db.animation_data.action = act
+        curve('key_blocks["%s"].value' % PB.KEY_NAME, 0, PB.KEY_NAME, [float(key_val)] * n, owner=key_db)
     return act
 
 
@@ -314,6 +333,9 @@ def check_glb(path, clips, props):
                     slides.append(float(np.linalg.norm(seg - seg[0], axis=1).max()))
                     touches += 1
                 f += 1
+        # опора (§16 «всё стоит на опоре»): в каждом кадре хотя бы одна подошва на земле. Касания выше ищутся по высоте,
+        # и стопа, что висит над землёй, в них просто не попадает — без этой проверки висящий человек прошёл бы
+        low = track[:, :, 1].min(axis=1)
         loop_err = None
         if C["loop"]:
             loop_err = 0.0
@@ -336,12 +358,15 @@ def check_glb(path, clips, props):
         r = dict(frames=nfr - 1, duration_s=round(times[-1], 4),
                  slide_max_mm=round(1000 * max(slides), 2), slide_mean_mm=round(1000 * float(np.mean(slides)), 2),
                  contacts_checked=touches, sink_max_mm=round(-1000 * float(min(0.0, track[:, :, 1].min())), 2),
+                 support_gap_max_mm=round(1000 * max(0.0, float(low.max())), 2), support_gap_frame=int(np.argmax(low)),
                  skirt_poke_vertices_max=int(poke_max), skirt_poke_frames=poke_frames,
                  bone_speed_max_deg_s=round(flip, 1), bone_speed_max_bone=flip_bone)
         if loop_err is not None:
             r["loop_first_last_max_diff"] = float("%.2e" % loop_err)
         ok = dict(slide=r["slide_max_mm"] <= SLIDE_MAX_MM, sink=r["sink_max_mm"] <= SINK_MAX_MM, hem=poke_max == 0,
-                  flips=flip <= FLIP_DEG_S)
+                  flips=flip <= FLIP_DEG_S, support=float(low.max()) <= CONTACT_EPS)
+        if loop_err is not None:                     # шов петли — проверка, а не только число в отчёте
+            ok["loop"] = loop_err <= LOOP_SEAM
         if load:
             pt = np.stack(prop_track)
             r.update(prop=load, prop_body_penetration_max_mm=round(1000 * pen_max, 1), prop_body_penetration_frame=pen_frame,
@@ -424,6 +449,8 @@ def probe(key, P, poses, lf=None):
                 ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (u - 0.2) / 0.3)))
             if 0.6 < u < 0.8:                                    # стопа уходит в землю
                 ps.hips_pos = ps.hips_pos - Vector((0, 0.02, 0))
+            if 0.85 < u < 0.95:                                  # человек висит на 2 см над землёй: опоры нет
+                ps.hips_pos = ps.hips_pos + Vector((0, 0.02, 0))
         elif lf is None:
             if 0.12 < u < 0.30:
                 ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (u - 0.12) / 0.18)))
@@ -501,7 +528,8 @@ def main():
     arm_ob, rig_err = S.build_armature("chr_rig")
     parts = B.build(thigh=1.75 if A.probe else 1.0)      # подсадка: толстое бедро обязано проткнуть подол
     mat = g.make_material("mat_chr_vcol", rough=0.85)
-    objs = [B.make_object(mb, arm_ob, mat) for mb in parts.values()]
+    part_obs = {name: B.make_object(mb, arm_ob, mat) for name, mb in parts.items()}
+    objs = list(part_obs.values())
     props = B.props()
     sack = props["sack"]
     sack.carry = ("UpperChest", L.carry_relation(sack, parts["chr_body"]))
@@ -509,11 +537,56 @@ def main():
     for key, pr in props.items():
         prop_obs[key] = B.make_object(pr.mb, arm_ob, mat)
         objs.append(prop_obs[key])
+    # ручная ноша поз дома — на кости RightHand (anchors.HAND_PROPS); подсадка: веретено мимо кисти на 6 см
+    spoon_mb = PO.spoon_mesh()
+    spindle_mb, grip_rest = PO.spindle_mesh(offset=0.06 if A.probe else 0.0)
+    hand_obs = {"spoon": B.make_object(spoon_mb, arm_ob, mat), "spindle": B.make_object(spindle_mb, arm_ob, mat)}
+    objs += list(hand_obs.values())
+    # TEXCOORD_0: по ней Godot строит касательные ключа формы. Сетка со своей развёрткой по договору ткани (cloth.py)
+    # её сохраняет: add_cyl_uv переписала бы слой UVMap
+    uv_split = {o.name: PO.add_cyl_uv(o) for o in objs if not o.data.uv_layers}
+    # ключ формы подола сидя: весами между тазом и бедром задняя пола уходит в лавку на 93 мм (poses.skirt_key)
+    seat = PO.Seat()
+    sk = PO.Skinner(parts["chr_body"])
+    cloth = sk.mask("shirt", "trim") & (sk.V[:, 1] < 0.95)
+    bench = [b for b in PO.furniture("sit") if b[0] == "bench"][0]
+    delta, moved, worst = PO.skirt_key(sk, seat.reference(), bench[1:], cloth, seat=seat)
+    body_ob = part_obs["chr_body"]
+    body_ob.shape_key_add(name="Basis", from_mix=False)
+    kb = body_ob.shape_key_add(name=PB.KEY_NAME, from_mix=False)
+    kb.data.foreach_set("co", [x for i, p in enumerate(sk.V) for x in S.to_b(Vector(p + delta[i]))])
+    kb.value = 0.0
+    key_db = body_ob.data.shape_keys
     t1 = time.perf_counter()
     clips, acts, info_out = {}, {}, {}
     keys = A.clips.split(",")
     walk_ref = {}
     for key in keys:
+        if key in {k for k, _, _ in EXTRA}:                   # свои сборки — ниже, по договору man_clips
+            continue
+        if key in HOME:                                       # позы дома (лупа): Root — в точке места, Prop у Root
+            pf, cls_ = PO.CLASSES[key]
+            P = pf()
+            obj = cls_(P, parts) if key == "sleep" else cls_(P, seat)
+            N = int(round(P["T"] * PO.FPS))
+            poses = [obj.pose(f / N) for f in range(N)]
+            poses.append(poses[0])                            # последний кадр — ровно первый: петля без шва
+            if A.probe:
+                PB.probe(key, poses, N, obj, P)
+            P["frames"], P["fps"] = N, PO.FPS
+            name, wkey = P["name"], (0.0 if key == "sleep" else 1.0)
+            acts[name] = bake(arm_ob, name + "-loop", poses, key_db, wkey)
+            hp = AN.HAND_PROPS.get(key)
+            info_out[name] = dict(
+                events=[], load=None, loop=True, pose=key,
+                anchor=AN.anchor_name(key, P["place"], 1) + " (и любая " + key + "_" + P["place"] + "_N)",
+                hand_prop=dict(mesh="prop_" + hp[1], bone=hp[0]) if hp else None, skirt_key_weight=wkey,
+                pose_numbers={k: round(v, 3 if k.endswith("_m") else 1) for k, v in obj.stats.items()},
+                playback_rule="играть ×1; Root — в точке места (anchors.py), лицом по +Z точки")
+            if key == "sleep":
+                info_out[name].update(contact=obj.contact, also_for="sleep_polati_N — тот же клип")
+            clips[name] = dict(P=P, anim=name + "-loop", loop=True, load=None, home=key)
+            continue
         if key in LIFTS:
             lf = L.Lift(LIFTS[key], sack, parts["chr_body"])
             lf.setup(sack.carry[1])
@@ -539,7 +612,7 @@ def main():
                 next_clip="anm_walk_sack-loop" if lf.kind == "pickup" else "anm_stand-loop",
                 playback_rule="играть ×1; игра ставит человека так, чтобы Root + prop_from_root пришёлся на мешок на земле, "
                               "и подменяет мешок на событии")
-            acts[name] = bake(arm_ob, name, poses)
+            acts[name] = bake(arm_ob, name, poses, key_db, 0.0)
             clips[name] = dict(P=P, anim=name, loop=False, load="sack", holding=[lf.holding(f / L.FPS) for f in range(lf.N + 1)],
                                event=ev[0], balance=bal, balance_ok=bal_ok)
             continue
@@ -549,6 +622,10 @@ def main():
         W, poses, infos = loop_poses(P)
         if A.probe:
             probe(key, P, poses)
+            if key == "road":                                 # шов петли: последний кадр не равен первому
+                last, _ = W.pose(0.0)
+                last.G["Head"] = G.Rx(5.0) @ last.G["Head"]
+                poses[-1] = last
         name = P["name"]
         ent = dict(P=P, anim=name + "-loop", loop=True, load=P.get("load"), holding=[True] * (P["frames"] + 1))
         if key in ("field", "sack"):
@@ -563,15 +640,37 @@ def main():
             ev = events_of(W, P)
         info_out[name] = dict(events=ev, gait=gd, load=P.get("load"), loop=True,
                               arm_reach_margin_mm=round(1000 * getattr(W, "reach", 0.0), 1) if P.get("load") else None)
-        acts[name] = bake(arm_ob, name + "-loop", poses)
+        acts[name] = bake(arm_ob, name + "-loop", poses, key_db, 0.0)
         clips[name] = ent
     if "field" in walk_ref and "sack" in walk_ref:
         d = 1000 * (walk_ref["sack"] - walk_ref["field"])
         bal = dict(com_ahead_of_support_field_mm=round(1000 * walk_ref["field"], 1),
                    com_ahead_of_support_sack_mm=round(1000 * walk_ref["sack"], 1), diff_mm=round(d, 1))
         clips["anm_walk_sack"].update(balance=bal, balance_ok=abs(d) <= WALK_COM_MM)
+    # бревно вдвоём и встречные: свои позы и проверки, бейк — на тот же скелет и с весом ключа подола 0
+    ctx = dict(arm_ob=arm_ob, key_db=key_db, parts=parts, part_obs=part_obs, props=props, prop_obs=prop_obs,
+               hand_obs=hand_obs, mat=mat, probe=A.probe, bake=bake, fps=30)
+    extra = {}
+    for key, modname, section in EXTRA:
+        if key in keys:
+            mod = importlib.import_module(modname)
+            got = mod.man_clips(ctx)
+            for n_, gc_ in got["clips"].items():
+                acts[n_] = gc_["act"]
+            new_obs = list(got.get("objects", ()))        # свои сетки сборки (топор рубки) — в общий файл
+            uv_split.update({o.name: PO.add_cyl_uv(o) for o in new_obs if not o.data.uv_layers})
+            objs += new_obs
+            extra[key] = (mod, got, section)
     t2 = time.perf_counter()
     arm_ob.animation_data.action = None
+    if key_db.animation_data is not None:
+        # экспортёр берёт анимацию ключей формы из дорожек NLA ключа: по дорожке на клип, полоса — то же действие
+        key_db.animation_data.action = None
+        for act in acts.values():
+            tr = key_db.animation_data.nla_tracks.new()
+            tr.name = act.name
+            st = tr.strips.new(act.name, 0, act)
+            st.action_slot = next(sl for sl in act.slots if sl.target_id_type == "KEY")
     for pb in arm_ob.pose.bones:
         pb.rotation_quaternion = (1, 0, 0, 0)
         pb.location = (0, 0, 0)
@@ -581,16 +680,31 @@ def main():
     for o in list(bpy.context.view_layer.objects):
         o.select_set(o.name in keep)
     bpy.context.view_layer.objects.active = arm_ob
-    bpy.ops.export_scene.gltf(filepath=glb, export_format="GLB", use_selection=True, export_yup=True,
-                              export_cameras=False, export_lights=False, export_normals=True,
-                              export_vertex_color="ACTIVE", export_all_vertex_colors=False,
-                              export_active_vertex_color_when_no_material=True,
-                              export_materials="EXPORT", export_skins=True, export_influence_nb=4,
-                              export_animations=True, export_animation_mode="ACTIONS", export_force_sampling=True,
-                              export_frame_step=1, export_optimize_animation_size=False, export_def_bones=False,
-                              export_extras=False, export_morph=False)
+    kw = dict(filepath=glb, export_format="GLB", use_selection=True, export_yup=True,
+              export_cameras=False, export_lights=False, export_normals=True,
+              export_vertex_color="ACTIVE", export_all_vertex_colors=False,
+              export_active_vertex_color_when_no_material=True,
+              export_materials="EXPORT", export_skins=True, export_influence_nb=4,
+              export_animations=True, export_animation_mode="ACTIONS", export_force_sampling=True,
+              export_frame_step=1, export_optimize_animation_size=False, export_def_bones=False,
+              export_extras=False, export_morph=True)
+    have = bpy.ops.export_scene.gltf.get_rna_type().properties.keys()
+    for kk, vv in (("export_morph_normal", True), ("export_morph_tangent", False), ("export_morph_animation", True),
+                   ("export_try_sparse_sk", False), ("export_merge_animation", "ACTION")):
+        if kk in have:
+            kw[kk] = vv
+    bpy.ops.export_scene.gltf(**kw)
     t3 = time.perf_counter()
-    chk = check_glb(glb, clips, props)
+    chk = check_glb(glb, {n: C for n, C in clips.items() if "home" not in C}, props)
+    home = {C["home"]: dict(P=C["P"], anim=C["anim"], pose=C["home"]) for C in clips.values() if "home" in C}
+    if home:                                          # позы дома — по коже с ключом формы (poses_build.Skin)
+        hk = PB.check_glb(glb, home, dict(spindle_grip_rest=list(grip_rest)))
+        for n, C in clips.items():
+            if "home" in C:
+                chk["clips"][n] = hk["clips"][C["home"]]
+        chk["morph"] = dict(targets=hk["morph_targets"], names=hk["morph_names"])
+    for mod, got, _ in extra.values():
+        chk["clips"].update(mod.man_check(glb, got))
     t4 = time.perf_counter()
     with open(glb, "rb") as fh:
         sha = hashlib.sha256(fh.read()).hexdigest()
@@ -609,6 +723,15 @@ def main():
                        origin="середина низа, как лежит на земле; оси glTF: Y вверх",
                        symmetric_yaw=pr.symmetric_yaw, bad_edges=B.edge_errors(pr.mb),
                        carry=dict(bone=pr.carry[0], prop_in_bone=mat_json(pr.carry[1]))) for k, pr in props.items()},
+        hand_props={k: dict(mesh="prop_" + k, bone="RightHand", clip="anm_%s-loop" % ("eat_table" if k == "spoon" else
+                                                                                       "spin_bench"),
+                            triangles=mb_.tris(), rule="видна только в своём клипе; вес 1 к RightHand")
+                    for k, mb_ in (("spoon", spoon_mb), ("spindle", spindle_mb))},
+        skirt_key=dict(name=PB.KEY_NAME, vertices_moved=int(moved), max_shift_in_pose_mm=round(1000 * worst, 1),
+                       rule="ткань, что в позе сидя внутри лавки, — на верх сиденья или на переднюю грань, зазор 4 мм; "
+                            "вес в каждом клипе: 1 сидя, 0 лёжа и в остальных", morph=chk.get("morph")),
+        uv=dict(layer="UVMap -> TEXCOORD_0", kind="цилиндр вокруг оси тела (x = 0, z = 0 glTF), шов сзади; нужна Godot: "
+                "по ней он строит касательные ключа формы", seam_corners_shifted=uv_split),
         clips={n: dict(name=C["anim"], frames=C["P"]["frames"], fps=C["P"]["fps"],
                        duration_s=round(C["P"]["frames"] / C["P"]["fps"], 4), speed_mps=C["P"].get("v", 0.0),
                        step_m=round(C["P"].get("step", 0.0), 4), stride_m=round(C["P"].get("stride", 0.0), 4),
@@ -623,14 +746,38 @@ def main():
         checks=chk, glb=dict(bytes=info["bytes"], sha256=sha, nodes=len(info["nodes"])),
         seconds=dict(figure=round(t1 - t0, 2), clips=round(t2 - t1, 2), export=round(t3 - t2, 2),
                      check=round(t4 - t3, 2)))
+    for mod, got, section in extra.values():
+        stats["clips"].update({n_: gc_["json"] for n_, gc_ in got["clips"].items()})
+        stats[section] = got["json"]
+        stats["seconds"][section + "_clips"] = got.get("seconds")
     if not A.no_render:
         os.makedirs(A.previews, exist_ok=True)
         tmp = os.path.join(A.out, "frames")
         os.makedirs(tmp, exist_ok=True)
         t5 = time.perf_counter()
+        fmat = g.make_material("mat_furn", rough=0.9)
         for n, C in clips.items():
             for key, ob in prop_obs.items():
                 ob.hide_render = key != C["load"]
+            for key, ob in hand_obs.items():
+                ob.hide_render = C.get("home") != HAND_OF[key]
+            if "home" in C:                               # позы дома: мебель коробками, ленты как в poses_build
+                pose = C["home"]
+                lift_y = PO.SEAT_Y if pose == "sleep" else 0.0
+                arm_ob.location = (0.0, 0.0, lift_y)
+                mk = bpy.data.objects.get("marks")
+                if mk is not None:
+                    mk.hide_render = True
+                fo = PB.furniture_object(pose, lift_y, fmat)
+                for view, nf, cols in (("side", A.frames_side, 4), ("game", 6, 3)):
+                    ps_ = PB.render_strip(arm_ob, key_db, acts[n], dict(P=C["P"], pose=pose),
+                                          os.path.join(tmp, "home_%s_%s" % (pose, view)), nf, view)
+                    stats.setdefault("previews", {})["home_%s_%s" % (pose, view)] = g.compose_png(
+                        ps_, cols, os.path.join(A.previews, "home_%s_%s.png" % (pose, view)))
+                bpy.data.objects.remove(fo)
+                arm_ob.location = (0.0, 0.0, 0.0)
+                key_db.animation_data.action = None
+                continue
             short = n.replace("anm_walk_", "walk_").replace("anm_", "")
             loop = C["loop"]
             ps_ = render_strip(arm_ob, acts[n], C["P"], os.path.join(tmp, short + "_side"), A.frames_side, "side", loop)
@@ -638,6 +785,8 @@ def main():
                 ps_, A.frames_side, os.path.join(A.previews, short + "_side.png"))
             pg = render_strip(arm_ob, acts[n], C["P"], os.path.join(tmp, short + "_game"), 6, "game", loop)
             stats["previews"][short + "_game"] = g.compose_png(pg, 6, os.path.join(A.previews, short + "_game.png"))
+        for mod, got, _ in extra.values():
+            stats.setdefault("previews", {}).update(mod.man_previews(ctx, got, tmp, A.previews, A.frames_side))
         stats["seconds"]["render"] = round(time.perf_counter() - t5, 2)
     stats["seconds"]["total_in_blender"] = round(time.perf_counter() - T0, 2)
     secs = stats.pop("seconds")          # время сборки — в отдельный отчёт: файл данных от пересборки к пересборке тот же
@@ -651,9 +800,18 @@ def main():
                                    tris=stats["figure"]["triangles_total"], sha=sha[:16]), ensure_ascii=False))
     bad = [n for n, c in chk["clips"].items() if c["verdict"] != "в норме"]
     if A.probe:
-        names_all = sorted({k for c in chk["clips"].values() for k in c["checks"]})
-        caught = {k: [n for n, c in chk["clips"].items() if not c["checks"].get(k, True)] for k in names_all}
-        missed = [k for k, v in caught.items() if not v]
+        # каждая проверка обязана сказать «мимо» внутри своей сборки: при общих именах (hands, slide, loop…) рабочая
+        # подсадка одной сборки иначе прикрыла бы мёртвую подсадку другой
+        fam = {n: ("дом" if "home" in C else "основные") for n, C in clips.items()}
+        for key, (mod, got, _) in extra.items():
+            fam.update({n: key for n in got["clips"]})
+        caught, missed = {}, []
+        for f in sorted(set(fam.values())):
+            mine = {n: c for n, c in chk["clips"].items() if fam.get(n) == f}
+            for k in sorted({k for c in mine.values() for k in c["checks"]}):
+                caught.setdefault(f, {})[k] = [n for n, c in mine.items() if not c["checks"].get(k, True)]
+                if not caught[f][k]:
+                    missed.append("%s: %s" % (f, k))
         if missed:
             raise SystemExit("подсадка не поймана проверками: " + ", ".join(missed))
         print("PROBE поймана всеми проверками:", json.dumps(caught, ensure_ascii=False))

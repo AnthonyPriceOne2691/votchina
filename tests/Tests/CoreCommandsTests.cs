@@ -251,6 +251,7 @@ public static class CoreCommandsTests
             var s = Speed(root, "1", "1", "1");
             Assert.Equal(1, s.Code, "нечестная карта — код 1: " + s.Err);
             Assert.Contains("мимо: карта по зерну 1, ", s.Out, "с зерном и размером");
+            Assert.Contains($"; нечестных карт {CoreArgs.Sizes(B).Count} — мимо", s.Out, "итог — «мимо»: строка для шапки сводки (проверка 30.11)");
             using var e = new StringWriter();
             Assert.Equal(2, PlayCommand.Run(root, ["1"], new StringReader(""), TextWriter.Null, e), "партия на нечестной карте не начинается");
             Assert.Contains("партия не началась: карта по зерну 1", e.ToString(), "сказано почему");
@@ -287,6 +288,8 @@ public static class CoreCommandsTests
         Assert.True(calls.All(c => c.Maps == 2 && c.Days == 5), "карты 2 и сутки 5 — не переставлены: " + string.Join(", ", calls.Distinct()));
         Assert.Equal(3, calls.Select(c => c.Cells).Distinct().Count(), "все три размера");
         Assert.Contains("2 карты × 5 суток на размер, одна нить, лучшее из 3 повторов", o.ToString(), "шапка — как было сделано");
+        Assert.Contains("итог: " + string.Join(", ", CoreArgs.Sizes(B).Select(s => $"{s.Name} 2 с")) + "; нечестных карт 0 — в норме", o.ToString(),
+            "итог — время лучшего повтора по размерам и нечестные карты: строка для шапки сводки (проверка 30.11)");
     }
 
     [Test("проверка 30.11: speed — порог из строки плана: столбцы этапов и порога не путаются")]

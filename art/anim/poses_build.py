@@ -161,6 +161,8 @@ def probe(key, poses, N, cls, P):
                       b.startswith(("Left", "Right")) and not b.endswith(("UpperLeg", "LowerLeg", "Foot", "Toes"))]
                 for b in up:
                     ps.G[b] = G.Rz(-20.0) @ ps.G[b]
+            if 0.75 < u < 0.85:                               # пряха съехала по лавке к прялке: левое бедро в лопасти
+                ps.hips_pos = ps.hips_pos + Vector((AN.DISTAFF["x"] - 0.16, 0, 0))   # от места прялки, а не числом
         elif key == "sleep":
             if 0.30 < u < 0.50:                               # таз на 3 см ниже верха лежанки
                 ps.hips_pos = ps.hips_pos - Vector((0, 0.03, 0))
@@ -661,4 +663,5 @@ def main():
                                                           ensure_ascii=False))
 
 
-main()
+if __name__ == "__main__":        # blender -P запускает как главный; clips.py берёт отсюда проверки, подсадку и ленты поз
+    main()

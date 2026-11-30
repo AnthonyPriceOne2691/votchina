@@ -117,6 +117,7 @@ public static class BalanceLoader
         };
         CheckBuildings(data, errors);
         CheckHonest(data, errors);
+        LoadChecks.Whole(data, errors);
         if (errors.Count > 0) return new(null, errors);
         data.Entries = EntryIndex.Build(data);
         data.Fingerprint = Fingerprint(n => texts.TryGetValue(n, out var t) ? t : "");
@@ -128,34 +129,64 @@ public static class BalanceLoader
     {
         var h = data.Map.Honest;
         if (h.FarmPlots is null && h.FarmCells is null)
-            errors.Add(new("map.json", "honest.farm_plots", null, "нет ни farm_plots (места под клин), ни farm_cells (клетки пашни) — честности нечем мерить пашню"));
+            errors.Add(new("map.json", "map.honest.farm_plots", null, "нет ни farm_plots (места под клин), ни farm_cells (клетки пашни) — честности нечем мерить пашню"));
     }
 
     /// <summary>
     /// Смысл построек, который схема одна не держит (заявка «дерево построек»): место — из известных, а место в радиусе работы —
     /// с радиусом; кусок линии — 1×1; родитель в дереве есть, он не позже этапом и кругов нет — значит, от старта открывается всё.
+    /// Полоса зазора задана, метры закладки — от нуля и меньше карты, дверь — на передней стене (заявка «сдвиг двери»).
     /// </summary>
     static void CheckBuildings(BalanceData data, List<LoadError> errors)
     {
+        var c = data.Buildings.Construction;
+        if (c.SideMargin is null && c.Gap is null)
+            errors.Add(new("buildings.json", "buildings.construction.side_margin", null,
+                "нет полосы зазора (14.9): нужно side_margin — полоса с боков и сзади, м, — или прежний gap"));
+        else if (c.SideMargin is not null && c.Gap is not null)
+            // поле, что молча не в счёт, — тот же класс, что тихий выход из проверки (проверка core/door 30.11)
+            errors.Add(new("buildings.json", "buildings.construction.gap", null,
+                "заданы и gap, и side_margin: полосы теперь — side_margin с боков и сзади и front_margin перед дверью, gap больше не в счёт — убери его"));
+        LoadChecks.Construction(data, errors);
         foreach (var bl in data.Buildings.Buildings)
         {
             CheckPlace(bl, errors);
             if (bl.Line && bl.Size is not [1, 1])
                 errors.Add(new("buildings.json", $"buildings.{bl.Id}.size", null,
                     $"кусок линии (line) — постройка 1×1, а не {string.Join("×", bl.Size)}: ломаную кладут кусками по клетке"));
+            CheckDoor(data, bl, errors);
             CheckParent(data, bl, errors);
         }
     }
 
+    /// <summary>
+    /// Сдвиг двери (14.5) меньше половины передней стены: дверь на стене, а не за углом. Целые сантиметры — общая проверка
+    /// пометки [Whole(100)] (<see cref="LoadChecks"/>).
+    /// </summary>
+    static void CheckDoor(BalanceData data, Building bl, List<LoadError> errors)
+    {
+        if (bl.DoorOffset is not { } off || data.Map.Size.CellM.V is not { } cellM || bl.Size is not [int w, ..]) return;
+        if (Math.Abs(off.Raw) * 2 >= (cellM * w).Raw)
+            errors.Add(new("buildings.json", $"buildings.{bl.Id}.door_offset", null,
+                $"дверь сдвинута на {off} м, а от середины передней стены до угла {cellM * w / 2} м: дверь должна быть на стене"));
+    }
+
+    /// <summary>
+    /// Место — из известных. Радиус работы — целое число клеток от 1 до 256 у любой постройки, где он есть (ядро берёт его
+    /// целым: лесорубы, лечец, церковь, рудокопы — с этапа 1 и позже), а у мест по радиусу он ещё и обязателен.
+    /// </summary>
     static void CheckPlace(Building bl, List<LoadError> errors)
     {
-        if (bl.Place is not { } pl) return;
-        if (!Building.KnownPlaces.Contains(pl))
+        if (bl.Place is { } pl && !Building.KnownPlaces.Contains(pl))
+        {
             errors.Add(new("buildings.json", $"buildings.{bl.Id}.place", null,
                 $"неизвестное место «{pl}»: можно {string.Join(", ", Building.KnownPlaces.Select(p => $"«{p}»"))}"));
-        else if (Building.RadiusPlaces.Contains(pl) && bl.Radius is not { IsWhole: true, Raw: > 0 and <= Building.RadiusMax * Fx.Scale })
-            errors.Add(new("buildings.json", $"buildings.{bl.Id}.radius", null,
-                $"«{pl}» ищут в радиусе работы от середины, а радиус {(bl.Radius is { } r ? $"— {r}" : "не задан")}: нужно целое число клеток от 1 до {Building.RadiusMax}"));
+            return;
+        }
+        bool needs = bl.Place is { } place && Building.RadiusPlaces.Contains(place);
+        if (bl.Radius is { } r ? r is { IsWhole: true, Raw: > 0 and <= Building.RadiusMax * Fx.Scale } : !needs) return;
+        string why = needs ? $"«{bl.Place}» ищут в радиусе работы от середины, а радиус {(bl.Radius is { } x ? $"— {x}" : "не задан")}" : $"радиус работы — {bl.Radius}";
+        errors.Add(new("buildings.json", $"buildings.{bl.Id}.radius", null, $"{why}: нужно целое число клеток от 1 до {Building.RadiusMax}"));
     }
 
     /// <summary>
@@ -187,7 +218,7 @@ public static class BalanceLoader
         int first = Array.IndexOf(all, start);
         var path = new List<string> { start.Id };
         var cur = start;
-        for (int step = 0; step <= all.Length; step++)
+        for (int step = 0; step < all.Length; step++) // круг из N построек находится на шаге N − 1
         {
             if (cur.UnlockedBy is not { } parent || data.Building(parent) is not { } next || Array.IndexOf(all, next) < first) return null;
             path.Add(next.Id);
@@ -227,6 +258,12 @@ public static class BalanceLoader
                 if (NullInList(doc.RootElement, "$") is { } at)
                 {
                     errors.Add(new(name + ".json", at, null, "пустой элемент списка (null)"));
+                    return null;
+                }
+                // и значения словарей: «"bread": null» в start.json проходил в данные (вторая проверка ядра 30.11)
+                if (LoadChecks.NullInMap(value, "$") is { } empty)
+                {
+                    errors.Add(new(name + ".json", empty, null, "пустое значение (null) — нужно число или убрать строку"));
                     return null;
                 }
             }

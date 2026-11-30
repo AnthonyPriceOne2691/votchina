@@ -5,6 +5,7 @@
 #   art/anim/lupa/lupa.sh shots                 превью art/anim/previews/lupa_*.png; полные кадры — art/anim/out/lupa/shots/
 #   art/anim/lupa/lupa.sh bench [--frames 300]  время кадра с открытой и закрытой избой — art/anim/out/lupa/bench.json
 #   art/anim/lupa/lupa.sh movie [--night]       запись art/anim/out/lupa/lupa_hover[_night].avi, 960×540, 30 кадров/с
+#   art/anim/lupa/lupa.sh light                 проверка «свет не идёт сквозь закрытое» с подсадкой — art/anim/out/lupa/light.json
 #   art/anim/lupa/lupa.sh editor                редактор
 # Встраивает в игру программист клиента; game/ проба не трогает. Сеть закрыта песочницей macOS, как у game/godot.sh.
 # Лог — art/anim/out/lupa/log/; строка ERROR или WARNING в нём — провал.
@@ -42,8 +43,8 @@ prep() {
     for ext in .glb .json _stages.json; do copy "$root/art/out/$m$ext" "$a/"; done
   done
   cp -p "$root"/art/out/tex/*.png "$a/tex/"
-  copy "$root/art/anim/out/chr_man.glb" "$a/"
-  copy "$root/art/anim/out/chr_poses_test.glb" "$a/"
+  copy "$root/art/anim/out/chr_man.glb" "$a/"            # фигура, ходьба, ноша и позы дома — один файл, как в игре
+  rm -f "$a/chr_poses_test.glb" "$a/chr_poses_test.glb.import"
   if [ -d "$root/art/anim/out/interior" ]; then
     mkdir -p "$a/interior/tex"
     cp -p "$root"/art/out/tex/*.png "$a/interior/tex/"
@@ -73,6 +74,10 @@ case "${1:-help}" in
     run movie --windowed --resolution 960x540 --position 40,60 --always-on-top --fixed-fps 30 \
       --write-movie "$out/lupa_hover$suffix.avi" -- --movie 3.8 "$@"
     echo "запись: art/anim/out/lupa/lupa_hover$suffix.avi ($(du -h "$out/lupa_hover$suffix.avi" | cut -f1))" ;;
+  light)
+    shift; prep
+    run light --windowed --resolution 1280x720 --position 40,60 --always-on-top -- --light "$@"
+    grep -h "свет:" "$out/log/light.log" || true ;;
   editor)
     prep
     exec sandbox-exec -p "$nonet" "$godot" --path "$here" -e ;;

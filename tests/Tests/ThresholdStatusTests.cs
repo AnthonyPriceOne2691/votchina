@@ -50,6 +50,10 @@ public static class ThresholdStatusTests
         }
     }
 
+    /// <summary>
+    /// Отпечатки копия ставит себе сама: у рабочей папки они сходятся не всегда — между правкой судьи и lock тест краснел
+    /// бы у судьи на каждом заходе (судья 30.11). Строку «не менялись» даёт свой lock копии, правку — подсадка в копии.
+    /// </summary>
     [Test("проверка 30.11: строка отпечатков доходит до сводки ./stand.sh check; пустая — «не сверялись»")]
     public static void Digest_carries_the_thresholds_line()
     {
@@ -65,7 +69,7 @@ public static class ThresholdStatusTests
             foreach (string f in Directory.GetFiles(Path.Combine(Repo.Root, "stand"), "*.json")) Copy(Path.GetRelativePath(Repo.Root, f));
             foreach (string f in Directory.GetFiles(Path.Combine(Repo.Root, "stand", "judge", "decisions"), "*.md")) Copy(Path.GetRelativePath(Repo.Root, f));
             foreach (string f in Thresholds.Files.Where(f => !File.Exists(Path.Combine(root, f)))) Copy(f);
-            Copy("stand/judge/thresholds.lock.json");
+            Thresholds.Lock(root, "stand/judge/decisions/проба.md"); // свой lock копии, а не отпечатки рабочей папки
 
             string Second()
             {
@@ -73,7 +77,7 @@ public static class ThresholdStatusTests
                 Layer0Command.Run(root, quiet: true, o);
                 return o.ToString().Split('\n')[1].TrimEnd();
             }
-            Assert.True(Second().StartsWith("пороги не менялись с решения судьи", StringComparison.Ordinal), "копия как есть: " + Second());
+            Assert.True(Second().StartsWith("пороги не менялись с решения судьи", StringComparison.Ordinal), "копия сразу после своего lock: " + Second());
             File.AppendAllText(Path.Combine(root, "stand", "checks.json"), "\n");
             Assert.Contains("ПОРОГИ МЕНЯЛИСЬ без решения судьи", Second(), "правка порога в копии — вторая строка сводки");
             Assert.Contains("stand/checks.json", Second(), "с именем файла");

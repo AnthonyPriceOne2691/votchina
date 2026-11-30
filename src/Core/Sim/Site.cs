@@ -16,29 +16,49 @@ public sealed partial class Game
 
     internal int NewIdPeek() => W.NextId;
 
-    /// <summary>Постройка в месте (середина в см, угол): занятые клетки и клетка входа — по правилам 14.5.</summary>
+    /// <summary>Постройка в месте (середина в см, угол): занятые клетки и клетка входа у двери — по правилам 14.5.</summary>
     internal MapBuilding MakeBuilding(int id, int settlement, Building def, int cx, int cy, int angle)
     {
         var c = B.Buildings.Construction;
         var shape = new Footprint(cx, cy, angle, def.Size[0], def.Size[1]);
         int[] cells = shape.Cells(W.Map, CellCm);
-        var entry = shape.Entry(CellCm, Cm(c.DoorAhead), Cm(c.DoorStep), cells, W.Map.Size);
+        int door = def.DoorOffset is { } off ? (off * 100L).Whole32 : 0;
+        var entry = shape.Entry(CellCm, door, Cm(c.DoorAhead), Cm(c.DoorStep), cells, W.Map.Size);
         return new MapBuilding { Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Entry = entry };
     }
 
-    /// <summary>Годится ли место: кусок линии, края и зазоры, клетки, перепад высот, вход, место постройки, достижимость от амбара.</summary>
+    /// <summary>
+    /// Полосы зазора 14.9 в см. Переход (заявка «сдвиг двери», 30.11): есть side_margin — с боков и сзади он, иначе половина
+    /// прежнего gap; есть front_margin — перед дверью он, иначе как с боков. Без новых чисел — gap / 2 со всех сторон, как было.
+    /// </summary>
+    internal Margins Margins
+    {
+        get
+        {
+            var c = B.Buildings.Construction;
+            int side = c.SideMargin is { } s ? Cm(s)
+                : c.Gap is { } gap ? Cm(gap) / 2 : throw new InvalidOperationException("нет полосы зазора: ни side_margin, ни gap (загрузка таблиц это ловит)");
+            return new(c.FrontMargin is { } f ? Cm(f) : side, side);
+        }
+    }
+
+    static string M(long cm) => Ru.Num((decimal)cm / 100);
+
+    /// <summary>Годится ли место: кусок линии, край, клетки и полосы зазора, перепад высот, вход, место постройки, достижимость от амбара.</summary>
     internal Outcome? CheckSite(int settlement, Building def, MapBuilding nb) =>
         CheckLine(def) ?? CheckBounds(nb) ?? CheckCells(nb) ?? CheckEntry(nb) ?? CheckNear(def, nb) ?? CheckReach(settlement, nb);
 
-    /// <summary>Кусок линии (тын) ставят ломаной — правило этапа 6; до него честный отказ, а не одиночный столб. Проверка общая для команды и старта.</summary>
+    /// <summary>Кусок линии (тын) ставят ломаной — правило этапа 5; до него честный отказ, а не одиночный столб. Проверка общая для команды и старта.</summary>
     static Outcome? CheckLine(Building def) =>
-        def.Line ? Outcome.No("line_not_ready", $"«{def.Name}» ставят ломаной линией — это правило в ядре ещё не сделано (этап 6)") : null;
+        def.Line ? Outcome.No("line_not_ready", $"«{def.Name}» ставят ломаной линией — это правило в ядре ещё не сделано (этап 5)") : null;
 
+    /// <summary>Край 14.9: постройка, раздутая на свои полосы, — внутри карты, ужатой на полосу с боков.</summary>
     Outcome? CheckBounds(MapBuilding nb)
     {
-        int gap = Cm(B.Buildings.Construction.Gap);
-        if (nb.Cells.Length == 0 || !nb.Shape.InsideMap(CellCm, W.Map.Size * CellCm, gap / 2, gap / 2))
-            return Outcome.No("edge", $"до края карты меньше {B.Buildings.Construction.Gap.Value} м (14.9)");
+        var m = Margins;
+        if (nb.Cells.Length == 0 || !nb.Shape.InsideMap(CellCm, W.Map.Size * CellCm, m, m.Side))
+            return Outcome.No("edge", m.Front == m.Side ? $"до края карты меньше {M(2 * m.Side)} м (14.9)"
+                : $"до края карты меньше {M(2 * m.Side)} м от стены или {M(m.Front + m.Side)} м от двери (14.9)");
         return null;
     }
 
@@ -55,12 +75,15 @@ public sealed partial class Game
             foreach (var o in W.Buildings)
                 if (o.Covers(i)) return Outcome.No("occupied", $"клетка ({x}, {y}) занята: «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
         }
-        int gap = Cm(B.Buildings.Construction.Gap);
+        var m = Margins;
         foreach (var o in W.Buildings)
-            if (Footprint.Overlap(nb.Shape, o.Shape, CellCm, gap / 2))
-                return Outcome.No("too_close", $"до «{B.BuildingOrThrow(o.Type).Name}» №{o.Id} меньше {B.Buildings.Construction.Gap.Value} м от стены до стены (14.9)");
-        int spread = BuildGround.Spread(map, nb.Cells);
-        if (spread > BuildGround.SlopeCm(B))
+            if (Footprint.Overlap(nb.Shape, o.Shape, CellCm, m))
+                return Outcome.No("too_close", m.Front == m.Side
+                    ? $"до «{B.BuildingOrThrow(o.Type).Name}» №{o.Id} меньше {M(2 * m.Side)} м от стены до стены (14.9)"
+                    : $"тесно с «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: у каждой постройки своя полоса — {M(m.Front)} м перед дверью "
+                        + $"и {M(m.Side)} м с боков и сзади, а тут полосы заходят друг на друга (14.9)");
+        int spread = map.SpreadCm(nb.Cells); // правило места одно с честностью карты (BuildGround); Cm — то же, что SlopeCm
+        if (spread > Cm(B.Buildings.Construction.SlopeMax))
             return Outcome.No("slope", $"перепад высот под постройкой {Ru.Num((decimal)spread / 100)} м, можно не больше {B.Buildings.Construction.SlopeMax.Value} (14.9)");
         return null;
     }
@@ -113,7 +136,7 @@ public sealed partial class Game
     Outcome? NearAny(Building def, MapBuilding nb, string code, string what, Func<int, int, bool> test)
     {
         int r = WorkRadius(def);
-        return CountAround(nb.Cx, nb.Cy, r, test) > 0 ? null : Outcome.No(code, $"«{def.Name}» ставят у {what}: в радиусе работы ({r} клеток) нет {what}");
+        return CountAround(nb.Cx, nb.Cy, r, test) > 0 ? null : Outcome.No(code, $"«{def.Name}» ставят у {what}: в радиусе работы ({r} {Ru.Plural(r, "клетка", "клетки", "клеток")}) нет {what}");
     }
 
     /// <summary>Хоть одна занятая клетка граничит стороной с клеткой, где верно test.</summary>

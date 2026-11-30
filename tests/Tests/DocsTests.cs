@@ -149,11 +149,20 @@ public static class DocsTests
     [Test("разбор stand docs 29.11: пометка ячейки")]
     public static void Cell_mark_shows_when_it_differs_from_the_row()
     {
-        Assert.False(Row("trade-levels", "Торжок").Contains('(', StringComparison.Ordinal), "пометки ячеек как у строки — не повторяются");
+        Assert.Equal("", StatusMarks(Row("trade-levels", "Торжок")), "пометки ячеек как у строки — не повторяются");
         var b = Data(n => n == "trade" ? Patch(Repo.ReadBalance(n), r => r["levels"]![0]!["toll"]!["st"] = "решено") : Repo.ReadBalance(n));
         string row = DocTables.Build("trade-levels", b)!.First(r => r.StartsWith("| Торжок |", StringComparison.Ordinal));
         Assert.Contains("5 кун (решено)", row, "мыт решён, а ступень — прикидка: пометка у числа");
+        // геймдизайнер 30.11: железо у торжка — товар позже ступени помечен этапом (правило 15.1), и это не пометка ячейки
+        var iron = Data(n => n == "trade" ? Patch(Repo.ReadBalance(n), r => r["levels"]![0]!["sells"]!.AsArray().Add("iron")) : Repo.ReadBalance(n));
+        string late = DocTables.Build("trade-levels", iron)!.First(r => r.StartsWith("| Торжок |", StringComparison.Ordinal));
+        Assert.Contains($"(с этапа {iron.Good("iron")!.Stage})", late, "железо — с этапа своего товара: пометка этапа на месте");
+        Assert.Equal("", StatusMarks(late), "и её не принимают за пометку ячейки");
     }
+
+    /// <summary>Пометки ячеек в строке — «(прикидка)», «(решено)» и остальные из St, через запятую; пометка этапа «(с этапа N)» — не она.</summary>
+    static string StatusMarks(string row) =>
+        string.Join(", ", Enum.GetValues<St>().Select(s => $"({s.Ru()})").Where(m => row.Contains(m, StringComparison.Ordinal)));
 
     [Test("разбор stand docs 29.11: §7.2 «Еда — сытность» — в блок")]
     public static void Food_table_lists_every_food_from_data()

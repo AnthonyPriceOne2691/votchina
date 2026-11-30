@@ -35,6 +35,9 @@ public sealed class GroundShape
     readonly FastNoiseLite warp;
     readonly FastNoiseLite tint;
 
+    /// <summary>Подсадки самопроверки «окно = ядро»: bspline — веса B-сплайна вместо Катмулла — Рома, unclamped — без ограничения.</summary>
+    public static string Fault { get; set; } = "";
+
     public GroundShape(MapData map, int seed)
     {
         ArgumentNullException.ThrowIfNull(map);
@@ -130,15 +133,21 @@ public sealed class GroundShape
     {
         float u = x / Cell - 0.5f, v = z / Cell - 0.5f;
         int i = (int)MathF.Floor(u), j = (int)MathF.Floor(v);
-        var wu = CatmullRom(u - i);
-        var wv = CatmullRom(v - j);
+        var wu = Fault == "bspline" ? BSpline(u - i) : CatmullRom(u - i);
+        var wv = Fault == "bspline" ? BSpline(v - j) : CatmullRom(v - j);
         float sum = 0f;
         for (int b = 0; b < 4; b++)
             for (int a = 0; a < 4; a++)
                 sum += wu[a] * wv[b] * layer[Index(i - 1 + a, j - 1 + b)];
         float c00 = layer[Index(i, j)], c10 = layer[Index(i + 1, j)], c01 = layer[Index(i, j + 1)], c11 = layer[Index(i + 1, j + 1)];
         float lo = MathF.Min(MathF.Min(c00, c10), MathF.Min(c01, c11)), hi = MathF.Max(MathF.Max(c00, c10), MathF.Max(c01, c11));
-        return Math.Clamp(sum, lo, hi);
+        return Fault == "unclamped" ? sum : Math.Clamp(sum, lo, hi);
+    }
+
+    static float[] BSpline(float t)
+    {
+        float t2 = t * t, t3 = t2 * t, s = 1f - t;
+        return [s * s * s / 6f, (3f * t3 - 6f * t2 + 4f) / 6f, (-3f * t3 + 3f * t2 + 3f * t + 1f) / 6f, t3 / 6f];
     }
 
     static float[] CatmullRom(float t)

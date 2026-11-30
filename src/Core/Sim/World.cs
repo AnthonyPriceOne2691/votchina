@@ -26,7 +26,7 @@ public sealed class World
     /// <summary>Поселения по номеру: Settlements[i].Id == i + 1.</summary>
     public List<Settlement> Settlements { get; } = [];
     /// <summary>Постройки и стройки по возрастанию номера.</summary>
-    public List<MapBuilding> Buildings { get; } = [];
+    public BuildingList Buildings { get; } = new();
     /// <summary>Жители по возрастанию номера.</summary>
     public List<Resident> Residents { get; } = [];
     public Agenda Events { get; } = new();

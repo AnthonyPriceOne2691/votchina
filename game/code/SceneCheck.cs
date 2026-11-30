@@ -1,35 +1,66 @@
 using System.Globalization;
 using Godot;
 using Votchina.Core.Maps;
+using Votchina.Core.Sim;
 using Party = Votchina.Core.Sim.Game;
 
 namespace Votchina.Game;
 
 /// <summary>
-/// Самопроверка «окно = ядро» (проверка кода 30.11), без экрана — в --check. Мимо, если:
-/// - постройка стоит не в своей середине (Cx/100, высота земли, Cy/100) или перед (+Z модели) смотрит не по нормали ядра
-///   (−sin Angle, cos Angle); то же — для выдуманных построек под 37°, 90°, 180° и 271°: у старта все под 0°;
-/// - высота в серединах клеток вдали от воды (нет воды ближе двух клеток) отходит от высоты ядра: p95 больше 0,1 м
-///   или наибольшее больше 1,1 м;
+/// Самопроверка «окно = ядро» (проверки кода 30.11), без экрана — в --check и прогоном --sweep. Мимо, если:
+/// - постройка стоит не в своей середине или перед (+Z модели) смотрит не по нормали ядра (−sin Angle, cos Angle).
+///   Кроме построек старта (у старта все под 0°) ядро командой Build закладывает стройки под 37°, 90°, 180° и 271°;
+///   они идут тем же путём StartBuildings.Place;
+/// - высота в серединах клеток отходит от ядра: вдали от воды (нет воды ближе двух клеток) p95 больше 0,02 м
+///   или наибольшее больше 0,35 м; у воды наибольшее больше 0,4 м (пороги — заявкой судье 30.11);
+/// - узел сетки 1 м вдали от воды выходит за высоты четырёх ближних середин — закон, без порога;
 /// - середина клетки воды не под водой или середина клетки суши не над ней;
-/// - «откуда дует» не по числам: ветер с запада дует на восток, с севера — на юг.
-/// Подсадки angle, transpose, height, from — проверка обязана сказать «мимо».
+/// - по шву края карты у куска карты и у каймы разные высота или нормаль;
+/// - «откуда дует» не по числам; дым после прогрева сносит не по ветру, или дыма нет.
+/// Подсадки angle, transpose, height, from, bspline, unclamped, seam, upwind — проверка обязана сказать «мимо».
 /// </summary>
 public static class SceneCheck
 {
-    const float P95Limit = 0.1f;
-    const float MaxLimit = 1.1f;
+    const float P95Limit = 0.02f;
+    const float MaxLimit = 0.35f;
+    const float NearLimit = 0.4f;
+    static readonly int[] Angles = [37, 90, 180, 271];
 
-    public static List<string> Run(Party game, Ground ground, IReadOnlyList<Placed> placed)
+    /// <summary>Стройки под углами — командой ядра у старта (как игрок); ответ — сколько углов не нашли места.</summary>
+    public static int AddAngled(Party game)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        var map = game.W.Map;
+        int missing = 0;
+        foreach (int angle in Angles)
+        {
+            bool done = false;
+            for (int r = 4; r <= 24 && !done; r += 2)
+                for (int a = 0; a < 16 && !done; a++)
+                {
+                    double t = a * Math.PI / 8;
+                    int cx = (int)((map.StartX + 0.5 + r * Math.Cos(t)) * 300), cy = (int)((map.StartY + 0.5 + r * Math.Sin(t)) * 300);
+                    done = game.Submit(new Command.Build("house", cx, cy, angle)).Ok;
+                }
+            if (!done)
+                missing++;
+        }
+        return missing;
+    }
+
+    public static List<string> Run(Party game, Ground ground, IReadOnlyList<Placed> placed, int missingAngles)
     {
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(ground);
         ArgumentNullException.ThrowIfNull(placed);
         var bad = new List<string>();
+        if (missingAngles > 0)
+            bad.Add($"стройкам под углами не нашлось места: {missingAngles} из {Angles.Length}");
         Buildings(bad, game, ground, placed);
-        foreach (int angle in (int[])[37, 90, 180, 271])
-            Facing(bad, $"выдуманная под {angle}°", StartBuildings.Placement(1000, 2000, angle, 0f), 1000, 2000, angle);
-        Heights(bad, game.W.Map, ground);
+        var near = NearWaterCells(game.W.Map);
+        Heights(bad, game.W.Map, ground, near);
+        Bounds(bad, game.W.Map, ground, near);
+        bad.AddRange(ground.SeamMismatches().Take(5));
         WindNumbers(bad);
         return bad;
     }
@@ -39,15 +70,21 @@ public static class SceneCheck
         var all = game.W.Buildings;
         if (all.Count != placed.Count)
             bad.Add($"построек в ядре {all.Count}, в окне {placed.Count}");
+        var angles = new HashSet<int>();
         for (int k = 0; k < Math.Min(all.Count, placed.Count); k++)
         {
             var b = all[k];
+            angles.Add(b.Angle);
             var want = new Vector3(b.Cx / 100f, ground.HeightAt(b.Cx / 100f, b.Cy / 100f), b.Cy / 100f);
             if (placed[k].Node is { } node)
-                Facing(bad, $"{b.Type} {b.Id}", node.GlobalTransform, b.Cx, b.Cy, b.Angle);
+                Facing(bad, $"{b.Type} {b.Id} под {b.Angle}°", node.GlobalTransform, b.Cx, b.Cy, b.Angle);
+            else
+                bad.Add($"{b.Type} {b.Id}: модели нет — угол не проверить");
             if (placed[k].At.DistanceTo(want) > 1e-3f)
                 bad.Add($"{b.Type} {b.Id}: середина в окне {placed[k].At}, у ядра {want}");
         }
+        foreach (int angle in Angles.Where(a => !angles.Contains(a)))
+            bad.Add($"постройки под {angle}° в окне нет");
     }
 
     /// <summary>Середина — (Cx/100, …, Cy/100), перед модели (+Z) — нормаль ядра (−sin, cos) в осях x — восток, z — юг.</summary>
@@ -62,7 +99,25 @@ public static class SceneCheck
             bad.Add($"{what}: середина ({t.Origin.X}; {t.Origin.Z}), у ядра ({cx / 100f}; {cy / 100f})");
     }
 
-    static void Heights(List<string> bad, MapData map, Ground ground)
+    /// <summary>Клетки, у которых вода ближе двух клеток (или сама вода).</summary>
+    static bool[] NearWaterCells(MapData map)
+    {
+        int n = map.Size;
+        var near = new bool[n * n];
+        for (int j = 0; j < n; j++)
+            for (int i = 0; i < n; i++)
+            {
+                if (map.LandAt(i, j) != Land.Water)
+                    continue;
+                for (int b = -2; b <= 2; b++)
+                    for (int a = -2; a <= 2; a++)
+                        if (map.In(i + a, j + b))
+                            near[(j + b) * n + i + a] = true;
+            }
+        return near;
+    }
+
+    static void Heights(List<string> bad, MapData map, Ground ground, bool[] near)
     {
         int n = map.Size, wrongSide = 0;
         var far = new List<float>();
@@ -70,15 +125,14 @@ public static class SceneCheck
         for (int j = 0; j < n; j++)
             for (int i = 0; i < n; i++)
             {
-                float x = (i + 0.5f) * Ground.Cell, z = (j + 0.5f) * Ground.Cell;
-                float seen = ground.HeightAt(x, z), core = map.Height[j * n + i] / 100f;
+                float seen = ground.HeightAt((i + 0.5f) * Ground.Cell, (j + 0.5f) * Ground.Cell), core = map.Height[j * n + i] / 100f;
                 bool water = map.LandAt(i, j) == Land.Water;
                 if (water ? seen >= 0f : seen <= 0f)
                     wrongSide++;
                 if (water)
                     continue;
                 float diff = MathF.Abs(seen - core);
-                if (NearWater(map, i, j, 2))
+                if (near[j * n + i])
                     nearMax = MathF.Max(nearMax, diff);
                 else
                     far.Add(diff);
@@ -87,19 +141,36 @@ public static class SceneCheck
         float p95 = far.Count > 0 ? far[(int)(0.95 * (far.Count - 1))] : 0f, max = far.Count > 0 ? far[^1] : 0f;
         GD.Print(string.Create(CultureInfo.InvariantCulture,
             $"окно = ядро: высоты вдали от воды p95 {p95:0.###} м, наибольшее {max:0.###} м ({far.Count} клеток); у воды наибольшее {nearMax:0.###} м; не на своей стороне воды {wrongSide}"));
-        if (p95 > P95Limit || max > MaxLimit)
-            bad.Add(string.Create(CultureInfo.InvariantCulture, $"высоты вдали от воды отходят от ядра: p95 {p95:0.###} м (порог {P95Limit}), наибольшее {max:0.###} м (порог {MaxLimit})"));
+        if (p95 > P95Limit || max > MaxLimit || nearMax > NearLimit)
+            bad.Add(string.Create(CultureInfo.InvariantCulture,
+                $"высоты отходят от ядра: вдали от воды p95 {p95:0.###} м (порог {P95Limit}), наибольшее {max:0.###} м (порог {MaxLimit}); у воды {nearMax:0.###} м (порог {NearLimit})"));
         if (wrongSide > 0)
             bad.Add($"клеток, чья середина не на своей стороне воды: {wrongSide}");
     }
 
-    static bool NearWater(MapData map, int i, int j, int r)
+    /// <summary>Закон без порога: узел сетки 1 м вдали от воды — между наименьшей и наибольшей высотой четырёх ближних середин.</summary>
+    static void Bounds(List<string> bad, MapData map, Ground ground, bool[] near)
     {
-        for (int b = -r; b <= r; b++)
-            for (int a = -r; a <= r; a++)
-                if (map.In(i + a, j + b) && map.LandAt(i + a, j + b) == Land.Water)
-                    return true;
-        return false;
+        int n = map.Size, side = (int)ground.Size, broken = 0;
+        float worst = 0f;
+        for (int gz = 1; gz < side; gz++)
+            for (int gx = 1; gx < side; gx++)
+            {
+                int i = (int)MathF.Floor(gx / Ground.Cell - 0.5f), j = (int)MathF.Floor(gz / Ground.Cell - 0.5f);
+                int i0 = Math.Clamp(i, 0, n - 1), i1 = Math.Clamp(i + 1, 0, n - 1), j0 = Math.Clamp(j, 0, n - 1), j1 = Math.Clamp(j + 1, 0, n - 1);
+                if (near[j0 * n + i0] || near[j0 * n + i1] || near[j1 * n + i0] || near[j1 * n + i1])
+                    continue;
+                float a = map.Height[j0 * n + i0], b = map.Height[j0 * n + i1], c = map.Height[j1 * n + i0], d = map.Height[j1 * n + i1];
+                float lo = MathF.Min(MathF.Min(a, b), MathF.Min(c, d)) / 100f, hi = MathF.Max(MathF.Max(a, b), MathF.Max(c, d)) / 100f;
+                float h = ground.FineHeight(gx, gz), off = MathF.Max(lo - h, h - hi);
+                if (off > 1e-3f)
+                {
+                    broken++;
+                    worst = MathF.Max(worst, off);
+                }
+            }
+        if (broken > 0)
+            bad.Add(string.Create(CultureInfo.InvariantCulture, $"узлов сетки вне высот четырёх ближних середин: {broken}, до {worst:0.###} м"));
     }
 
     /// <summary>Ветер с запада (270°) — на восток (+X), с севера (0°) — на юг (+Z), с востока — на запад, с юга — на север.</summary>
@@ -109,5 +180,22 @@ public static class SceneCheck
         foreach (var (from, to) in cases)
             if (Wind.DirOf(from).DistanceTo(to) > 1e-3f)
                 bad.Add($"ветер откуда {from}°: дует на {Wind.DirOf(from)}, а должен на {to}");
+    }
+
+    /// <summary>Дым после прогрева: комки есть и видны, средний снос от устья — по ветру (угол меньше 45°).</summary>
+    public static List<string> SmokeDrift(Smoke smoke, Wind wind)
+    {
+        ArgumentNullException.ThrowIfNull(smoke);
+        ArgumentNullException.ThrowIfNull(wind);
+        var bad = new List<string>();
+        if (smoke.Sources == 0)
+            return bad;
+        var (drift, count, alpha) = smoke.Stats();
+        GD.Print(string.Create(CultureInfo.InvariantCulture, $"дым: комков {count}, средний снос ({drift.X:0.##}; {drift.Y:0.##}) м, непрозрачность {alpha:0.##}"));
+        if (count == 0 || alpha < 0.02f)
+            bad.Add($"дыма нет: комков {count}, непрозрачность {alpha:0.###}");
+        else if (drift.Length() < 0.5f || drift.Normalized().Dot(wind.Dir) < 0.7f)
+            bad.Add($"дым сносит не по ветру: снос {drift}, ветер на {wind.Dir}");
+        return bad;
     }
 }

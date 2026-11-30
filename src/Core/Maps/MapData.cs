@@ -120,6 +120,17 @@ public sealed class MapData
     public Fx FertilityAt(int x, int y) => new(Fertility[Index(x, y)]);
     public int GrowthAt(int x, int y) => Growth[Index(x, y)];
     public Surface SurfaceAt(int x, int y) => (Surface)SurfaceLayer[Index(x, y)];
+
+    /// <summary>Растёт, когда правило меняет слой покрытия (тропа встала или заросла): по нему сверяются поля к входам построек.</summary>
+    public int SurfaceVersion { get; private set; }
+
+    /// <summary>Поставить покрытие клетке и поднять версию покрытия.</summary>
+    public void SetSurface(int i, Surface s)
+    {
+        if (SurfaceLayer[i] == (byte)s) return;
+        SurfaceLayer[i] = (byte)s;
+        SurfaceVersion++;
+    }
     /// <summary>Водоём клетки; номера водоёмов идут подряд с 1: Waters[i].Id == i + 1.</summary>
     public WaterBody? WaterAt(int x, int y)
     {
@@ -137,6 +148,9 @@ public sealed class MapData
 
     /// <summary>Под постройку годится по виду земли (<see cref="BuildGround.Buildable"/>).</summary>
     public bool BuildableLand(int x, int y) => BuildGround.Buildable(LandAt(x, y));
+
+    /// <summary>Перепад высот по клеткам, см (<see cref="BuildGround.Spread"/>) — то же правило через карту: стройке не нужно знать помощника.</summary>
+    public int SpreadCm(ReadOnlySpan<int> cells) => BuildGround.Spread(this, cells);
 }
 
 /// <summary>

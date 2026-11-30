@@ -51,7 +51,7 @@ SOOT_OFF = 0.005         # оболочка копоти над гранью б�
 SOOT_FROM = 1.45         # копоть — с бревна, середина которого выше этой высоты над полом
 DOOR_DEPTH = 0.90        # проход за дверью, который держим пустым
 PARTS = ("int_floor", "int_stove", "int_benches", "int_polati", "int_table", "int_light", "int_vessels",
-         "int_shelf", "int_distaff")
+         "int_shelf", "int_distaff", "int_storage", "int_cradle", "int_hanging", "int_tools", "int_skins")
 SIDES = {"F": "front", "B": "back", "L": "left", "R": "right"}
 HIDE_CUT = ("roof_left", "roof_right", "ridge", "slegi", "barge", "smoke", "mark", "door", "window")
 STONES = ("#6E6A64", "#7C756C", "#5F5B56", "#8A7F72", "#6A635A", "#77706A", "#837666")   # валуны: серые, бурые
@@ -60,6 +60,9 @@ POT, POT2, POT_IN, KASHA = "#5E554C", "#7A6A5A", "#3B342E", "#CDB98E"
 WATER, FLAX, IRON, LUCH, BREAD = "#34403F", "#CDBE9C", "#6E7378", "#D9B98A", "#A06A3A"
 FIRE, LUCHINA_LIGHT = "#FF9A4A", "#FFC870"
 CUT_Z = 2.15             # проба лупы срезает всё выше этой высоты от основания избы
+BIRCH, FLEECE, SHIRT, SVITA, ONION = "#C9A877", "#D8C8A8", "#E8E0CE", "#7A6248", "#B8833F"
+BERRY, GRAIN, SLATE, ROPE = "#8C3B30", "#D9C089", "#9C7A7A", "#8C7A5E"
+HERBS = ("#7E7B4F", "#8A8B5A", "#6F7046", "#857650")
 
 
 def is_wall(st):
@@ -110,6 +113,7 @@ class Izba:
             self.info = json.load(fh)
         self.stage = {p["n"]: p["stage"] for p in st["pieces"]}
         self.door_json = st["door"]
+        self._sbvh = {}
         self.side, self.pz = {}, {}
         for pid in sorted(set(int(x) for x in self.piece)):
             if not is_wall(self.stage.get(pid, "?")):
@@ -135,12 +139,42 @@ class Izba:
         self.sill = max(fbv.ray_cast(Vector((x, yy, 1.0)), Vector((0, 0, -1)), 2.0)[0].z for x in xs_)
         self.door_top = min(fbv.ray_cast(Vector((x, yy, 1.0)), Vector((0, 0, 1)), 2.0)[0].z for x in xs_)
         self.mean = wt.MEAN
+        # волоковые окна: щель — по тёмной доске внутри стены (заслонка снаружи, её не берём)
+        self.windows = []
+        for pid in sorted(set(int(x) for x in self.piece)):
+            if not self.stage.get(pid, "").startswith("window"):
+                continue
+            m = self.V[self.piece == pid]
+            mx, my = float(m[:, 0].mean()), float(m[:, 1].mean())
+            side = ("R" if mx > 0 else "L") if abs(mx) > abs(my) else ("B" if my > 0 else "F")
+            k = 0 if side in "RL" else 1
+            inner = m[np.abs(m[:, k]) < self.axis]
+            if len(inner):
+                self.windows.append(dict(side=side, piece=pid, along=[float(inner[:, 1 - k].min()), float(inner[:, 1 - k].max())],
+                                         z=[float(inner[:, 2].min()), float(inner[:, 2].max())]))
 
-    def face(self, s, z0, z1, pad=0.09):
-        """Внутренняя грань стены s в полосе высот (с запасом: грани между рядами вершин тоже внутри)."""
-        v = self.sideV[s]
-        v = v[(v[:, 2] >= z0 - pad) & (v[:, 2] <= z1 + pad)]
-        return float({"R": v[:, 0].min(), "L": v[:, 0].max(), "B": v[:, 1].min(), "F": v[:, 1].max()}[s])
+    def face(self, s, z0, z1, step=0.05, zstep=0.01, pad=0.03):
+        """Самая выступающая в избу точка стены s по всей её длине и по высоте предмета z0..z1 (с запасом pad): лучи по
+        сетке (вдоль 5 см, по высоте 1 см) из середины избы к стене — по самой сетке брёвен, грани между рядами вершин
+        тоже. Зазор предмета держится по построению при любом зерне избы: провис, разброс толщины, сдвиг венца."""
+        if s not in self._sbvh:
+            tris = [tuple(int(x) for x in self.T[i]) for i in range(len(self.T))
+                    if self.side.get(int(self.piece[self.T[i][0]])) == s]
+            self._sbvh[s] = BVHTree.FromPolygons([tuple(map(float, p)) for p in self.V], tris)
+        bv = self._sbvh[s]
+        lim = self.axis - 0.20
+        z0, z1 = z0 - pad, z1 + pad
+        nt, nz = int(math.ceil(2 * lim / step)) + 1, max(2, int(math.ceil((z1 - z0) / zstep)) + 1)
+        d = {"R": Vector((1, 0, 0)), "L": Vector((-1, 0, 0)), "B": Vector((0, 1, 0)), "F": Vector((0, -1, 0))}[s]
+        hits = []
+        for i in range(nt):
+            t = -lim + 2 * lim * i / (nt - 1)
+            for k in range(nz):
+                z = z0 + (z1 - z0) * k / (nz - 1)
+                h = bv.ray_cast(Vector((0.0, t, z)) if s in "RL" else Vector((t, 0.0, z)), d, 4.0)
+                if h[0] is not None:
+                    hits.append(h[0].x if s in "RL" else h[0].y)
+        return float(min(hits) if s in "RB" else max(hits))
 
     def bvh(self, skip=("mark",)):
         keep = [i for i in range(len(self.T)) if self.stage.get(int(self.piece[self.T[i][0]]), "?") not in skip]
@@ -148,7 +182,7 @@ class Izba:
 
 
 # ================================================================ примитивы
-def lathe(mb, cx, cy, z0, prof, segs, cols, rng, sm=True):
+def lathe(mb, cx, cy, z0, prof, segs, cols, rng, sm=True, kx=1.0, ky=1.0):
     """Тело вращения: prof — [(r, z)] снаружи снизу вверх, через край, внутрь; r = 0 — полюс (веер)."""
     ph = rng.uniform(0, TAU)
     rings = []
@@ -156,8 +190,8 @@ def lathe(mb, cx, cy, z0, prof, segs, cols, rng, sm=True):
         if r <= 1e-6:
             rings.append([mb.v((cx, cy, z0 + z), col)])
         else:
-            rings.append([mb.v((cx + r * math.cos(ph + TAU * j / segs), cy + r * math.sin(ph + TAU * j / segs), z0 + z), col)
-                          for j in range(segs)])
+            rings.append([mb.v((cx + r * kx * math.cos(ph + TAU * j / segs), cy + r * ky * math.sin(ph + TAU * j / segs), z0 + z),
+                                col) for j in range(segs)])
     for A_, B_ in zip(rings, rings[1:]):
         for j in range(segs):
             k = (j + 1) % segs
@@ -199,10 +233,10 @@ def kadka(mb, x, y, z, R, H, rng, wood, hoopc, lid=False, water=True, hoops=2):
         lv = H - (0.07 if water else 0.25)
         prof += [(rt - 0.022, H), (rt - 0.022, lv), (0, lv)]
         cols += [inner, g.hexs(WATER) if water else inner, g.hexs(WATER) if water else inner]
-    lathe(mb, x, y, z, prof, 9, cols, rng)
+    lathe(mb, x, y, z, prof, 8, cols, rng)
 
 
-def pot(mb, x, y, z, R, H, rng, col, food=None, segs=8):
+def pot(mb, x, y, z, R, H, rng, col, food=None, segs=7):
     inner = g.hexs(POT_IN)
     top = g.hexs(food) if food else inner
     prof = [(0, 0), (R * 0.62, 0), (R, H * 0.45), (R * 0.74, H * 0.82), (R * 0.84, H), (R * 0.84 - 0.012, H - 0.004),
@@ -214,13 +248,131 @@ def pot(mb, x, y, z, R, H, rng, col, food=None, segs=8):
 def bowl(mb, x, y, z, R, H, rng, col, food=None):
     inner = g.mixs(col, g.hexs(POT_IN), 0.5)
     top = g.hexs(food) if food else inner
-    lathe(mb, x, y, z, [(0, 0), (R * 0.55, 0), (R, H), (R - 0.008, H), (0, H * 0.4)], 8,
+    lathe(mb, x, y, z, [(0, 0), (R * 0.55, 0), (R, H), (R - 0.008, H), (0, H * 0.4)], 7,
           [col, col, g.mixs(col, (1, 1, 1), 0.1), inner, top], rng)
 
 
-def kamenka(mb, x0, x1, y0, y1, zb, H, rng, NS=44, NR=11):
-    """Каменка: груда камней на глине куполом, швы — глина, верх и устье в копоти. Устье — арка в передней грани
-    (−Y), углубление внутрь. Вершины гуще у середины передней грани — там устье. Возвращает середину устья."""
+def ladle(mb, x, y, z, ax, rng, col):
+    """Ковш: черпак-лодочка и ручка вверх (вывод: точёная посуда Новгорода — разведка 2 — 09)."""
+    kx, ky = (1.35, 1.0) if ax == "x" else (1.0, 1.35)
+    lathe(mb, x, y, z, [(0, 0), (0.045, 0), (0.07, 0.05), (0.063, 0.05), (0, 0.012)], 7,
+          [col, col, g.mixs(col, (1, 1, 1), 0.08), g.mixs(col, (0, 0, 0), 0.25), g.mixs(col, (0, 0, 0), 0.3)], rng, kx=kx, ky=ky)
+    d = Vector((1, 0, 0)) if ax == "x" else Vector((0, 1, 0))
+    d3 = (d * math.cos(0.55) + Vector((0, 0, math.sin(0.55)))).normalized()
+    c0 = Vector((x, y, z + 0.045)) + d * (0.07 * 1.35)
+    box(mb, c0 + d3 * 0.055, d3, Vector((-d.y, d.x, 0.0)), 0.06, 0.011, 0.007, col, 0.002)
+
+
+def spoon(mb, p, ax, rng, col):
+    """Ложка: черенок и черпак, лежит на полице."""
+    d = Vector((1, 0, 0)) if ax == "x" else Vector((0, 1, 0))
+    box(mb, p + d * 0.045, d, Vector((-d.y, d.x, 0.0)), 0.06, 0.008, 0.005, col, 0.002)
+    q = p - d * 0.04
+    kx, ky = (1.35, 1.0) if ax == "x" else (1.0, 1.35)
+    dk = g.mixs(col, (0, 0, 0), 0.2)
+    lathe(mb, q.x, q.y, p.z - 0.005, [(0, 0), (0.015, 0), (0.022, 0.012), (0.018, 0.012), (0, 0.005)], 6,
+          [col, col, col, dk, dk], rng, kx=kx, ky=ky)
+
+
+def lukoshko(mb, x, y, z, R, H, rng, fill):
+    """Лукошко из бересты, внутри — ягода или зерно."""
+    b, f = g.hexs(BIRCH), g.hexs(fill)
+    lathe(mb, x, y, z, [(0, 0), (R * 0.88, 0), (R, H), (R - 0.012, H), (R - 0.012, H - 0.04), (0, H - 0.045)], 9,
+          [g.mixs(b, (0, 0, 0), 0.2), b, g.mixs(b, (1, 1, 1), 0.1), g.mixs(b, (0, 0, 0), 0.25), f, f], rng)
+
+
+def korob(mb, c, ax, L, W, H, col):
+    """Короб с крышкой (вывод: короба плели кочедыками — разведка 4 — 02)."""
+    ex, ey = ((1, 0, 0), (0, 1, 0)) if ax == "x" else ((0, 1, 0), (-1, 0, 0))
+    box(mb, (c.x, c.y, c.z + H * 0.42), ex, ey, L / 2, W / 2, H * 0.42, col, 0.02)
+    box(mb, (c.x, c.y, c.z + H * 0.89), ex, ey, L / 2 + 0.008, W / 2 + 0.008, H * 0.11, g.mixs(col, (0, 0, 0), 0.1), 0.012)
+
+
+def lar(mb, c, L, W, H, col):
+    """Ларь из досок с крышкой и двумя железными полосами (вывод: лари — Колчин 1968 по оглавлению, разведка 8, 2.9)."""
+    hb = H * 0.86
+    box(mb, (c.x, c.y, c.z + hb / 2), (1, 0, 0), (0, 1, 0), L / 2, W / 2, hb / 2, col, 0.012, nw=2)
+    box(mb, (c.x, c.y, c.z + hb + (H - hb) / 2), (1, 0, 0), (0, 1, 0), L / 2 + 0.015, W / 2 + 0.015, (H - hb) / 2,
+        g.mixs(col, (1, 1, 1), 0.06), 0.01, nw=2)
+    for sg in (-1, 1):
+        box(mb, (c.x + sg * L / 3, c.y, c.z + H + 0.002), (1, 0, 0), (0, 1, 0), 0.022, W / 2 + 0.02, 0.006, g.hexs(IRON), 0.002)
+
+
+def bucket(mb, x, y, z, R, H, rng, wood_c, hoopc):
+    """Ведро-бадейка: клёпки, обруч, два ушка и дужка (бондари — разведка 2 — 09)."""
+    kadka(mb, x, y, z, R, H, rng, wood_c, hoopc, water=False, hoops=1)
+    for sg in (-1, 1):
+        box(mb, (x + sg * R * 0.92, y, z + H + 0.03), (1, 0, 0), (0, 1, 0), 0.008, 0.012, 0.045, wood_c, 0.002)
+    box(mb, (x, y, z + H + 0.075), (1, 0, 0), (0, 1, 0), R * 0.92, 0.008, 0.008, wood_c, 0.002)
+
+
+def fleece(mb, xe, xw, y0, y1, zs, rng):
+    """Овчина на лавке вдоль y: шерсть кверху кочками, передний край (xe) свисает с лавки."""
+    base = g.hexs(FLEECE)
+    xs = [xe - 0.016, xe - 0.004] + [xe + (xw - xe) * k / 3 for k in (1, 2, 3)]
+    ny = 7
+    rows = []
+    for i, x in enumerate(xs):
+        row = []
+        for j in range(ny):
+            u = j / (ny - 1)
+            y = y0 + (y1 - y0) * u + (rng.uniform(-0.012, 0.012) if 0 < j < ny - 1 else 0.0)
+            if i == 0:
+                z = zs - 0.085 + rng.uniform(-0.01, 0.01)
+            elif i == 1:
+                z = zs + 0.010
+            else:
+                z = zs + 0.012 + 0.022 * rng.random() * math.sin(math.pi * u)
+            row.append(mb.v((x, y, z), g.mixs(base, (0, 0, 0), rng.uniform(0.0, 0.12))))
+        rows.append(row)
+    for i in range(len(xs) - 1):
+        for j in range(ny - 1):
+            mb.f(rows[i][j], rows[i + 1][j], rows[i + 1][j + 1], rows[i][j + 1])
+
+
+def stone(mb, c, w, sx, sy, sz, rng, col, tone, ax=None):
+    """Валун: сплюснутый неровный эллипсоид 6 × 4 — 20 вершин, 36 треугольников, как vtown.stone_mesh техарта (та
+    ставит камень на карту высот земли, эта — на глину печи). w — наружу из кучи (по ней камень сплюснут), ax — длинная
+    ось (иначе случайный поворот). tone(p, zl, col) — цвет вершины: zl — сторона камня, −1 к глине, +1 наружу."""
+    w = Vector(w).normalized()
+    if ax is None:
+        ref = Vector((0, 0, 1)) if abs(w.z) < 0.9 else Vector((1, 0, 0))
+        u = ref.cross(w).normalized()
+        v = w.cross(u)
+        r_ = rng.uniform(0, TAU)
+        u, v = u * math.cos(r_) + v * math.sin(r_), v * math.cos(r_) - u * math.sin(r_)
+    else:
+        u = (Vector(ax) - w * Vector(ax).dot(w)).normalized()
+        v = w.cross(u)
+    a, b, cc = rng.uniform(0, TAU), rng.uniform(0, TAU), rng.uniform(0, TAU)
+
+    def vert(x, y, z):
+        nrm = 1 + 0.08 * math.sin(2.3 * x + a) * math.cos(1.7 * y + b) + 0.05 * math.sin(3.1 * z + cc)
+        x, y, z = x * nrm, y * nrm, z * nrm
+        z = 0.75 * z if z > 0 else z                  # наружная сторона стёрта, площе
+        q = c + u * (x * sx) + v * (y * sy) + w * (z * sz)
+        return mb.v(q, tone(q, z, col))
+
+    bot = vert(0.0, 0.0, -1.0)
+    rings = []
+    for i in (1, 2, 3):
+        ph, off = -math.pi / 2 + math.pi * i / 4, 0.5 * (i % 2) * TAU / 6
+        rings.append([vert(math.cos(ph) * math.cos(off + TAU * j / 6), math.cos(ph) * math.sin(off + TAU * j / 6),
+                           math.sin(ph)) for j in range(6)])
+    top = vert(0.0, 0.0, 1.0)
+    for j in range(6):
+        k = (j + 1) % 6
+        mb.f(bot, rings[0][k], rings[0][j])
+        for A_, B_ in zip(rings, rings[1:]):
+            mb.f(A_[j], A_[k], B_[k], B_[j])
+        mb.f(rings[-1][j], rings[-1][k], top)
+
+
+def kamenka(mb, x0, x1, y0, y1, zb, H, rng, NS=28, NR=7):
+    """Каменка: глиняная подушка куполом (#A88560), на ней — куча из отдельных окатанных валунов 15–30 см (слово
+    техарта 30.11: с 10–14 м камень читается формой, а не фактурой). У каждого валуна свой тон, верх кучи в копоти.
+    Устье — арка в передней грани (−Y), углубление в глину; перед устьем камней нет, огонь виден снизу между камнями;
+    над устьем — плоский камень-перемычка. Возвращает середину устья у основания и число камней."""
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     hx, hy = (x1 - x0) / 2, (y1 - y0) / 2
     tm, mw, md = 0.46, 0.21, 0.26                  # устье: доля высоты, полуширина, глубина
@@ -235,43 +387,66 @@ def kamenka(mb, x0, x1, y0, y1, zb, H, rng, NS=44, NR=11):
             R *= math.sqrt(max(0.0, 1.0 - ((t - 0.40) / 0.60) ** 2))
         return Vector((cx + hx * ex * R, cy + hy * ey * R, zb + H * t))
 
-    seeds, scol = [], []
-    for t, n in ((0.06, 14), (0.22, 14), (0.38, 13), (0.55, 11), (0.71, 8), (0.86, 4)):
-        off = rng.uniform(0, 1)
-        for k in range(n):
-            seeds.append(shape(((k + off + rng.uniform(-0.18, 0.18)) / n) % 1.0, t + rng.uniform(-0.04, 0.04)))
-            scol.append(g.mixs(g.hexs(STONES[rng.randrange(len(STONES))]), (1, 1, 1), rng.uniform(-0.05, 0.08)))
-    seeds.append(Vector((cx, cy, zb + H)))
-    scol.append(g.hexs(STONES[0]))
-    cen = Vector((cx, cy, zb + 0.18))
     clay, soot, deep = g.hexs(CLAY), g.hexs(SOOT), g.hexs(SOOT_DEEP)
 
-    def vert(p, t):
-        ds = sorted(((p - s_).length, i) for i, s_ in enumerate(seeds))
-        e = ds[1][0] - ds[0][0]
-        dxm = p.x - cx
-        w = mw if t <= tm * 0.5 else mw * math.sqrt(max(0.0, 1 - ((t - tm * 0.5) / (tm * 0.5)) ** 2))
-        front = p.y < cy - hy * 0.6
-        inside = front and t <= tm + 1e-6 and abs(dxm) < w
-        if inside:
-            return mb.v(p + Vector((0, md, 0)), deep)
-        bump = 0.03 * min(1.0, e / 0.06) ** 0.5
-        q = p + (p - cen).normalized() * bump
-        col = g.mixs(clay, scol[ds[0][1]], smooth(0.010, 0.045, e))      # швы — светлая глина, камни темнее
-        s = 0.08 + 0.50 * smooth(0.45, 0.98, t)
-        if front and abs(dxm) < w + 0.20 and t < tm + 0.40:        # над устьем и по краям — дым
-            s = max(s, 0.85 - 1.5 * max(0.0, abs(dxm) - w) - 0.8 * max(0.0, t - tm))
-        return mb.v(q, g.mixs(col, soot, min(0.9, s)))
+    def smoke(q, t, s):
+        """Над устьем и по его краям — дым: копоть гуще."""
+        if q.y < cy - hy * 0.55 and abs(q.x - cx) < mw + 0.25 and t < tm + 0.45:
+            s = max(s, 0.80 - 1.3 * max(0.0, abs(q.x - cx) - mw) - 0.7 * max(0.0, t - tm))
+        return min(0.9, s)
 
-    rings = [[vert(shape(j / NS, i / NR), i / NR) for j in range(NS)] for i in range(NR)]
-    pole = mb.v((cx, cy, zb + H + 0.01), g.mixs(g.hexs(STONES[0]), soot, 0.7))
+    def core(q, t):
+        dxm = q.x - cx
+        w_ = mw if t <= tm * 0.5 else mw * math.sqrt(max(0.0, 1 - ((t - tm * 0.5) / (tm * 0.5)) ** 2))
+        if q.y < cy - hy * 0.6 and t <= tm + 1e-6 and abs(dxm) < w_:
+            return mb.v(q + Vector((0, md, 0)), deep)
+        return mb.v(q, g.mixs(clay, soot, smoke(q, t, 0.10 + 0.55 * smooth(0.40, 0.98, t))))
+
+    v0 = len(mb.V)
+    rings = [[core(shape(j / NS, i / NR), i / NR) for j in range(NS)] for i in range(NR)]
+    pole = mb.v((cx, cy, zb + H + 0.01), g.mixs(clay, soot, 0.65))
+    v1 = len(mb.V)
     for A_, B_ in zip(rings, rings[1:]):
         for j in range(NS):
             k = (j + 1) % NS
             mb.f(A_[j], A_[k], B_[k], B_[j])
     for j in range(NS):
         mb.f(rings[-1][j], rings[-1][(j + 1) % NS], pole)
-    return Vector((cx, cy - hy, zb))
+
+    def tone(q, zl, col):
+        t = (q.z - zb) / H
+        c0 = g.mixs(col, (0, 0, 0), 0.28 * (1 - (zl + 1) / 2))       # к глине камень темнее
+        return g.mixs(c0, soot, smoke(q, t, 0.06 + 0.55 * smooth(0.40, 1.0, t)))
+
+    cen = Vector((cx, cy, zb + 0.18))
+    nst, f0 = 0, len(mb.F)
+    for t0, n, r0, r1 in ((0.10, 14, 0.12, 0.15), (0.30, 12, 0.11, 0.145), (0.50, 10, 0.10, 0.135), (0.68, 10, 0.095, 0.13),
+                          (0.85, 6, 0.09, 0.12), (0.97, 2, 0.10, 0.12)):
+        off = rng.uniform(0, 1)
+        for k in range(n):
+            u = ((k + off + rng.uniform(-0.2, 0.2)) / n) % 1.0
+            t = min(0.97, t0 + rng.uniform(-0.04, 0.04))
+            q = shape(u, t)
+            sx_ = rng.uniform(r0, r1)
+            sy_, sz_ = sx_ * rng.uniform(0.70, 0.95), sx_ * rng.uniform(0.60, 0.80)
+            col = g.mixs(g.hexs(STONES[rng.randrange(len(STONES))]), (1, 1, 1), rng.uniform(-0.04, 0.06))
+            if q.y < cy - hy * 0.55 and t < tm + 0.12 and abs(q.x - cx) < mw + sx_ + 0.02:
+                continue                                              # устье открыто
+            n_ = (q - cen).normalized()
+            stone(mb, q + n_ * (sz_ * 0.35), n_, sx_, sy_, sz_, rng, col, tone)
+            nst += 1
+    pl = shape(0.0, tm + 0.08)                                        # перемычка над устьем
+    stone(mb, pl + Vector((0, -0.02, 0.03)), (0, -0.35, 0.94), 0.25, 0.13, 0.07, rng, g.hexs(STONES[2]), tone, ax=(1, 0, 0))
+    # доля глины под камнями: луч из вершины подушки наружу упирается в камень (устье не считаем)
+    sb = BVHTree.FromPolygons([tuple(v) for v in mb.V], [tuple(f) for f in mb.F[f0:]])
+    hit = tot = 0
+    for i in range(v0, v1):
+        q = mb.V[i]
+        if mb.C[i] == g.lin(deep):
+            continue
+        tot += 1
+        hit += sb.ray_cast(q + (q - cen).normalized() * 0.002, (q - cen).normalized(), 0.25)[0] is not None
+    return Vector((cx, cy - hy, zb)), nst + 1, round(hit / max(1, tot), 3)
 
 
 # ================================================================ убранство
@@ -291,7 +466,7 @@ def build(I, A):
         anchors.append(dict(name=name, pose=pose, place=place, pos=(x, y, z), fwd=fwd, note=note))
 
     # ---------------- пол: тёсаные доски вдоль избы (от двери к задней стене), швы — фаски
-    fl = {s: I.face(s, zf - 0.06, zf) for s in "RLBF"}
+    fl = {s: I.face(s, zf - 0.10, zf) for s in "RLBF"}         # доски и подзор до 0,10 под полом
     x0, x1, y0, y1 = fl["L"] + GAP, fl["R"] - GAP, fl["F"] + GAP, fl["B"] - GAP
     mb = P["int_floor"]
     nb, nl, c = 14, 8, 0.010
@@ -331,7 +506,7 @@ def build(I, A):
     XR, XL, YB, YF = fb["R"] - GAP, fb["L"] + GAP, fb["B"] - GAP, fb["F"] + GAP
     x_rf, x_lf, y_bf, y_ff = XR - BD, XL + BD, YB - BD, YF + BD          # передние кромки
     # печь: каменка 1,5 × 1,5 м на столбовом опечке, у левой стены, отступив от передней: проход от двери свободен
-    fs = {s: I.face(s, zf, zf + 1.2) for s in "LF"}
+    fs = {s: I.face(s, zf, zf + 1.65) for s in "LF"}           # опечек и куча камней
     sx0 = fs["L"] + 0.13
     sx1 = sx0 + 1.50
     sy0 = fs["F"] + 1.02
@@ -379,10 +554,11 @@ def build(I, A):
         box(mb, (sx1 - 0.035, scy, zc), (0, 1, 0), (0, 0, 1), 0.66, 0.118, 0.025, cc, 0.01)
     box(mb, (scx, scy, zf + ho + slab / 2), (1, 0, 0), (0, 1, 0), 0.75, 0.75, slab / 2, g.mixs(g.hexs(CLAY), soot, 0.25), 0.012)
     zb = zf + ho + slab
-    mouth = kamenka(mb, sx0 + 0.07, sx1 - 0.07, sy0 + 0.20, sy1 - 0.07, zb, 1.20 - ho - slab, rng)
+    mouth, nstones, cover = kamenka(mb, sx0 + 0.12, sx1 - 0.12, sy0 + 0.20, sy1 - 0.12, zb, 1.20 - ho - slab, rng)   # перед — на месте
+    ztop_st = max(v.z for v in mb.V)
     lights.append(dict(name="light_stove_mouth", pos=(mouth.x, mouth.y + 0.10, zb + 0.13), fwd=(0.0, -1.0, 0.0),
                        color=FIRE, what="огонь в устье каменки; +Z точки — наружу из устья, к передней стене и двери"))
-    info["stove"] = dict(x=[sx0, sx1], y=[sy0, sy1], top=zf + 1.20, zb=zb, mouth=[mouth.x, mouth.y, zb])
+    info["stove"] = dict(x=[sx0, sx1], y=[sy0, sy1], top=ztop_st, zb=zb, mouth=[mouth.x, mouth.y, zb], stones=nstones, stone_cover=cover)
 
     # ---------------- полати (условность): настил на POLATI.height, глубина POLATI.depth от левой стены, за печью
     fp = {s: I.face(s, zf + PH - 0.22, zf + PH) for s in "LB"}
@@ -506,8 +682,8 @@ def build(I, A):
     kadka(mb, x_lf + 0.30, ly0 + 1.05 - 0.55, zf + 0.002, 0.22, 0.50, rng, wood(0.4), hoop, lid=True)       # под полатями
     kadka(mb, x_lf + 0.27, ly0 + 1.05 + 0.15, zf + 0.002, 0.20, 0.45, rng, wood(0.42), hoop, lid=True)
     pot(mb, sx1 + 0.20, sy1 - 0.25, zf + 0.002, 0.17, 0.46, rng, g.hexs(POT2), segs=10)                  # корчага
-    for sg in (-1, 1):                                                                                  # на припечке
-        pot(mb, mouth.x + sg * 0.45, sy0 + 0.10, zb, 0.08, 0.17, rng, g.hexs(POT if sg < 0 else POT2))
+    for dx_, dy_, pc_ in ((-0.30, -0.16, POT), (-0.55, -0.12, POT2)):                              # у устья, на полу
+        pot(mb, mouth.x + dx_, sy0 + dy_, zf + 0.002, 0.08, 0.17, rng, g.hexs(pc_))
     pot(mb, (tx0 + tx1) / 2 - 0.05, yc + 0.02, ttop, 0.10, 0.19, rng, g.hexs(POT), food=KASHA)
     for a in anchors:
         if a["pose"] == "eat":
@@ -519,7 +695,7 @@ def build(I, A):
     # ---------------- полица на задней стене (реконструкция музея Руссы), на ней горшки
     mb = P["int_shelf"]
     zs = zf + 1.52
-    sy_1 = I.face("B", zs - 0.20, zs) - GAP
+    sy_1 = I.face("B", zs - 0.22, zs + 0.20) - GAP             # кронштейны, доска и горшки на ней
     sy_0 = sy_1 - 0.22
     shx0, shx1 = -0.20, 1.40
     sc = g.mixs(wood(0.3), soot, 0.25)
@@ -530,6 +706,151 @@ def build(I, A):
         pot(P["int_vessels"], bx, (sy_0 + sy_1) / 2, zs + 0.002, 0.075 + 0.01 * (k % 2), 0.15 + 0.02 * (k % 2), rng,
             g.hexs(POT if k % 2 else POT2), segs=7)
     info["shelf"] = dict(x=[shx0, shx1], y=[sy_0, sy_1], top=zs)
+
+    # ================= мелочи: слово владельца 30.11 «ещё богаче убранство, ещё мелочей добавить» =================
+    # жилая изба — плотно, но без свалки; места людей и проходы держат проверки places и passage
+    seat = zf + BH
+    wcol = lambda: wood(rng.uniform(0.18, 0.32))      # noqa: E731  точёное дерево мисок, ложек, ковшей
+    mbv, mbs = P["int_vessels"], P["int_storage"]
+    birch = g.hexs(BIRCH)
+    # --- полица на правой стене: между пряхой и sit_bench_1, кронштейны мимо голов сидящих
+    zs2 = zf + 1.52
+    rx1 = I.face("R", zs2 - 0.22, zs2 + 0.30) - GAP
+    rx0 = rx1 - 0.22
+    ry0, ry1 = y_sp + 0.50, y_sp + 1.65
+    sc2 = g.mixs(wood(0.3), soot, 0.25)
+    box(P["int_shelf"], ((rx0 + rx1) / 2, (ry0 + ry1) / 2, zs2 - 0.0175), (0, 1, 0), (-1, 0, 0), (ry1 - ry0) / 2, 0.11, 0.0175,
+        sc2, 0.006, nw=2)
+    for by in (y_sp + 0.62, y_sp + 1.53):
+        box(P["int_shelf"], (rx1 - 0.09, by, zs2 - 0.035 - 0.09), (1, 0, 0), (0, 1, 0), 0.09, 0.015, 0.09, sc2, 0.004)
+    rxc = (rx0 + rx1) / 2
+    pot(mbv, rxc, y_sp + 0.72, zs2 + 0.002, 0.085, 0.17, rng, g.hexs(POT))
+    for k in range(3):                                            # стопка деревянных мисок
+        bowl(mbv, rxc, y_sp + 0.93, zs2 + 0.002 + 0.02 * k, 0.085, 0.045, rng, wcol())
+    pot(mbv, rxc, y_sp + 1.13, zs2 + 0.002, 0.09, 0.26, rng, g.hexs(POT2))      # корчажка
+    ladle(mbv, rxc, y_sp + 1.32, zs2 + 0.002, "y", rng, wcol())
+    pot(mbv, rxc, y_sp + 1.56, zs2 + 0.002, 0.075, 0.15, rng, g.hexs(POT))
+    # --- задняя полица: между горшками миски, ковш, ложки, чашка
+    syc = (sy_0 + sy_1) / 2
+    for k in range(3):
+        bowl(mbv, shx0 + 0.14, syc, zs + 0.002 + 0.02 * k, 0.085, 0.045, rng, wcol())
+    ladle(mbv, shx0 + 0.53, syc, zs + 0.002, "x", rng, wcol())
+    for k in range(2):
+        spoon(mbv, Vector((shx0 + 1.10, syc - 0.04 + 0.07 * k, zs + 0.008)), "x", rng, wcol())
+    bowl(mbv, shx0 + 1.51, syc, zs + 0.002, 0.07, 0.06, rng, g.hexs(POT2))
+    # --- ковш на кадке с водой у двери
+    ladle(mbv, kx + 0.05, ky + 0.03, zf + 0.002 + 0.475, "x", rng, wcol())
+    # --- веретено на донце прялки: стержень и пряслице розового шифера (НС: 1200 веретён, больше 3000 пряслиц)
+    zsp = zf + BH + 0.031 + 0.008
+    s0, s1 = q + lf * 0.06 + fw * 0.035, q + lf * 0.30 + fw * 0.035
+    log(P["int_distaff"], (s0.x, s0.y, zsp), (s1.x, s1.y, zsp), 0.007, rng, wood(0.25))
+    w0, w1 = q + lf * 0.10 + fw * 0.035, q + lf * 0.115 + fw * 0.035
+    log(P["int_distaff"], (w0.x, w0.y, zsp), (w1.x, w1.y, zsp), 0.017, rng, g.hexs(SLATE))
+    # --- зыбка на очепе: матицы нет — очеп привязан к средней стойке полатей; висит у задней лавки
+    mb = P["int_cradle"]
+    yo = (py0 + py1) / 2 + 0.10
+    oA, oB = Vector((px1 - 0.06, yo, zf + 1.40)), Vector((px1 + 1.05, yo, zf + 1.66))
+    log(mb, oA, oB, 0.03, rng, g.mixs(wood(0.5), soot, 0.2))
+    cz = zf + 0.52
+    cl, lnc = g.hexs("#C8A878"), g.hexs(SHIRT)
+    lathe(mb, oB.x, yo, cz, [(0, 0), (0.19, 0), (0.21, 0.04), (0.21, 0.23), (0.196, 0.23), (0.196, 0.07), (0, 0.06)], 12,
+          [g.mixs(cl, (0, 0, 0), 0.25), cl, cl, g.mixs(cl, (1, 1, 1), 0.1), g.mixs(cl, (0, 0, 0), 0.2), lnc, lnc], rng, kx=1.9)
+    hook = oB - Vector((0, 0, 0.03))
+    for sxr in (-1, 1):
+        for syr in (-1, 1):
+            pr_ = Vector((oB.x + sxr * 0.30, yo + syr * 0.15, cz + 0.23))
+            dv = hook - pr_
+            ex_ = dv.normalized()
+            ey_ = ex_.cross(Vector((0, 0, 1))).normalized()
+            box(mb, (pr_ + hook) / 2, ex_, ey_, dv.length / 2, 0.004, 0.004, g.hexs(ROPE), 0.001)
+    info["cradle"] = dict(center=[oB.x, yo, cz], hook=[oB.x, yo, oB.z])
+    # --- травы и лук на жерди вдоль задней стены, ниже среза лупы
+    mb = P["int_hanging"]
+    zpl = zf + 1.80
+    fbh = I.face("B", zpl - 0.40, zpl + 0.05) - GAP
+    yp = fbh - 0.18
+    pcl = wood(0.45)
+    log(mb, (px1 + 0.09, yp, zpl), (x_rf + 0.24, yp, zpl), 0.022, rng, pcl)
+    for px_ in (px1 + 0.24, (px1 + x_rf) / 2 + 0.3, x_rf + 0.09):
+        box(mb, (px_, (yp + fbh) / 2, zpl - 0.03), (0, 1, 0), (-1, 0, 0), (fbh - yp) / 2, 0.014, 0.014, g.mixs(pcl, dark, 0.2), 0.004)
+    for hx_, kind in ((-0.82, "herb"), (-0.57, "herb"), (-0.32, "herb"), (1.62, "onion")):
+        if kind == "herb":
+            hc = g.hexs(HERBS[rng.randrange(len(HERBS))])
+            prof = [(0, -0.27), (0.045, -0.25), (0.06, -0.16), (0.03, -0.05), (0.012, -0.01), (0, 0)]
+            cols = [hc, hc, g.mixs(hc, (1, 1, 1), 0.08), hc, g.hexs(ROPE), g.hexs(ROPE)]
+        else:
+            hc = g.hexs(ONION)
+            prof = [(0, -0.30), (0.05, -0.27), (0.03, -0.22), (0.05, -0.17), (0.03, -0.12), (0.04, -0.07), (0, 0)]
+            cols = [hc, hc, g.mixs(hc, (0, 0, 0), 0.25), hc, g.mixs(hc, (0, 0, 0), 0.25), hc, g.hexs(ROPE)]
+        lathe(mb, hx_, yp, zpl - 0.02, prof, 6, cols, rng)
+    # --- рубаха на той же жерди у правого угла, лицом к камере (над задней лавкой, где мест нет)
+    shc = g.hexs(SHIRT)
+    box(mb, (2.10, yp - 0.03, zpl - 0.02 - 0.30), (1, 0, 0), (0, 0, 1), 0.22, 0.29, 0.008, shc, 0.003)
+    box(mb, (2.10, yp - 0.03, zpl - 0.09), (1, 0, 0), (0, 0, 1), 0.34, 0.07, 0.009, g.mixs(shc, (0, 0, 0), 0.05), 0.003)
+    # --- свита на грядке под краем полатей, между стойками
+    xg, zg = px1 + 0.06, zf + 1.30
+    log(mb, (xg, py0 + 0.06, zg), (xg, yo + 0.04, zg), 0.02, rng, wood(0.4))
+    for yy_ in (py0 + 0.10, yo):
+        box(mb, (px1 + 0.025, yy_, zg - 0.03), (1, 0, 0), (0, 1, 0), 0.05, 0.014, 0.014, wood(0.45), 0.004)
+    for y0_, y1_, drop, gc in ((py0 + 0.50, py0 + 1.25, 0.62, SVITA),):
+        col = g.hexs(gc)
+        for sg in (-1, 1):
+            ey_ = Vector((sg * 0.14, 0, -0.99)).normalized()
+            top_ = Vector((xg + sg * 0.024, (y0_ + y1_) / 2, zg + 0.018))
+            box(mb, top_ + ey_ * (drop / 2), (0, 1, 0), ey_, (y1_ - y0_) / 2, drop / 2, 0.008,
+                g.mixs(col, (0, 0, 0), 0.08 if sg > 0 else 0.0), 0.003)
+    # --- у входа: вёдра под передней лавкой, серп на ней, топор у её края
+    mb = P["int_tools"]
+    nfl = int(math.ceil((x_rf - fx0) / 1.4))
+    fleg = [fx0 + 0.08 + (x_rf - fx0 - 0.16) * k / nfl for k in range(nfl + 1)]
+    yfc = (YF + y_ff) / 2
+    info["buckets"] = []
+    for k, bx_ in enumerate(((fleg[0] + fleg[1]) / 2 - 0.20, (fleg[0] + fleg[1]) / 2 + 0.20)):
+        bucket(mbv, bx_, yfc + 0.01, zf + 0.002, 0.125, 0.27, rng, wood(0.32 + 0.06 * k), hoop)
+        info["buckets"].append([bx_, yfc + 0.01])
+    sk = Vector((fx0 + 0.15, yfc, seat + 0.006))
+    log(mb, sk + Vector((-0.11, 0, 0.008)), sk + Vector((0.0, 0, 0.008)), 0.014, rng, wood(0.3))       # рукоять серпа
+    ca_ = sk + Vector((0.05, -0.06, 0.0))
+    th0 = math.atan2(sk.y - ca_.y, sk.x - ca_.x)
+    pts_ = [ca_ + Vector((0.09 * math.cos(th0 - math.radians(36) * i), 0.09 * math.sin(th0 - math.radians(36) * i), 0.0))
+            for i in range(7)]
+    for a_, b_ in zip(pts_, pts_[1:]):
+        dv = b_ - a_
+        box(mb, (a_ + b_) / 2, dv.normalized(), Vector((-dv.y, dv.x, 0.0)).normalized(), dv.length / 2 + 0.004, 0.011, 0.003,
+            g.hexs(IRON), 0.001)
+    ab = Vector((fx0 + 0.36, y_ff + 0.22, zf + 0.002))
+    at = Vector((fx0 + 0.30, y_ff + 0.012, seat - 0.025))
+    log(mb, ab + Vector((0, 0, 0.05)), at, 0.017, rng, wood(0.35))                                     # топорище
+    dax = (at - ab).normalized()
+    exa = (Vector((1, 0, 0)) - dax * dax.x).normalized()
+    box(mb, ab + Vector((0, 0, 0.055)) + exa * 0.04, exa, dax, 0.075, 0.045, 0.016, g.hexs(IRON), 0.004)  # топор обухом вниз
+    # --- ларь с коробом под полатями, короб и лукошки под лавками
+    lc0 = Vector((x_lf + 0.48, y_bf - 0.32, zf + 0.002))
+    lar(mbs, lc0, 0.80, 0.46, 0.48, wood(0.5))
+    korob(mbs, lc0 + Vector((0.15, 0, 0.48 + 0.002)), "x", 0.32, 0.24, 0.20, birch)
+    rln = int(math.ceil((y_bf - YF) / 1.4))
+    rleg = [YF + 0.08 + (y_bf - YF - 0.16) * k / rln for k in range(rln + 1)]
+    korob(mbs, Vector((x_rf + 0.22, (rleg[1] + rleg[2]) / 2, zf + 0.002)), "y", 0.34, 0.26, 0.24, birch)
+    lukoshko(mbs, x_rf + 0.22, (rleg[2] + rleg[3]) / 2, zf + 0.002, 0.13, 0.20, rng, BERRY)
+    bln = int(math.ceil((XR - XL) / 1.4))
+    bleg = [XL + 0.08 + (XR - XL - 0.16) * k / bln for k in range(bln + 1)]
+    lukoshko(mbs, (bleg[2] + bleg[3]) / 2, y_bf + 0.22, zf + 0.002, 0.14, 0.22, rng, GRAIN)
+    # --- овчина на правой лавке между пряхой и sit_bench_1 (на местах лёжа она подняла бы лежанку)
+    fleece(P["int_skins"], x_rf, XR - 0.01, y_sp + 0.33, y_sp + 0.87, seat, rng)
+    info["korchaga"] = [sx1 + 0.20, sy1 - 0.25]
+    # проход: от двери вправо за печь (площадка) и середина избы до стола — относительно печи, стола и лавок
+    info["passage"] = [[sx1 + 0.08, sx1 + 1.40, fl["F"] + DOOR_DEPTH, fl["F"] + 1.70, zf + 0.005, zf + 1.70],
+                       [sx1 + 0.40, x_rf - 0.70, fl["F"] + 1.70, ty0 - 0.25, zf + 0.005, zf + 1.70]]
+    # --- охапка колотых дров у правого бока печи, перед корчагой: за площадкой прохода
+    for k in range(6):
+        lay, col_ = divmod(k, 3)
+        yy_ = fl["F"] + 1.80 + 0.10 * col_ + 0.05 * lay
+        zz_ = zf + 0.064 + 0.09 * lay
+        x0_ = sx1 + 0.05 + rng.uniform(-0.01, 0.01)
+        g.add_log(mbs, (x0_, yy_, zz_), (x0_ + 0.28 + rng.uniform(-0.02, 0.02), yy_, zz_), rng.uniform(0.045, 0.055), rng, segs=5,
+                  mids=(), taper=0.04, wobble=0.004, sag=0.0, lump=0.04, col_side=wood(rng.uniform(0.05, 0.25)),
+                  col_end=g.hexs(g.PAL["end_grain"]), col_heart=g.mixs(g.hexs(g.PAL["end_grain"]), dark, 0.3),
+                  col_ring=g.hexs(g.PAL["end_grain"]), dome=0.004)
 
     info["door_box"] = [I.door_l + 0.01, I.door_r - 0.01, -(I.axis + 0.2), fl["F"] + DOOR_DEPTH, zf + 0.005, I.door_top - 0.012]
     return P, anchors, lights, info
@@ -890,6 +1211,57 @@ def check_floor(meshes, zf):
     return dict(ok=lo >= zf - 0.001 and lf >= zf - 0.101, value=round(lo - zf, 4), floor_skirt=round(lf - zf, 4))
 
 
+def check_windows(meshes, windows, axis):
+    """В щели волокового окна нет ни вершины, ни середины грани копоти. Смотрим середину щели: ±6 см от оси окна по
+    высоте, без 3 см у торцов брёвен — края брёвен над и под окном (провис, разброс толщины) туда не дотягиваются."""
+    n_in, bad = 0, []
+    for w in windows:
+        k = 0 if w["side"] in "RL" else 1
+        zc = (w["z"][0] + w["z"][1]) / 2
+        a0, a1, z0, z1 = w["along"][0] + 0.03, w["along"][1] - 0.03, zc - 0.06, zc + 0.06
+        for nm, m in meshes.items():
+            if not nm.startswith("int_soot") or not len(m["T"]):
+                continue
+            V, T = m["V"], m["T"]
+            pts = np.concatenate([V, V[T].mean(1)])
+            msk = ((pts[:, 1 - k] > a0) & (pts[:, 1 - k] < a1) & (pts[:, 2] > z0) & (pts[:, 2] < z1) &
+                   (pts[:, k] * (-1.0 if w["side"] in "LF" else 1.0) > axis - 0.30))     # только своя стена
+            n_in += int(msk.sum())
+            for q in pts[msk][:4]:
+                bad.append([SIDES[w["side"]], nm] + [round(float(x), 3) for x in q])
+    return dict(ok=n_in == 0 and len(windows) > 0, value=n_in, windows=len(windows), points=bad)
+
+
+def check_places(meshes, nodes, plan, zf):
+    """Места людей свободны: у сидящих — тело над сиденьем и голени перед ним, у лежащих — тело над лежанкой; в этих
+    объёмах нет ни вершины, ни середины грани убранства (прялка пряхи не в счёт — она её)."""
+    seat = zf + AN.BENCH["height"]
+    pts = {k: np.concatenate([m["V"], m["V"][m["T"]].mean(1)]) for k, m in meshes.items()
+           if k.startswith("int_") and not k.startswith("int_soot") and len(m["T"])}
+    bad, rows = 0, []
+    for a in plan:
+        nd = nodes.get(a["name"])
+        if nd is None:
+            continue
+        p, f = nd["pos"], nd["fwd"]
+        lf = np.array([-f[1], f[0], 0.0])
+        if a["pose"] == "sleep":
+            boxes = [(-0.18, 0.18, -0.90, 0.80, p[2] + 0.02, p[2] + 0.28)]
+        else:
+            boxes = [(-0.18, 0.18, -0.36, -0.08, seat + 0.03, seat + 0.90), (-0.18, 0.18, 0.03, 0.22, zf + 0.03, seat - 0.03)]
+        for k, P_ in pts.items():
+            if a["pose"] == "spin" and k == "int_distaff":
+                continue
+            d = P_ - p
+            la, fo = d @ lf, d @ f
+            for l0, l1, f0, f1, z0, z1 in boxes:
+                msk = (la > l0) & (la < l1) & (fo > f0) & (fo < f1) & (P_[:, 2] > z0) & (P_[:, 2] < z1)
+                if msk.any():
+                    bad += int(msk.sum())
+                    rows.append([a["name"], k, int(msk.sum())])
+    return dict(ok=bad == 0, value=bad, rows=rows[:8])
+
+
 def run_checks(meshes, nodes, plan, info, ib, axis, zf, budget):
     tris = {k: int(len(m["T"])) for k, m in meshes.items()}
     total = sum(tris.values())
@@ -916,9 +1288,12 @@ def run_probes(meshes, nodes, plan, info, ib, axis, zf):
     yb = info["benches"]["front_edges"]["back"]
     V = m1["int_benches"]["V"]
     sel = V[:, 1] > yb - 0.005
-    V[sel, 1] += 0.03
+    # вдвинуть на измеренный лучом зазор + 1 см: ближняя к стене вершина задней лавки окажется в бревне при любой избе
+    dmin = min((ib.ray_cast(Vector(tuple(float(x) for x in v)), Vector((0, 1, 0)), 1.0)[3] or 1.0) for v in V[sel])
+    V[sel, 1] += dmin + 0.01
     r = check_walls(m1, ib, axis)
-    out.append(dict(name="задняя лавка в стену на 3 см", check="walls", got_ok=r["ok"], value=r["value"], fired=not r["ok"]))
+    out.append(dict(name="задняя лавка в стену на измеренный зазор + 1 см (%.1f см)" % ((dmin + 0.01) * 100), check="walls",
+                    got_ok=r["ok"], value=r["value"], shift_m=round(dmin + 0.01, 4), fired=not r["ok"]))
     m2 = {k: dict(V=m["V"].copy(), T=m["T"]) for k, m in meshes.items()}
     V = m2["int_vessels"]["V"]
     kx, ky = info["water_kadka"]
@@ -928,11 +1303,11 @@ def run_probes(meshes, nodes, plan, info, ib, axis, zf):
     r = check_door(m2, b)
     out.append(dict(name="кадка с водой в проём двери", check="doorway", got_ok=r["ok"], value=r["value"], fired=not r["ok"]))
     n3 = {k: dict(v) for k, v in nodes.items()}
-    n3["sit_bench_1"] = dict(n3["sit_bench_1"], pos=n3["sit_bench_1"]["pos"] + np.array([0.0, 0.0, 0.03]))
+    n3["sit_bench_1"] = dict(n3["sit_bench_1"], pos=n3["sit_bench_1"]["pos"] + np.array([0.0, 0.0, 0.03]))  # допуск 5 мм + 2,5 см
     r = check_anchors(meshes, n3, [a for a in plan if a["name"] == "sit_bench_1"], zf)
     out.append(dict(name="точка sit_bench_1 выше пола на 3 см", check="anchors", got_ok=r["ok"], fired=not r["ok"]))
     n4 = {k: dict(v) for k, v in nodes.items()}
-    n4["eat_table_1"] = dict(n4["eat_table_1"], pos=n4["eat_table_1"]["pos"] + np.array([0.0, -0.06, 0.0]))
+    n4["eat_table_1"] = dict(n4["eat_table_1"], pos=n4["eat_table_1"]["pos"] + np.array([0.0, -0.06, 0.0]))  # допуск 3 см + 3 см
     r = check_anchors(meshes, n4, [a for a in plan if a["name"] == "eat_table_1"], zf)
     out.append(dict(name="точка eat_table_1 на 6 см к столу", check="anchors", got_ok=r["ok"], fired=not r["ok"]))
     return out
@@ -1081,7 +1456,10 @@ def render_previews(I, S, A, izba_json):
 
 # ================================================================ главное
 DECISIONS = [
-    "Печь — каменка на столбовом опечке, 1,5 × 1,5 м, верх на 1,2 м от пола: разведка 8 (Русса — дом конца XII в. с "
+    "Печь — каменка на столбовом опечке, 1,5 × 1,5 м: куча из отдельных окатанных валунов 15–30 см на глиняной "
+    "подушке #A88560 (слово техарта 30.11: с 10–14 м камень читается формой, не фактурой); валун — сплюснутый неровный "
+    "эллипсоид в 36 треугольников, как vtown.stone_mesh (своя функция: та ставит камень на карту высот земли); перед "
+    "устьем камней нет, над ним — камень-перемычка. Опечек по разведке 8 (Русса — дом конца XII в. с "
     "каменной печью, сруб XIV в. со столбовым опечком; НС — 1,5×1,5 или 2×2 в углу у входа). Глинобитную отверг: для "
     "Руссы разведка даёт каменку. На каменке не лежат — точек на ней нет.",
     "Печь — у входа, вплотную к левой стене, отступив на 1,0 м от передней. Дверь стоит в 1,2 м от левой стены: печь "
@@ -1091,8 +1469,9 @@ DECISIONS = [
     "смотрело бы от камеры. Куда смотрело устье в XII в., разведка не нашла (8, 2.10).",
     "Полати — условность игры (разведка 8, 2.8: в раскопках не уцелели): за печью вдоль левой стены, настил 1,6 м на "
     "1,55 м над полом по anchors.py. Над дверью отверг: низ настила был бы ниже притолоки.",
-    "Потолка нет, как у избы техарта: у неё дымник на скате. При потолке на верхе стен (2,1 м от пола) полатям на 1,55 м "
-    "нет места. Засурцев и Янин потолок допускали (разведка 2 — 09) — вопрос техарту.",
+    "Потолка нет: лупа срезает всё выше 2,15 м, снаружи его не видно, а при потолке на верхе стен (2,1 м от пола) полатям "
+    "на 1,55 м нет места. Дымника у избы техарта больше нет: дым уходит в волоковые окна под потолком — во фронтоне и на "
+    "левой стене над печью (разведка 8). Засурцев и Янин потолок допускали (разведка 2 — 09) — вопрос техарту.",
     "Пол — на 0,30 м над землёй (у пробы лупы было 0,45): верх порога избы 0,48 м, порог выше пола на 0,18 м — высокий "
     "порог. При полу 0,45 верх полатей встал бы на 2,00 м и лежащие на них уходили бы под срез лупы 2,15 м, а стоящий "
     "человек — головой в срез.",
@@ -1111,6 +1490,20 @@ DECISIONS = [
     "Прялка: донце на лавке влево от пряхи, лопасть у её левого бедра. Пряха на донце не сидит, чтобы не спорить с позой "
     "(по этнографии сидела на донце).",
     "Фактуры дерева у убранства нет: цвет вершин, один материал, затенение запечено с брёвнами избы.",
+    "Мелочи по слову владельца 30.11 «ещё богаче»: вторая полица на правой стене; на полицах горшки, корчажка, стопки "
+    "деревянных мисок, ковши, ложки; ковш на кадке у двери; ларь с коробом под полатями; короб и лукошки под лавками; "
+    "вёдра под передней лавкой у двери, серп на ней, топор у её края; веретено на донце прялки; зыбка на очепе; травы, "
+    "лук и рубаха на жерди вдоль задней стены; свита на грядке под краем полатей; охапка дров у печи; овчина на правой "
+    "лавке. Всё формой, "
+    "не фактурой: с 10–14 м читается форма (техарт).",
+    "Зыбка: очеп привязан к средней стойке полатей — матицы и потолка нет. К стене отверг: привязка вошла бы в бревно "
+    "(зазор 1 см). У стойки зыбка висит перед задней лавкой: мать качает её сидя (sit_bench_3, sit_bench_4).",
+    "Одежда: рубаха — на жерди у задней стены, в правом углу, лицом к камере (на грядке под полатями она висела бы к камере "
+    "ребром); свита — на грядке под краем полатей. Над печью отверг: там волоковое окно.",
+    "Овчина — на правой лавке между местами пряхи и sit_bench_1: на месте лёжа она подняла бы лежанку, и проверка точек "
+    "сказала бы «мимо».",
+    "Бюджет — 10 000 треугольников (было 8000): изба сама 9 876, под лупой открыта одна изба, сеток по-прежнему две — "
+    "вызовов отрисовки не прибавилось; мелочи — около 2,7 тыс.",
 ]
 HISTORY = [
     "каменка на опечке, дощатый пол — факт по Руссе (разведка 8, 2.1–2.2; опечек столбовой — сруб XIV в., по аналогии)",
@@ -1122,6 +1515,16 @@ HISTORY = [
     "кадки — бондарное ремесло Новгорода (кадки до 0,9 м, разведка 2 — 09); обручи деревянные — допущение",
     "горшки серые и бурые, хлеб и каша на столе — допущение уюта",
     "устье к передней стене, прялка с донцем, число людей в избе — допущение игры",
+    "веретёна и пряслица — факт: в Новгороде 1200 веретён и больше 3000 пряслиц (разведка 2 — 09, НС); пряслице розового "
+    "шифера — вывод",
+    "серп — факт: 55 серпов в Новгороде (разведка 4 — 02); топор — справка §7; вёдра и кадки — бондари (разведка 2 — 09)",
+    "деревянные миски, ковши, ложки — вывод: токари по дереву, посуда из клёна и ясеня (разведка 2 — 09)",
+    "лари и колыбели — вывод: в деревянных изделиях Новгорода (Колчин 1968 по оглавлению; разведка 8, 2.9 — не прочитано); "
+    "зыбка на очепе — этнография, допущение игры",
+    "короба — вывод: кочедыками плели и короба (разведка 4 — 02); лукошко — разведка 4 — 02",
+    "рубаха и свита — факт по разведке 2 — 09 (справка §16.2); овчина — кожух из овчины, двери завешивали овчиной "
+    "(разведка 2 — 09)",
+    "лук и травы под потолком — вывод: лук и чеснок среди культур (разведка 2 — 09, по памяти, не сверено)",
 ]
 
 
@@ -1132,7 +1535,8 @@ def main():
     ap.add_argument("--previews", default="art/anim/previews")
     ap.add_argument("--floor", type=float, default=0.30, help="верх пола над землёй, м")
     ap.add_argument("--seed", type=int, default=1, help="зерно оттенков досок и камней")
-    ap.add_argument("--budget", type=int, default=8000, help="предел треугольников на всё убранство")
+    ap.add_argument("--budget", type=int, default=10000,
+                    help="предел треугольников на всё убранство: как сама изба (9 876), открыта одна, сеток две")
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--no-repeat", action="store_true", help="без второй сборки для сверки хэша")
     A = ap.parse_args(g.script_args())
@@ -1166,6 +1570,42 @@ def main():
                     limit="верх всего <= %.2f м, верх полатей + 0,25 м на лежащего <= %.2f м" % (CUT_Z - 0.02, CUT_Z),
                     what="лупа срезает всё выше %.2f м от основания избы: убранство и люди на полатях ниже среза" % CUT_Z)
     probes = run_probes(meshes, nodes, S["anchors"], S["info"], ib, I.axis, A.floor)
+    C["windows"] = dict(check_windows(meshes, I.windows, I.axis), limit="0 точек",
+                        what="у волоковых окон копоти нет: в щели брёвен ни вершины, ни середины грани копоти")
+    m5 = {k: dict(V=m["V"].copy(), T=m["T"]) for k, m in meshes.items()}
+    w0 = I.windows[0] if I.windows else dict(side="L", along=[0, 0], z=[0, 0])
+    k0 = 0 if w0["side"] in "RL" else 1
+    q5 = np.zeros(3)
+    q5[1 - k0], q5[2] = sum(w0["along"]) / 2, sum(w0["z"]) / 2
+    q5[k0] = (I.axis - 0.20) * (-1.0 if w0["side"] in "LF" else 1.0)
+    m5["int_soot_left"]["V"][0] = q5
+    r5 = check_windows(m5, I.windows, I.axis)
+    probes.append(dict(name="вершина копоти в щели окна", check="windows", got_ok=r5["ok"], value=r5["value"],
+                       fired=not r5["ok"]))
+    C["places"] = dict(check_places(meshes, nodes, S["anchors"], A.floor), limit="0 точек",
+                       what="места людей свободны: тело и голени у сидящих, тело у лежащих")
+    rp = [check_door(meshes, bx) for bx in S["info"]["passage"]]
+    C["passage"] = dict(ok=all(r["ok"] for r in rp), value=sum(r["value"] for r in rp),
+                        parts=sorted({q for r in rp for q in r["parts"]}), limit="0 точек сетки",
+                        what="проход свободен: от двери вправо за печь и середина избы до стола")
+    m6 = {k: dict(V=m["V"].copy(), T=m["T"]) for k, m in meshes.items()}
+    V6 = m6["int_vessels"]["V"]
+    bx6, by6 = S["info"]["buckets"][0]
+    sel = (np.hypot(V6[:, 0] - bx6, V6[:, 1] - by6) < 0.16) & (V6[:, 2] < A.floor + 0.40)
+    nd6 = nodes["sit_bench_1"]
+    tg6 = nd6["pos"] + nd6["fwd"] * 0.12
+    V6[sel] += np.array([tg6[0] - bx6, tg6[1] - by6, 0.0])
+    r6 = check_places(m6, nodes, S["anchors"], A.floor)
+    probes.append(dict(name="ведро в ноги sit_bench_1", check="places", got_ok=r6["ok"], value=r6["value"], fired=not r6["ok"]))
+    m7 = {k: dict(V=m["V"].copy(), T=m["T"]) for k, m in meshes.items()}
+    V7 = m7["int_vessels"]["V"]
+    kx7, ky7 = S["info"]["korchaga"]
+    sel = (np.hypot(V7[:, 0] - kx7, V7[:, 1] - ky7) < 0.20) & (V7[:, 2] < A.floor + 0.5)
+    b7 = S["info"]["passage"][0]
+    V7[sel] += np.array([(b7[0] + b7[1]) / 2 - kx7, (b7[2] + b7[3]) / 2 - ky7, 0.0])
+    r7 = [check_door(m7, bx) for bx in S["info"]["passage"]]
+    probes.append(dict(name="корчага в проход за дверью", check="passage", got_ok=all(r["ok"] for r in r7),
+                       value=sum(r["value"] for r in r7), fired=not all(r["ok"] for r in r7)))
     secs_checks = round(time.perf_counter() - t, 2)
 
     rep = None
@@ -1207,6 +1647,9 @@ def main():
              "+X — левая рука",
         floor_top_m=zf, threshold_top_m=round(I.sill, 3), door_top_m=round(I.door_top, 3),
         door_opening_x_m=[round(I.door_l, 3), round(I.door_r, 3)],
+        windows=[dict(side=SIDES[w["side"]], piece=w["piece"], along_m=[round(x, 3) for x in w["along"]],
+                      y_m=[round(x, 3) for x in w["z"]],
+                      along_axis="x" if w["side"] in "FB" else "z (Godot: −y Blender)") for w in I.windows],
         nodes=dict(meshes={name + "_mesh": "убранство", name + "_soot": "копоть на брёвнах (тень ей не нужна)"},
                    mesh_triangles=mesh_tris, materials=[m.get("name") for m in G.js.get("materials", [])],
                    parts_uv2=dict((str(i), k) for i, k in enumerate(PARTS)),
@@ -1222,7 +1665,10 @@ def main():
                          "топке дым стоит слоем от 1,3–1,6 м до кровли (разведка 8) — туман или частицы ставит проба лупы; "
                          "люди сидят и лежат ниже слоя. Полати — в нижнем краю слоя." % SOOT_FROM)),
         layout=dict(stove=dict(x=[round(godot((v, 0, 0))[0], 3) for v in inf["stove"]["x"]],
-                               z=[round(-v, 3) for v in inf["stove"]["y"]], top_m=round(inf["stove"]["top"], 3)),
+                               z=[round(-v, 3) for v in inf["stove"]["y"]], top_m=round(inf["stove"]["top"], 3),
+                               stones=inf["stove"]["stones"], stone_cover=inf["stove"]["stone_cover"],
+                               stone_cover_rule="доля вершин глиняной подушки, над которыми лежит камень; остальное — "
+                                                "глина в швах"),
                     polati=dict(x=[round(v, 3) for v in inf["polati"]["x"]], z=[round(-v, 3) for v in inf["polati"]["y"]],
                                 top_m=round(inf["polati"]["top"], 3), convention="условность игры"),
                     table=dict(x=[round(v, 3) for v in inf["table"]["x"]], z=[round(-v, 3) for v in inf["table"]["y"]],

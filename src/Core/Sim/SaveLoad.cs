@@ -58,7 +58,7 @@ internal static partial class SaveIO
         if (x.Angle is < 0 or > 359) throw new SaveException($"постройка №{x.Id}: угол {x.Angle}");
         var bl = g.MakeBuilding(x.Id, x.Settlement, def, x.Cx, x.Cy, x.Angle);
         if (bl.Cells.Length == 0) throw new SaveException($"постройка №{x.Id}: середина ({x.Cx}, {x.Cy}) см — вне карты");
-        if (!bl.Shape.InsideMap(g.CellCm, g.W.Map.Size * g.CellCm, 0, 0))
+        if (!bl.Shape.InsideMap(g.CellCm, g.W.Map.Size * g.CellCm, default, 0))
             throw new SaveException($"постройка №{x.Id}: стены выходят за край карты");
         bl.Built = x.Built;
         if (x.Stock is { } stock)
@@ -106,7 +106,8 @@ internal static partial class SaveIO
         int cells = map.Cells, n = map.Size;
         if (x.PathAt < 0 || x.PathAt > x.Path.Length || x.Progress < 0 || x.PathSeq < 0 || x.PathSeq >= g.W.NextSeq)
             throw new SaveException($"житель №{x.Id}: путь — шаг {x.PathAt} из {x.Path.Length}, время {x.Progress}, запрос №{x.PathSeq}");
-        if (x.Target < -1 || x.Target >= cells) throw new SaveException($"житель №{x.Id}: цель {x.Target} вне карты");
+        if (x.Target < -1 || x.Target >= cells || (x.Target < 0 && x.PathAt < x.Path.Length))
+            throw new SaveException($"житель №{x.Id}: цель {x.Target} вне карты{(x.Target < 0 ? ", а путь есть" : "")}");
         if (x.TargetBuilding < 0) throw new SaveException($"житель №{x.Id}: цель — постройка №{x.TargetBuilding}");
         int px = x.X, py = x.Y;
         for (int k = x.PathAt; k < x.Path.Length; k++)

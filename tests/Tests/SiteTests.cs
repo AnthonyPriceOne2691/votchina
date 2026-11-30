@@ -7,7 +7,8 @@ namespace Votchina.Tests;
 
 /// <summary>
 /// Закладка по находкам проверки core/angles 30.11: край 3 м, перепад высот, вход под любым углом, чужой вход,
-/// синусы, клетки и зазор, загрузка, путь без амбара и по льду. Карта — тестовая 32×32 (<see cref="TestWorld"/>).
+/// синусы, клетки и зазор, загрузка, путь без амбара и по льду. Карта — тестовая 32×32 (<see cref="TestWorld"/>);
+/// таблицы — с прежней полосой gap 3 (<see cref="TestWorld.Gap3"/>): клетки и сантиметры тестов посчитаны под неё.
 /// </summary>
 public static class SiteTests
 {
@@ -17,7 +18,7 @@ public static class SiteTests
     static readonly (int Dx, int Dy)[] Points = [(0, 0), (-75, -75), (75, -75), (-75, 75), (75, 75)];
 
     static Game Fresh(MapData? map = null, Season season = Season.Summer) =>
-        Game.New(TestWorld.B, new Settings(1, 32, season), map ?? TestWorld.Map());
+        Game.New(TestWorld.Gap3, new Settings(1, 32, season), map ?? TestWorld.Map());
 
     [Probe("закладка: край карты")]
     [Test("14.9")]
@@ -82,9 +83,9 @@ public static class SiteTests
     public static void Entry_cell_is_never_the_buildings_own_at_any_angle()
     {
         var m = TestWorld.Map();
-        var c = TestWorld.B.Buildings.Construction;
+        var c = TestWorld.Gap3.Buildings.Construction;
         int ahead = (c.DoorAhead.Value * 100L).Whole32, step = (c.DoorStep.Value * 100L).Whole32;
-        var sizes = TestWorld.B.Buildings.Buildings.Select(b => (W: b.Size[0], H: b.Size[1])).Distinct().ToList();
+        var sizes = TestWorld.Gap3.Buildings.Buildings.Select(b => (W: b.Size[0], H: b.Size[1])).Distinct().ToList();
         int places = 0, farther = 0;
         foreach (var (w, h) in sizes)
             for (int angle = 0; angle < 360; angle++)
@@ -92,12 +93,12 @@ public static class SiteTests
                 {
                     var f = new Footprint(4800 + off, 4800 + off / 2, angle, w, h);
                     var cells = f.Cells(m, Cell);
-                    var e = f.Entry(Cell, ahead, step, cells, 32);
+                    var e = f.Entry(Cell, 0, ahead, step, cells, 32);
                     places++;
                     Assert.True(m.In(e.X, e.Y), $"{w}×{h} под {angle}°, сдвиг {off}: вход ({e.X}, {e.Y}) на карте");
                     Assert.False(cells.Contains(m.Index(e.X, e.Y)), $"{w}×{h} под {angle}°, сдвиг {off}: вход ({e.X}, {e.Y}) — своя клетка");
                     // шаг в километр сразу уводит за предел: (−1, −1) значит, что точка в 2 м перед дверью была своей
-                    if (f.Entry(Cell, ahead, 100_000, cells, 32) == (-1, -1)) farther++;
+                    if (f.Entry(Cell, 0, ahead, 100_000, cells, 32) == (-1, -1)) farther++;
                 }
         Assert.True(farther * 20 > places, $"точку дальше 2 м уводили на {farther} местах из {places} — перебор ловит углы 29–61°");
         Assert.True(Fresh().Submit("build house 3290 3070 28").Ok, "пример проверяющего: изба под 28° на пустом лугу");
@@ -159,11 +160,11 @@ public static class SiteTests
     public static void Overlap_uses_the_sides_of_both_and_does_not_overflow()
     {
         var square = new Footprint(0, 0, 0, 2, 2); // 6 × 6 м, угол в (300, 300)
-        Assert.False(Footprint.Overlap(square, new Footprint(520, 520, 45, 2, 2), Cell, 0),
+        Assert.False(Footprint.Overlap(square, new Footprint(520, 520, 45, 2, 2), Cell, default),
             "ромб у угла квадрата: по сторонам квадрата тени перекрыты, разделяет только сторона ромба");
-        Assert.True(Footprint.Overlap(square, new Footprint(480, 480, 45, 2, 2), Cell, 0), "на 40 см ближе — пересекаются");
+        Assert.True(Footprint.Overlap(square, new Footprint(480, 480, 45, 2, 2), Cell, default), "на 40 см ближе — пересекаются");
         // в int разность середин переполнилась бы и вышла 201 см — «рядом»
-        Assert.False(Footprint.Overlap(new Footprint(int.MaxValue - 100, 0, 0, 2, 2), new Footprint(int.MinValue + 100, 0, 0, 2, 2), Cell, 0),
+        Assert.False(Footprint.Overlap(new Footprint(int.MaxValue - 100, 0, 0, 2, 2), new Footprint(int.MinValue + 100, 0, 0, 2, 2), Cell, default),
             "на разных краях int — 43 тыс. км друг от друга, а не рядом");
     }
 
@@ -224,7 +225,7 @@ public static class SiteTests
             var root = JsonNode.Parse(g.Save())!;
             var bld = root["state"]!["buildings"]!.AsArray().First(x => (int)x!["id"]! == o.Id)!;
             bld[field] = value;
-            var e = Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), $"{field} = {value}");
+            var e = Assert.Throws<SaveException>(() => Game.Load(TestWorld.Gap3, root.ToJsonString()), $"{field} = {value}");
             Assert.Contains(says, e.Message, $"{field} = {value}: отказ называет причину, а не только хэш");
         }
     }

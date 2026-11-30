@@ -137,7 +137,7 @@ public static class WorldTests
     [Test("14.5")]
     public static void Rule_14_5_building_at_any_angle()
     {
-        var g = TestWorld.New();
+        var g = TestWorld.New(b: TestWorld.Gap3); // клетки посчитаны под прежнюю полосу и дверь посередине
         var o = g.Submit("build barn 3300 2250 90");
         Assert.True(o.Ok, o.Text);
         var barn = g.FindBuilding(o.Id)!;
@@ -145,7 +145,7 @@ public static class WorldTests
         Assert.True(cells.SetEquals(new[] { (10, 6), (11, 6), (10, 7), (11, 7), (10, 8), (11, 8) }), "амбар 3×2 под 90° — 2×3 клетки: " + string.Join(" ", cells));
         Assert.Equal((9, 7), barn.Entry, "под 90° передняя сторона смотрит на запад: точка в 2 м перед дверью — клетка (9, 7)");
         Assert.Equal((11, 12), g.FindBuilding(g.Submit(TestWorld.Build("house", 10, 10)).Id)!.Entry, "без поворота — на юг, посередине");
-        var b = Game.Load(TestWorld.B, g.Save());
+        var b = Game.Load(TestWorld.Gap3, g.Save());
         Assert.Equal(90, b.FindBuilding(o.Id)!.Angle, "угол сохраняется");
         Assert.True(b.FindBuilding(o.Id)!.Cells.SequenceEqual(barn.Cells), "клетки после загрузки те же");
     }
@@ -169,7 +169,7 @@ public static class WorldTests
     {
         foreach (var (gapCm, code) in new[] { (290, "too_close"), (310, "ok") })
         {
-            var g = TestWorld.New();
+            var g = TestWorld.New(b: TestWorld.Gap3);
             Assert.True(g.Submit("build house 3000 3000 30").Ok, "первая изба под 30°");
             int d = 600 + gapCm; // от середины до середины вдоль ширины: 6 м избы + зазор между стенами
             int cx = 3000 + (int)Math.Round(d * Math.Cos(Math.PI / 6)), cy = 3000 + (int)Math.Round(d * Math.Sin(Math.PI / 6));
@@ -187,7 +187,10 @@ public static class WorldTests
             Assert.True(g.W.Map.Walkable(b.Entry.X, b.Entry.Y), $"у постройки старта №{b.Id} перед входом суша");
     }
 
-    /// <summary>Тестовая карта с карманом луга x 4–7, y 12–16 в кольце воды; open — проход в две клетки на восток (8, 14–15).</summary>
+    /// <summary>
+    /// Тестовая карта с карманом луга x 4–7, y 12–16 в кольце воды; open — проход в две клетки на восток (8, 14–15).
+    /// Таблицы — с прежней полосой gap 3: избы теста стоят под неё.
+    /// </summary>
     static Game Pocket(bool open)
     {
         var m = TestWorld.Map();
@@ -200,7 +203,7 @@ public static class WorldTests
                 m.LandLayer[i] = (byte)(ring && !gap ? Land.Water : Land.Meadow);
                 m.WaterLayer[i] = (byte)(ring && !gap ? 1 : 0);
             }
-        return Game.New(TestWorld.B, new Settings(1, 32, Season.Summer), m);
+        return Game.New(TestWorld.Gap3, new Settings(1, 32, Season.Summer), m);
     }
 
     [Test("14.5")]

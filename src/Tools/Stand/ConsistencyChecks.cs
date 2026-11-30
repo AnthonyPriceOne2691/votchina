@@ -7,7 +7,8 @@ namespace Votchina.Tools.Stand;
 
 /// <summary>
 /// Слой 0, семейство К: согласованность документов, данных и реестров (план, «Стенд», «Согласованность»).
-/// К1 — реестр возможностей против таблиц; К2 — открытые вопросы со сроком; К3 — ушедшие слова в живых документах.
+/// К1 — реестр возможностей против таблиц; К2 — открытые вопросы со сроком; К3 — ушедшие слова и слова «вместо»
+/// (use_instead_of) в живых документах.
 /// Реестры написаны агентами и читаются нестрого (JsonNode): обязательные поля проверяются здесь.
 /// Уровни находок и этап проекта — из stand/checks.json (levels, stage_gate): их решает судья.
 /// </summary>
@@ -23,7 +24,7 @@ public static class ConsistencyChecks
         var lv = rules?.Levels;
         if (Parse(readStand("features"), "features", lv, f) is { } features) Steps.Run(f, "К", "реестр возможностей", () => Features(b, features, lv, f));
         if (Parse(readStand("questions"), "questions", lv, f) is { } questions) Steps.Run(f, "К", "реестр вопросов", () => Questions(questions, rules, f));
-        if (readDoc is { } rd && Parse(readStand("glossary"), "glossary", lv, f) is { } glossary) Steps.Run(f, "К", "ушедшие слова", () => Obsolete(glossary, rd, lv, f));
+        if (readDoc is { } rd && Parse(readStand("glossary"), "glossary", lv, f) is { } glossary) Glossary(glossary, rd, lv, f);
         return f;
     }
 
@@ -116,60 +117,16 @@ public static class ConsistencyChecks
             $"вопросов {list.Count}, открыто {open}" + (current is null ? "; сроки не сверены — этап проекта не прочитан (stand/checks.json)" : $"; этап проекта {current}")));
     }
 
-    // ---------- К3. Ушедшие слова в живых документах ----------
+    // ---------- К3. Ушедшие слова и слова «вместо» — GlossaryChecks ----------
 
-    static void Obsolete(JsonNode root, Func<string, string[]?> readDoc, Levels? lv, List<Finding> f)
+    /// <summary>Чтение словаря и два шага сверки — каждый своим шагом: сбой одного не гасит другой (проверка 30.11).</summary>
+    static void Glossary(JsonNode root, Func<string, string[]?> readDoc, Levels? lv, List<Finding> f)
     {
-        var words = root["obsolete"]?.AsArray().OfType<JsonObject>().ToList() ?? [];
-        int hits = 0, docs = 0;
-        foreach (string doc in LivingDocs)
-        {
-            var lines = readDoc(doc);
-            if (lines is null) continue;
-            docs++;
-            foreach (var w in words)
-            {
-                string replaced = (string?)w["replaced_by"] ?? "";
-                var forms = new[] { (string?)w["word"] ?? "" }.Concat(w["also"]?.AsArray().Select(a => (string?)a ?? "") ?? [])
-                    .Where(s => s.Length > 0).ToList();
-                var ok = w["ok_phrases"]?.AsArray().Select(a => (string?)a ?? "").Where(s => s.Length > 0).ToList() ?? [];
-                var rx = new Regex(@"(?<!\w)(" + string.Join("|", forms.Select(Regex.Escape)) + @")(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-                for (int i = 0; i < lines.Length; i++)
-                {
-                    string line = lines[i];
-                    // «Возраста нет», «без семьи», «возраст … ушли» — объяснение, что слова больше нет, а не старое слово.
-                    var hit = rx.Matches(line).FirstOrDefault(m => !Explained(line, m));
-                    if (hit is null) continue;
-                    // Строка, где рядом названа замена или стоит законный оборот, — тоже объяснение.
-                    if (replaced.Length > 0 && line.Contains(replaced, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (ok.Any(o => line.Contains(o, StringComparison.OrdinalIgnoreCase))) continue;
-                    hits++;
-                    f.Add(new("К3", $"К3:{doc}:{i + 1}:{w["word"]}", lv.Of(l => l.K3Obsolete), "0а",
-                        $"{doc}, строка {i + 1}: ушедшее слово «{hit.Value}»",
-                        $"с {w["since"]} вместо него — «{replaced}»: {Trim(line)}"));
-                }
-            }
-        }
-        f.Add(new("К3", "К3", Verdict.Info, "0а", "сверка ушедших слов", $"документов {docs}, слов {words.Count}, мест {hits}"));
-    }
-
-    static readonly char[] ClauseEnd = ['.', ';', '!', '?'];
-
-    /// <summary>Отрицание перед словом: «нет детей», «без семьи», «вместо довольства» — через одно слово самое большее.</summary>
-    static readonly Regex NegBefore = new(@"(?<!\w)(нет|без|вместо)\s+(\w+\s+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    /// <summary>Отрицание после слова в той же части предложения, не дальше 40 знаков: «возраста нет», «толпа … ушли», «убраны».</summary>
-    static readonly Regex NegAfter = new(@"^[^.;!?]{0,40}?(?<!\w)(нет|убран\w*|ушл\w*|ушёл|отмен\w*|устарел\w*|не нужн\w*)(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    static bool Explained(string line, Match m)
-    {
-        int from = m.Index == 0 ? 0 : line.LastIndexOfAny(ClauseEnd, m.Index - 1) + 1;
-        return NegBefore.IsMatch(line[from..m.Index]) || NegAfter.IsMatch(line[(m.Index + m.Length)..]);
-    }
-
-    static string Trim(string line)
-    {
-        line = line.Trim();
-        return line.Length <= 140 ? line : line[..140] + "…";
+        GlossaryChecks.Glossary? g = null;
+        Steps.Run(f, "К", "словарь", () => g = GlossaryChecks.Read(root, lv, f));
+        if (g is null) return;
+        Steps.Run(f, "К", "ушедшие слова", () => GlossaryChecks.Obsolete(g, readDoc, lv, f));
+        Steps.Run(f, "К", "слова «вместо»", () => GlossaryChecks.InsteadOf(g, readDoc, lv, f));
+        f.Add(GlossaryChecks.Summary(g));
     }
 }
