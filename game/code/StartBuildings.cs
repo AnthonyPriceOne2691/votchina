@@ -75,6 +75,9 @@ public static class StartBuildings
         return placed;
     }
 
+    /// <summary>Точки дыма модели (из её json стадий) для постройки на месте t — и для изб деревни замеров.</summary>
+    public static IEnumerable<SmokeSource> SmokeOfModel(string model, Transform3D t) => SmokeOf(Stages(model), t);
+
     /// <summary>Json стадий модели (bld_X.glb → bld_X_stages.json); нет — null.</summary>
     static JsonNode? Stages(string model)
     {
@@ -105,7 +108,7 @@ public static class StartBuildings
         return materials.OfType<ShaderMaterial>().Any(m => m.Shader?.Code.Contains($"instance uniform float {name}", StringComparison.Ordinal) == true);
     }
 
-    /// <summary>Точки дыма из json стадий (оси модели, перед — +Z) — в мир; у дымника дым идёт вверх, у окна — по нормали.</summary>
+    /// <summary>Точки дыма из json стадий (оси модели, перед — +Z) — в мир; у дымника дым идёт вверх, из проёма — по нормали.</summary>
     static IEnumerable<SmokeSource> SmokeOf(JsonNode? stages, Transform3D model)
     {
         foreach (var point in stages?["smoke"]?.AsArray() ?? [])
@@ -113,11 +116,13 @@ public static class StartBuildings
             if (point?["center"] is not JsonArray c || c.Count != 3)
                 continue;
             var local = new Vector3((float)c[0]!.GetValue<double>(), (float)c[1]!.GetValue<double>(), (float)c[2]!.GetValue<double>());
-            bool window = (string?)point["kind"] == "волоковое окно";
+            // Изба по-чёрному (слово владельца 30.11): дым — из волоковых окон и двери, по нормали из стены; дверь жирнее (2).
+            string kind = (string?)point["kind"] ?? "";
+            int code = kind switch { "дымник" => 0, "дверь" => 2, _ => 1 };
             var normal = Vector3.Up;
             if (point["normal"] is JsonArray nv && nv.Count == 3)
                 normal = new Vector3((float)nv[0]!.GetValue<double>(), (float)nv[1]!.GetValue<double>(), (float)nv[2]!.GetValue<double>());
-            yield return new SmokeSource(model * local, (model.Basis * normal).Normalized(), window ? 1 : 0);
+            yield return new SmokeSource(model * local, (model.Basis * normal).Normalized(), code);
         }
     }
 

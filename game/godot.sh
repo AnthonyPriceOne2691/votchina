@@ -90,10 +90,11 @@ guarded() {
   _gstatus=0
   sandbox-exec -p "$nonet" "$@" > "$_glog" 2>&1 &
   _pid=$!
-  # Ctrl+C: фоновый Godot в sh сигнал прерывания не получает — гасим его сами, потом выход снимает замки.
-  trap 'kill "$_pid" 2>/dev/null; exit 130' INT TERM
   ( sleep "$_glim" && kill "$_pid" 2>/dev/null ) 2>/dev/null &
   _dog=$!
+  # Ctrl+C: фоновый Godot в sh сигнал прерывания не получает — гасим его сами и сторожа с его sleep (иначе тот позже
+  # пошлёт kill по старому номеру, а номер может оказаться чужим); выход потом снимает замки.
+  trap 'kill "$_pid" 2>/dev/null; pkill -P "$_dog" 2>/dev/null; kill "$_dog" 2>/dev/null; exit 130' INT TERM
   { wait "$_pid" || _gstatus=$?; } 2>/dev/null
   trap 'exit 130' INT TERM
   pkill -P "$_dog" 2>/dev/null || true; kill "$_dog" 2>/dev/null || true
@@ -101,13 +102,14 @@ guarded() {
   sed -i '' -e "s/${esc}\[[0-9;]*m//g" "$_glog"
   return "$_gstatus"
 }
-# Подсадка: прогон обязан провалиться сам (код не 0 и не 143 — не сторож); иначе — провал проверки.
+# Подсадка: прогон обязан провалиться сам (код не 0 и не 143 — не сторож) и сказать своё «мимо» (строка want в логе):
+# упасть по другой причине — не значит поймать. caught ИМЯ СТРОКА команда…
 caught() {
-  _what="$1"; shift
+  _what="$1"; _want="$2"; shift 2
   _cstatus=0
   guarded 300 "$log_dir/fault-$_what.log" "$@" || _cstatus=$?
-  if [ "$_cstatus" -eq 0 ] || [ "$_cstatus" -eq 143 ]; then
-    echo "подсадка $_what: проверка её не поймала (код $_cstatus) — out/log/fault-$_what.log" >&2
+  if [ "$_cstatus" -eq 0 ] || [ "$_cstatus" -eq 143 ] || ! grep -q "$_want" "$log_dir/fault-$_what.log"; then
+    echo "подсадка $_what: проверка её не поймала (код $_cstatus, «$_want» в логе нет) — out/log/fault-$_what.log" >&2
     exit 1
   fi
 }
@@ -146,11 +148,12 @@ case "${1:-help}" in
     _limit=600; strict sweep "$godot" --headless --path . -- --sweep 24
     grep -h "на 24 картах" "$log_dir/sweep.log"
     for fault in pan zoom; do
-      caught "$fault" "$godot" --headless --path . -- --selftest --fault "$fault"
+      caught "$fault" "самопроверка камеры, мимо" "$godot" --headless --path . -- --selftest --fault "$fault"
     done
-    # Подсадки «окно = ядро»: знак угла, Cx и Cy местами, земля выше, «откуда» за «куда» — самопроверка обязана поймать.
-    for fault in angle transpose height from; do
-      caught "$fault" "$godot" --headless --path . -- --check 5 --fault "$fault"
+    # Подсадки «окно = ядро»: знак угла, Cx и Cy местами, земля выше, «откуда» за «куда», веса B-сплайна, сплайн без
+    # ограничения, нормали шва по шагу 1 м, дым против ветра — самопроверка обязана сказать «окно ≠ ядро».
+    for fault in angle transpose height from bspline unclamped seam upwind; do
+      caught "$fault" "окно ≠ ядро" "$godot" --headless --path . -- --check 5 --fault "$fault"
     done
     # Подсадка dishonest: первое зерно будто без честной карты — окно обязано сказать игроку и открыть карту по другому зерну.
     _limit=300; strict dishonest "$godot" --headless --path . -- --check 30 --fault dishonest
@@ -167,12 +170,12 @@ case "${1:-help}" in
       _limit=120; strict wind "$godot" --path . $small -- --check 60 --wind 90 2
       grep -q "ветер: в шейдерах как задано" "$log_dir/wind.log" \
         || { echo "ветер: проверка в окне не сказала «как задано» — out/log/wind.log" >&2; exit 1; }
-      caught wind "$godot" --path . $small -- --check 60 --wind 90 2 --fault wind
+      caught wind "ветер не дошёл до шейдеров" "$godot" --path . $small -- --check 60 --wind 90 2 --fault wind
     else
       windline="нет экрана — ветер не проверен"
       echo "$windline" >&2
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; подсадки pan, zoom, angle, transpose, height, from пойманы, нечестное зерно заменено" ;;
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate
