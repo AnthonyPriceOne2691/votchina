@@ -11,6 +11,7 @@ extends Node3D
 ##   --bench        замер времени кадра с открытой и закрытой избой (окно во весь экран, без синхронизации), выход
 ##   --frames 300   кадров на замер одного состояния
 ##   --movie 3.8    сценарий короткой записи: лупа наводится на избу и уходит (вместе с --write-movie), секунд
+##   --light        проверка «свет не идёт сквозь закрытое» (производство §16, правило 5) с подсадкой, выход
 
 const LupaCut := preload("res://code/lupa_cut.gd")
 const Clock := preload("res://code/clock.gd")
@@ -82,6 +83,106 @@ func _ready() -> void:
 		_run_bench()
 	elif args.has("movie"):
 		_run_movie(float(args.get("movie", "3.8")))
+	elif args.has("light"):
+		_run_light()
+
+
+## Свет сквозь закрытое (производство §16, правило 5: огонь в избе виден только через проёмы). Ночь, изба под лупой,
+## камера игры режет ближнюю половину. Снимок сверху: земля у дальних стен, от 0,3 до 3 м за крайним брусом,
+## при горящем и погашенном огне. Разница — свет, прошедший сквозь стену, она должна быть нулевой.
+## Подсадка — тот же замер с огнём без тени: свет обязан пройти сквозь стены, проверка обязана сказать «мимо».
+const LIGHT_MAX := 2.0        # светлее не больше чем на 2 из 255 в любой точке
+const LIGHT_STEP := 0.2       # шаг сетки точек на земле, м
+
+
+func _run_light() -> void:
+	scripted = true
+	Clock.frozen = true
+	hud.visible = false
+	_apply(true, true, 14.0)
+	var izba = cuts[0]
+	var top := Camera3D.new()
+	top.fov = 50.0
+	add_child(top)
+	var c: Vector3 = izba.global_position
+	top.global_position = c + Vector3(0.0, 17.0, 0.0)
+	top.look_at(c, Vector3(0.0, 0.0, -1.0))
+	top.current = true
+	await _settle()
+	var pts := _light_points(izba)
+	var res := {}
+	for shadows in [true, false]:
+		izba.interior.call("set_shadows", shadows)
+		var shot := {}
+		for off in [false, true]:
+			izba.interior.set("lamps_off", off)
+			await _settle()
+			await RenderingServer.frame_post_draw
+			var img := get_viewport().get_texture().get_image()
+			img.convert(Image.FORMAT_RGB8)
+			shot[off] = img
+		res["с тенью" if shadows else "подсадка: огонь без тени"] = _light_diff(top, pts, shot[false], shot[true])
+	izba.interior.call("set_shadows", true)
+	var good: bool = res["с тенью"]["в норме"]
+	var fired: bool = not res["подсадка: огонь без тени"]["в норме"]
+	res["итог"] = "в норме" if good and fired else "мимо"
+	res["что"] = "земля у дальних стен открытой избы ночью: с огнём против без огня, от 0,3 до 3 м за брусом"
+	_write(_abs("../out/lupa").path_join("light.json"), {"свет": res})
+	print("свет: с тенью светлее на %.1f из 255 (порог %.1f), подсадка без тени — на %.1f; точек %d; %s" % [
+		res["с тенью"]["светлее_макс"], LIGHT_MAX, res["подсадка: огонь без тени"]["светлее_макс"],
+		res["с тенью"]["точек"], res["итог"]])
+	get_tree().quit(0 if good and fired else 1)
+
+
+## Точки земли у дальней половины избы: за брусом на 0,3–3 м, дальше полуметра от плоскости выреза.
+func _light_points(izba) -> Array:
+	var box: AABB = izba.box
+	var xf: Transform3D = izba.global_transform
+	var inv := xf.affine_inverse()
+	var p := inv * cam.global_position
+	var n := Vector2(p.x, p.z).normalized()
+	var pts: Array = []
+	var x := box.position.x - 3.0
+	while x <= box.end.x + 3.0:
+		var z := box.position.z - 3.0
+		while z <= box.end.z + 3.0:
+			var dx := maxf(maxf(box.position.x - x, x - box.end.x), 0.0)
+			var dz := maxf(maxf(box.position.z - z, z - box.end.z), 0.0)
+			var out := Vector2(dx, dz).length()
+			if out >= 0.3 and out <= 3.0 and n.dot(Vector2(x, z)) < -0.5:
+				pts.append(xf * Vector3(x, 0.0, z))
+			z += LIGHT_STEP
+		x += LIGHT_STEP
+	return pts
+
+
+func _light_diff(top: Camera3D, pts: Array, lit: Image, dark: Image) -> Dictionary:
+	var k := lit.get_width() / get_viewport().get_visible_rect().size.x   # окно в точках, кадр — в пикселях
+	var worst := 0.0
+	var where := Vector3.ZERO
+	var sum := 0.0
+	var seen := 0
+	var over := 0
+	for wp in pts:
+		if top.is_position_behind(wp):
+			continue
+		var s: Vector2 = top.unproject_position(wp) * k
+		var px := Vector2i(int(s.x), int(s.y))
+		if px.x < 0 or px.y < 0 or px.x >= lit.get_width() or px.y >= lit.get_height():
+			continue
+		var a := lit.get_pixelv(px)
+		var b := dark.get_pixelv(px)
+		var d := 255.0 * ((0.2126 * a.r + 0.7152 * a.g + 0.0722 * a.b) - (0.2126 * b.r + 0.7152 * b.g + 0.0722 * b.b))
+		seen += 1
+		sum += maxf(d, 0.0)
+		if d > LIGHT_MAX:
+			over += 1
+		if d > worst:
+			worst = d
+			where = wp
+	return {"точек": seen, "светлее_макс": snappedf(worst, 0.01), "светлее_среднее": snappedf(sum / maxf(seen, 1.0), 0.001),
+		"точек_светлее_порога": over, "худшая_точка": [snappedf(where.x, 0.01), snappedf(where.z, 0.01)],
+		"в норме": seen > 0 and worst <= LIGHT_MAX}
 
 
 func _parse_args() -> Dictionary:

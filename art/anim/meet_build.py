@@ -185,6 +185,8 @@ def probe(clips):
             ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (t - 1.0) / 0.3)))
         if 1.5 < t < 1.62:                                        # стопа уходит в землю
             ps.hips_pos = ps.hips_pos - Vector((0, 0.02, 0))
+        if 1.75 < t < 1.85:                                       # человек висит на 2 см над землёй: опоры нет
+            ps.hips_pos = ps.hips_pos + Vector((0, 0.02, 0))
     P = clips["anm_meet_yield_l"]["poses"]
     P[len(P) // 2].G["LeftLowerArm"] = P[len(P) // 2].G["LeftLowerArm"] @ G.Ry(120.0)   # переворот кости
     last = copy_pose(P[-1])                                       # шов: последний кадр мимо ходьбы на 1 см
@@ -383,8 +385,11 @@ def check_glb(path, clips):
                  sink_max_mm=round(-1000 * float(min(0.0, track[:, :, 1].min())), 2), skirt_poke_vertices_max=int(poke_max),
                  bone_speed_max_deg_s=round(flip, 1), bone_speed_max_bone=flip_bone,
                  legs_gap_min_mm=round(1000 * legs_gap[0], 1), legs_gap_t_s=round(legs_gap[1], 3))
+        low = track[:, :, 1].min(axis=1)              # опора: в каждом кадре хотя бы одна подошва на земле (§16)
+        r.update(support_gap_max_mm=round(1000 * max(0.0, float(low.max())), 2), support_gap_frame=int(np.argmax(low)))
         ok = dict(slide=r["slide_max_mm"] <= SLIDE_MAX_MM, sink=r["sink_max_mm"] <= SINK_MAX_MM, hem=poke_max == 0,
-                  flips=flip <= FLIP_DEG_S, legs_clear=legs_gap[0] * 1000 >= LEGS_GAP_MM)
+                  flips=flip <= FLIP_DEG_S, legs_clear=legs_gap[0] * 1000 >= LEGS_GAP_MM,
+                  support=float(low.max()) <= CONTACT_EPS)
         if load:
             r.update(hand_to_grip_max_mm=round(1000 * hand_err, 2), prop_body_penetration_max_mm=round(1000 * pen_max, 1))
             ok.update(hands=hand_err * 1000 <= HAND_MM, prop_pen=pen_max * 1000 <= PROP_PEN_MAX_MM)

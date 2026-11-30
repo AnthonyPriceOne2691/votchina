@@ -31,6 +31,7 @@ var people: Array[Node3D] = []
 var cut_meshes: Array[MeshInstance3D] = []   # убранство под вырезом (без людей и огня)
 var level := 0.0
 var night := false
+var lamps_off := false   # проверка света (main.gd --light): огонь погашен, всё остальное как было
 var noise := FastNoiseLite.new()
 var _mats := {}
 
@@ -58,6 +59,12 @@ func build(glb_path: String) -> void:
 func set_open(e: float) -> void:
 	level = e
 	visible = e > 0.001
+
+
+## Подсадка проверки света: огонь без тени обязан пройти сквозь стены (main.gd --light).
+func set_shadows(on: bool) -> void:
+	for nm in lamps:
+		(lamps[nm] as OmniLight3D).shadow_enabled = on
 
 
 func place_people(is_night: bool, man: PackedScene, poses: PackedScene) -> void:
@@ -88,7 +95,7 @@ func _process(_delta: float) -> void:
 		var k := 1.0 + 0.12 * noise.get_noise_1d(t * 6.0 + i * 37.0) + 0.06 * noise.get_noise_1d(t * 17.0 + i * 91.0)
 		var lamp: OmniLight3D = lamps[nm]
 		lamp.light_energy = float(cfg["energy"]) * on * level * k
-		lamp.visible = on > 0.0 and level > 0.001
+		lamp.visible = not lamps_off and on > 0.0 and level > 0.001
 		var f: MeshInstance3D = flames[nm]
 		f.visible = on > 0.0
 		(f.material_override as StandardMaterial3D).emission_energy_multiplier = 4.0 * k

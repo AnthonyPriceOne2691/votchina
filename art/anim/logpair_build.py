@@ -143,6 +143,8 @@ def probe(C, meta):
             ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (u - 0.2) / 0.3)))
         if 0.6 < u < 0.7:                                        # стопа в земле
             ps.hips_pos = ps.hips_pos - Vector((0, 0.02, 0))
+        if 0.75 < u < 0.85:                                      # человек висит на 2 см над землёй: опоры нет
+            ps.hips_pos = ps.hips_pos + Vector((0, 0.02, 0))
         if f == N // 3:                                          # переворот кости
             ps.G["LeftLowerArm"] = ps.G["LeftLowerArm"] @ G.Ry(120.0)
     wk = C["walk"]["poses"]
