@@ -682,6 +682,7 @@ def main():
     bpy.context.view_layer.objects.active = arm_ob
     kw = dict(filepath=glb, export_format="GLB", use_selection=True, export_yup=True,
               export_cameras=False, export_lights=False, export_normals=True,
+              export_tangents=True,                 # касательные в GLB — шейдеру тканей техарта (cloth.py, п. 7)
               export_vertex_color="ACTIVE", export_all_vertex_colors=False,
               export_active_vertex_color_when_no_material=True,
               export_materials="EXPORT", export_skins=True, export_influence_nb=4,
