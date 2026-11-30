@@ -18,9 +18,9 @@ internal static class Start
             var def = b.BuildingOrThrow(sb.Building);
             for (int i = 0; i < sb.N; i++)
             {
-                var (x, y) = FindSpot(g, def)
+                var bl = FindSpot(g, home.Id, def)
                     ?? throw new InvalidOperationException($"на поляне старта не нашлось места под «{def.Name}» {def.Size[0]}×{def.Size[1]}");
-                var bl = new MapBuilding { Id = g.NewId(), Settlement = home.Id, Type = def.Id, X = x, Y = y, W = def.Size[0], H = def.Size[1] };
+                g.NewId();
                 bl.Built = true;
                 if (def.Effects.Contains(Effects.Storage)) bl.Stock = new Inventory(g.GoodCount);
                 store ??= bl.Stock is not null ? bl : null;
@@ -61,7 +61,7 @@ internal static class Start
                 g.W.Residents.Add(new Resident
                 {
                     Id = g.NewId(), Settlement = home.Id, Role = rc.Role, House = house?.Id ?? 0,
-                    X = house?.X ?? g.W.Map.StartX, Y = house?.Y ?? g.W.Map.StartY,
+                    X = house?.Entry.X ?? g.W.Map.StartX, Y = house?.Entry.Y ?? g.W.Map.StartY,
                 });
             }
         }
@@ -70,48 +70,30 @@ internal static class Start
     static int Places(Game g, MapBuilding house) => g.B.BuildingOrThrow(house.Type).Places?.Whole32 ?? 0;
 
     /// <summary>
-    /// Место под постройку старта: ближе к середине старта, на годной земле, без деревьев, с клеткой прохода вокруг,
-    /// перед входом суша, все входы достижимы от амбара (14.5). Кандидаты — по порядку (ближе, выше, левее), заливка — только
-    /// для того, кто прошёл дешёвые проверки.
+    /// Место под постройку старта: прямо, без поворота, клетками по сетке — ближе к середине старта (ближе, выше, левее);
+    /// годится по тем же правилам, что команда стройки (14.1, 14.5, 14.9). Кандидаты — по порядку, проверка до первого годного.
     /// </summary>
-    static (int X, int Y)? FindSpot(Game g, Building def)
+    static MapBuilding? FindSpot(Game g, int settlement, Building def)
     {
         var map = g.W.Map;
-        int w = def.Size[0], h = def.Size[1];
+        int w = def.Size[0], h = def.Size[1], cell = g.CellCm;
         int r = g.B.Map.Honest.StartClearingCells.Value.Whole32;
         int cx2 = 2 * map.StartX + 1, cy2 = 2 * map.StartY + 1;
         var cands = new List<(long Key, int X, int Y)>();
         for (int y = map.StartY - r; y <= map.StartY + r; y++)
             for (int x = map.StartX - r; x <= map.StartX + r; x++)
             {
-                if (!Fits(g, map, x, y, w, h)) continue;
+                if (!map.In(x, y) || !map.In(x + w - 1, y + h - 1)) continue;
                 long d2 = MapData.Dist2(2 * x + w, 2 * y + h, cx2, cy2);
                 cands.Add(((d2 * map.Size + y) * map.Size + x, x, y)); // ключ без равных
             }
         cands.Sort((p, q) => p.Key.CompareTo(q.Key));
         foreach (var (_, x, y) in cands)
-            if (Reachable(g, map, x, y, w, h)) return (x, y);
+        {
+            var bl = g.MakeBuilding(g.NewIdPeek(), settlement, def, x * cell + w * cell / 2, y * cell + h * cell / 2, 0);
+            if (g.CheckSite(settlement, def, bl) is null) return bl;
+        }
         return null;
-    }
-
-    static bool Fits(Game g, MapData map, int x, int y, int w, int h)
-    {
-        for (int yy = y; yy < y + h; yy++)
-            for (int xx = x; xx < x + w; xx++)
-                if (!map.In(xx, yy) || !map.BuildableLand(xx, yy) || map.HasTree(xx, yy)) return false;
-        foreach (var o in g.W.Buildings)
-            if (o.Overlaps(x - 1, y - 1, w + 2, h + 2)) return false;
-        var e = new MapBuilding { Id = 0, Settlement = 0, Type = "", X = x, Y = y, W = w, H = h }.Entry;
-        return map.In(e.X, e.Y) && map.Walkable(e.X, e.Y) && !map.HasTree(e.X, e.Y); // перед входом — суша (14.5)
-    }
-
-    static bool Reachable(Game g, MapData map, int x, int y, int w, int h)
-    {
-        var barn = g.W.Buildings.Find(o => o.Stock is not null);
-        if (barn is null) return true;
-        var e = new MapBuilding { Id = 0, Settlement = 0, Type = "", X = x, Y = y, W = w, H = h }.Entry;
-        var seen = Reach.From(map, g.W.Buildings, barn.Entry, (x, y, w, h));
-        return Reach.Has(map, seen, e) && g.W.Buildings.TrueForAll(o => Reach.Has(map, seen, o.Entry));
     }
 }
 

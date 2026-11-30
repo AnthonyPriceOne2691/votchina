@@ -43,4 +43,13 @@ public static class TestWorld
 
     public static Game New(Season season = Season.Summer, ulong seed = 1) =>
         Game.New(B, new Settings(seed, 32, season), Map());
+
+    /// <summary>Команда стройки по клеткам: постройка без поворота, левый верхний угол — клетка (x, y); середина — в см.</summary>
+    public static string Build(string type, int x, int y, int angle = 0)
+    {
+        var def = B.BuildingOrThrow(type);
+        int cell = 300;
+        string a = angle == 0 ? "" : $" {angle}";
+        return $"build {type} {x * cell + def.Size[0] * cell / 2} {y * cell + def.Size[1] * cell / 2}{a}";
+    }
 }

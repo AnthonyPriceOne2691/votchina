@@ -69,7 +69,9 @@ public static class MapTests
                 var (map, report) = MapGen.Generate(Data, seed, size, North);
                 var h = Honesty.Check(map, Data);
                 maps++;
-                if (!h.Ok) misses.Add($"карта {size}, зерно {seed}: {h.Misses} (попыток {report.Attempts})");
+                // повторы прячут поломки починки: честна с первой попытки, и отчёт это знает
+                if (!h.Ok || report.Attempts != 1 || !report.Honest)
+                    misses.Add($"карта {size}, зерно {seed}: {h.Misses} (попыток {report.Attempts}, честна по отчёту: {report.Honest})");
             }
         Assert.Equal(150, maps, "карт проверено");
         Assert.True(misses.Count == 0, "нечестные карты: " + string.Join("; ", misses));
