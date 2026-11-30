@@ -46,6 +46,8 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 
 # сруб и навес для облика построек — проверка числами (после правки vsrub.py)
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/srub_check.py
+# проба плотности изб (после главной команды избы): превью art/previews/density_probe.png и числа
+blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/density_probe.py -- --izba art/out --out art/out/density --previews art/previews
 # облик построек — варианты и превью для страницы art/previews/buildings/index.html (лист фактуры — после избы)
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/buildings.py -- --only barn
 
@@ -82,6 +84,7 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 | art/blender/buildings.py | облик построек: три варианта на постройку из файлов bld_<id>.py → два кадра на вариант в art/previews/buildings/, числа в art/out/buildings/<id>.json, строки страницы в art/previews/buildings/data/<id>.js. Проверки «мимо»: рёбра, объём дерева, выход за участок, вес кадра |
 | art/blender/bld_barn.py | амбар по разведке 7 — 01: клеть на лагах (дрань, шегла, вымостка), двойня (две клети и каркасные сени под одной кровлей), амбары на стульях с рундуками |
 | art/blender/vprops.py | предметы у входа: кули с зерном, кучка кулей на рогоже, кадь с зерном, рогожа |
+| art/blender/density_probe.py | проба плотности (вопрос 12): 3×3 избы с зазором 3; 4,5 и 6 м камерой игры — по маскам Workbench доля видимой земли в зазорах и видимых крылец; превью art/previews/density_probe.png, числа art/out/density/density_probe.json |
 | art/blender/vsrub.py | сруб общего вида — изба, обобщённая на прямоугольный план: венцы «в обло», проёмы списком, фронтоны со стёсом, слеги, тёс, охлупень; без кровли — для подклета и пристроек; `lift` — на «стульях» (толстые вкопанные чурбаки под углами и стенами), `poval` — повал верхних венцов; `canopy()` — навес на столбах, односкатный или двускатный, прогоны вдоль, тёс вдоль ската; `gable_roof()` — общая кровля (тёс или дрань рядами), `dvoinya()` — две клети и каркасные сени, `porch()` — крыльцо или рундук со ступенями-колодами, `shegla()`, `vymostka()`; свес и выпуски с двух концов разные, проём без двери, поворот и сдвиг постройки |
 | art/blender/srub_check.py | проверка vsrub.py числами за секунды: 10 образцов (срубы, на стульях, с повалом, навесы) — рёбра, объём против оценки, повтор, просвет под прогоном ≥ 1,80 м, отпечатки против REF, подсадка |
 | art/previews/buildings/index.html | страница выбора облика построек: три варианта рядом, выбор и заметка в браузере, «Скопировать выбор»; без сети. Данные — buildings.js рядом |
