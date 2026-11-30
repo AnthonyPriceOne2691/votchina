@@ -22,9 +22,13 @@ public sealed partial class Game
         var c = B.Buildings.Construction;
         var shape = new Footprint(cx, cy, angle, def.Size[0], def.Size[1]);
         int[] cells = shape.Cells(W.Map, CellCm);
+        int[] support = shape.Touched(W.Map, CellCm);
         int door = def.DoorOffset is { } off ? (off * 100L).Whole32 : 0;
         var entry = shape.Entry(CellCm, door, Cm(c.DoorAhead), Cm(c.DoorStep), cells, W.Map.Size);
-        return new MapBuilding { Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Entry = entry };
+        return new MapBuilding
+        {
+            Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Support = support, BaseCm = W.Map.MidCm(support), Entry = entry,
+        };
     }
 
     /// <summary>
@@ -62,21 +66,23 @@ public sealed partial class Game
         return null;
     }
 
+    /// <summary>
+    /// Клетки под постройкой: правило места (вид земли и перепад — <see cref="BuildGround"/>, как у честности карты) и дерево —
+    /// по всем клеткам опоры, которых след касается (физика: всё стоит на опоре); занято — по занятым клеткам; зазор.
+    /// </summary>
     Outcome? CheckCells(MapBuilding nb)
     {
         var map = W.Map;
-        int lo = int.MaxValue, hi = int.MinValue;
-        foreach (int i in nb.Cells)
+        foreach (int i in nb.Support)
         {
             int x = i % map.Size, y = i / map.Size;
             var land = map.LandAt(x, y);
             if (!map.BuildableLand(x, y)) return Outcome.No(LandCode(land), $"клетка ({x}, {y}): {LandRu(land)} — здесь не строят");
             if (map.HasTree(x, y)) return Outcome.No("tree", $"клетка ({x}, {y}): дерево — место сначала расчистят лесорубы (14.1)");
-            foreach (var o in W.Buildings)
-                if (o.Covers(i)) return Outcome.No("occupied", $"клетка ({x}, {y}) занята: «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
-            lo = Math.Min(lo, map.Height[i]);
-            hi = Math.Max(hi, map.Height[i]);
         }
+        foreach (int i in nb.Cells)
+            foreach (var o in W.Buildings)
+                if (o.Covers(i)) return Outcome.No("occupied", $"клетка ({i % map.Size}, {i / map.Size}) занята: «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
         var m = Margins;
         foreach (var o in W.Buildings)
             if (Footprint.Overlap(nb.Shape, o.Shape, CellCm, m))
@@ -84,8 +90,22 @@ public sealed partial class Game
                     ? $"до «{B.BuildingOrThrow(o.Type).Name}» №{o.Id} меньше {M(2 * m.Side)} м от стены до стены (14.9)"
                     : $"тесно с «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: у каждой постройки своя полоса — {M(m.Front)} м перед дверью "
                         + $"и {M(m.Side)} м с боков и сзади, а тут полосы заходят друг на друга (14.9)");
-        if (hi - lo > Cm(B.Buildings.Construction.SlopeMax))
-            return Outcome.No("slope", $"перепад высот под постройкой {Ru.Num((decimal)(hi - lo) / 100)} м, можно не больше {B.Buildings.Construction.SlopeMax.Value} (14.9)");
+        int spread = map.SpreadCm(nb.Support); // правило места одно с честностью карты (BuildGround); Cm — то же, что SlopeCm
+        if (spread > Cm(B.Buildings.Construction.SlopeMax))
+            return Outcome.No("slope", $"перепад высот под постройкой {Ru.Num((decimal)spread / 100)} м, можно не больше {B.Buildings.Construction.SlopeMax.Value} (14.9)");
+        return CheckLevel(nb, spread);
+    }
+
+    /// <summary>
+    /// Срезать и подсыпать под постройкой не больше level_max (14.9): основание — середина высшей и низшей земли, так что
+    /// срезают и подсыпают поровну, по половине перепада. Нет поля — правила нет, есть только slope_max.
+    /// </summary>
+    Outcome? CheckLevel(MapBuilding nb, int spread)
+    {
+        if (B.Buildings.Construction.LevelMax is not { } level) return null;
+        int cut = spread - spread / 2; // выше основания — срезать (основание — середина, вниз до сантиметра)
+        if (cut > Cm(level))
+            return Outcome.No("level", $"под постройкой срезать и подсыпать по {Ru.Num((decimal)cut / 100)} м, можно не больше {level.Value} (14.9)");
         return null;
     }
 

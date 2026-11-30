@@ -54,6 +54,7 @@ sys.dont_write_bytecode = True       # не писать __pycache__ в art/blen
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vgeo as g  # noqa: E402
 import vpiles  # noqa: E402
+import vroof  # noqa: E402
 import woodtex as wt  # noqa: E402
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
@@ -553,9 +554,24 @@ def build_izba(A, seed, mat, name):
                 offset_m=round(dcx * -dside, 3), width_m=A.door_w,
                 rule="середина двери на пороге, оси Godot; offset_m — вдоль передней стены, плюс — вправо, если "
                      "смотреть на дверь снаружи")
+    # Тело постройки для дыма (vroof; слово владельца 30.11 по кадрам дыма: «Главное избежать дефекта, где дым идет
+    # через крышу»): грани низа кровли — по доскам кровли самой сетки, сруб — по брёвнам стен; в json — поля roof
+    # и walls (оси Godot). Комок не входит ни в кровлю, ни в сруб: из окна дым идёт по стене, под стрехой и встаёт
+    # только за её краем (визуальный стиль §12).
+    inv = {i: pid for pid, i in final.items()}
+    by_piece = {}
+    for k in keys:
+        for i, v in zip(S[k].mb.P, S[k].mb.V):
+            by_piece.setdefault(i, []).append(v)
+    body = vroof.Body(
+        vroof.faces_from_pieces([dict(pts=pts, what=pieces[inv[i]]["kind"]) for i, pts in by_piece.items()]),
+        vroof.boxes_from_logs([pts for i, pts in by_piece.items()
+                               if pieces[inv[i]]["key"] in walls_k and pieces[inv[i]]["kind"] == "бревно"]))
+    roof_doc, walls_doc = vroof.to_json(body, max(v.z for k in keys if k != "mark" for v in S[k].mb.V))
     # Источники дыма (клиент 30.11: комки дыма пачкой; вид комка — шейдер техарта). Изба курная, топят по-чёрному
     # (слово владельца 30.11): дым выходит через волоковые окна и верхнюю треть открытой двери. Середина — в осях
-    # Godot; normal — наружу из стены (дым сначала прижат к стене). Дымник — только если включён ключом --smoke on.
+    # Godot; normal — наружу из стены (дым сначала прижат к стене). Середина — снаружи наружной плоскости стены на
+    # радиус молодого комка и 3 см (vroof.R_OUT): комок рождается целиком снаружи. Дымник — только с --smoke on.
     smoke = []
     if "smoke" in S and S["smoke"].mb.V:
         sv = S["smoke"].mb.V
@@ -567,15 +583,14 @@ def build_izba(A, seed, mat, name):
         wv = S["window"].mb.V[h0:h1]
         wx, wy, wz = (sum(v[i] for v in wv) / len(wv) for i in range(3))
         nx, ny = (1.0 if wx > 0 else -1.0, 0.0) if abs(wx) > abs(wy) else (0.0, 1.0 if wy > 0 else -1.0)
-        out = 0.10 + r + 0.05                              # проём утоплен на 0,10 от оси бревна: точка — снаружи стены
-        smoke.append(dict(center=[round(wx + out * nx, 3), round(wz, 3), round(-(wy + out * ny), 3)], kind=kind,
-                          normal=[nx, 0.0, -ny]))
-    dz = max(v.z for v in dv)                              # дверь: верхняя треть проёма, у наружной плоскости
-    smoke.append(dict(center=[round(dcx, 3), round(dz - 0.25, 3), round(-(dcy + 0.20 * dside), 3)], kind="дверь",
-                      normal=[0.0, 0.0, -dside]))
+        c = vroof.source_point(body, (wx, wy, wz), (nx, ny))
+        smoke.append(dict(center=[round(c.x, 3), round(c.z, 3), round(-c.y, 3)], kind=kind, normal=[nx, 0.0, -ny]))
+    dz = max(v.z for v in dv)                              # дверь: верхняя треть проёма, снаружи стены
+    c = vroof.source_point(body, (dcx, dcy, dz - 0.25), (0.0, dside))
+    smoke.append(dict(center=[round(c.x, 3), round(c.z, 3), round(-c.y, 3)], kind="дверь", normal=[0.0, 0.0, -dside]))
     doc = dict(
         model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof, piles=piles, door=door,
-        smoke=smoke,
+        smoke=smoke, roof=roof_doc, walls=walls_doc,
         params=dict(height=A.height, courses=n, door_courses=A.door_courses, wall_top_m=round(z_top, 3),
                     rule="height — стена до верха верхнего венца, м; wall_top_m — верх верхнего бревна от основания; "
                          "для лупы окна (вырез выше верха стен) и убранства аниматора"),

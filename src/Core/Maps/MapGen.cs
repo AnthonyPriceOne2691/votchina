@@ -21,7 +21,8 @@ public sealed class DishonestMapException(MapReport report, string message) : Ex
 /// <summary>
 /// Генератор карты от старта по зерну (механика §3; разведка 04, приложение Г): старт у середины, русло через карту,
 /// озёра, рельеф с холмом под детинец, виды земли правилами, лес и предметы. Потом — честность (3.5) и починка (3.4);
-/// мало места под город — та же попытка просторнее; не помогло — новая попытка с зерном из ключа (зерно, номер попытки),
+/// мало места под город — попытка заново с тем же зерном, просторнее: поток случайных чисел один, поэтому выходит уже
+/// другая карта, а не прежняя с отодвинутой рекой; не помогло — новая попытка с зерном из ключа (зерно, номер попытки),
 /// не больше <see cref="MaxAttempts"/>. Одно (зерно, размер, край, таблицы) — побайтно одна карта.
 /// </summary>
 public static class MapGen
@@ -58,8 +59,9 @@ public static class MapGen
 
     /// <summary>
     /// Одна попытка: карта, починка, честность. Мало места под город (3.5; строка есть, только когда в map.json есть
-    /// honest.build_cells) — та же попытка заново и просторнее (<see cref="MapBuilder"/>, roomy): русло в 9 клетках от старта,
-    /// озёра и болото — не в круге честности на стороне старта, холм — дальше по реке, если влезет. Зерно то же.
+    /// honest.build_cells) — попытка заново и просторнее (<see cref="MapBuilder"/>, roomy): русло в 9–9,5 клетках от старта,
+    /// озёра и болото — не в круге честности на стороне старта, холм — сразу за кругом, если влезет. Зерно то же, но поток
+    /// случайных чисел один на всё: с первого же иначе брошенного числа это другая карта, а не прежняя с отодвинутой рекой.
     /// </summary>
     static (MapData Map, List<string> Notes, HonestyReport Honesty) Attempt(BalanceData b, Region reg, ulong seed, int size)
     {
@@ -69,7 +71,7 @@ public static class MapGen
         if (honesty.Lines.FirstOrDefault(l => l.What == Honesty.Town) is not { Ok: false } town) return (builder.Map, notes, honesty);
         var roomy = new MapBuilder(b, reg, seed, size, roomy: true);
         var again = roomy.Build();
-        again.Insert(0, $"место под город: {town.Have} из {town.Need} — карта заново, просторнее: русло в 9 клетках от старта, "
+        again.Insert(0, $"место под город: {town.Have} из {town.Need} — карта заново, просторнее: русло в 9–9,5 клетках от старта, "
             + "озёра и болото — за кругом честности");
         return (roomy.Map, again, Honesty.Check(roomy.Map, b));
     }
@@ -101,7 +103,10 @@ internal sealed partial class MapBuilder
     const int LakeMax16 = 96;
     const int LakeFromStart = 12;    // озеро не ближе к старту, клетки
     const int LakeGap = 15;          // от озера до другой воды — 3 клетки (5 на клетку)
-    const int RoomyBank16 = 144;     // просторно (место под город): ближний берег — 9 клеток, изгибы не ближе (правило 6–10)
+    // просторно (место под город): ближний берег — 9…9,5 клетки тем же броском, изгибы не ближе 9. Шире нельзя: ближняя клетка
+    // русла и так бывает в 10 клетках, а правило — 6–10
+    const int RoomyBank16 = 144;
+    const int RoomyBankMax16 = 152;
 
     // 16 направлений через 22,5°: косинус и синус ×1024.
     static ReadOnlySpan<int> DirCos => [1024, 946, 724, 392, 0, -392, -724, -946, -1024, -946, -724, -392, 0, 392, 724, 946];
@@ -113,7 +118,7 @@ internal sealed partial class MapBuilder
     readonly ulong key;
     readonly int n;
     readonly int clearCells;
-    /// <summary>Просторно (место под город, 3.5): русло в RoomyBank16; озёра и болото — не на стороне старта в круге room2; холм дальше.</summary>
+    /// <summary>Просторно (место под город, 3.5): русло в RoomyBank16…RoomyBankMax16; озёра и болото — не на стороне старта в круге room2; холм за кругом.</summary>
     readonly bool roomy;
     readonly int room2;
     readonly List<string> notes = [];
@@ -198,7 +203,8 @@ internal sealed partial class MapBuilder
         var bendShort = Noise.Curve(rng, steps, 4 * MeanderShort);
         var widthWave = Noise.Curve(rng, steps, 4 * WidthWave);
         int bank16 = rng.Range(BankMin16, BankMax16);
-        if (roomy) bank16 = RoomyBank16;   // бросок остаётся: дальше по зерну всё то же
+        // просторно — тот же бросок, пересчитанный в RoomyBank16…RoomyBankMax16: разброс по зерну есть, чисел брошено столько же
+        if (roomy) bank16 = RoomyBank16 + (bank16 - BankMin16) * (RoomyBankMax16 - RoomyBank16) / (BankMax16 - BankMin16);
         int amp16 = 16 * Math.Min(MeanderCells, n / 6);
         offset16 = new int[steps];
         half16 = new int[steps];

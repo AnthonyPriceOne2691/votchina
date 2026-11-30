@@ -127,7 +127,7 @@ internal static partial class SaveIO
         Settlements = [.. g.W.Settlements.Select(s => new SettlementDto { Id = s.Id, Kuna = s.Kuna })],
         Buildings = [.. g.W.Buildings.Select(x => new BuildingDto
         {
-            Id = x.Id, Settlement = x.Settlement, Type = x.Type, Cx = x.Cx, Cy = x.Cy, Angle = x.Angle, Built = x.Built,
+            Id = x.Id, Settlement = x.Settlement, Type = x.Type, Cx = x.Cx, Cy = x.Cy, Angle = x.Angle, Built = x.Built, Base = x.BaseCm,
             Stock = x.Stock is { } inv ? StockToDto(g, inv) : null,
         })],
         Residents = [.. g.W.Residents.Select(r => new ResidentDto

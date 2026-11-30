@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using Votchina.Core;
 using Votchina.Core.Balance;
 using Votchina.Core.Maps;
@@ -40,6 +42,53 @@ public static class MapTests
             if (x.Id != y.Id || x.River != y.River || x.Cells != y.Cells || x.Fish != y.Fish) return $"водоём {x.Id}";
         }
         return "";
+    }
+
+    /// <summary>Отпечаток карты: SHA-256 по старту, всем слоям и водоёмам, первые 16 знаков.</summary>
+    internal static string Hash(MapData m)
+    {
+        var bytes = new List<byte>();
+        bytes.AddRange(BitConverter.GetBytes(m.StartX));
+        bytes.AddRange(BitConverter.GetBytes(m.StartY));
+        foreach (short h in m.Height) bytes.AddRange(BitConverter.GetBytes(h));
+        bytes.AddRange(m.LandLayer);
+        foreach (short f in m.Fertility) bytes.AddRange(BitConverter.GetBytes(f));
+        bytes.AddRange(m.TreeLayer);
+        bytes.AddRange(m.Growth);
+        bytes.AddRange(m.ItemLayer);
+        bytes.AddRange(m.WaterLayer);
+        foreach (var w in m.Waters) bytes.AddRange(Encoding.UTF8.GetBytes($"{w.Id},{w.River},{w.Cells},{w.Fish.Raw};"));
+        return Convert.ToHexString(SHA256.HashData(bytes.ToArray()))[..16];
+    }
+
+    [Test("3.4")]
+    public static void Maps_without_the_optional_fields_match_the_reference()
+    {
+        // Эталон 30.11: без необязательных полей честности (honest.build_cells, honest.farm_plots) карты побайтно прежние.
+        // Ловит и правку генератора, которую не видят другие тесты (порча NearAlong + 1 меняла 798 карт из 1200 при зелёных
+        // тестах). Таблицы карты и края — замороженные копии 30.11 (Fixtures/reference-*.json): числа геймдизайнера эталон
+        // не роняют, его роняет только код генератора. Эталон меняется только намеренно — правкой генератора, с записью
+        // в журнал баланса: что поменялось и на скольких картах. Сменён 30.11: холм отошёл от воды на 5 клеток и берег без
+        // обрывов (суша у воды не выше 1,3 м) — разошлись все 1200 карт (зёрна 1–400 × 64/96/128).
+        var r = BalanceLoader.Load(n => n is "map" or "regions"
+            ? File.ReadAllText(Path.Combine(Repo.Root, "tests", "Tests", "Fixtures", $"reference-{n}.json"))
+            : Repo.ReadBalance(n));
+        Assert.True(r.Ok, "замороженные таблицы эталона грузятся: " + string.Join("; ", r.Errors));
+        var b = r.Data!;
+        Assert.True(b.Map.Honest.BuildCells is null && b.Map.Honest.FarmPlots is null, "в таблицах эталона необязательных полей нет");
+        (int Size, ulong Seed, string Hash)[] reference =
+        [
+            (64, 1, "5632A037CA20E044"), (64, 2, "230314BBC6460A30"),
+            (96, 1, "5B3495FA6BE4E8BF"), (96, 2, "C045881E66A01890"),
+            (128, 1, "C444CA3F83543DE1"), (128, 2, "2DBB530F4D52DFA7"),
+        ];
+        var wrong = new List<string>();
+        foreach (var (size, seed, hash) in reference)
+        {
+            string got = Hash(MapGen.Generate(b, seed, size, North).Map);
+            if (got != hash) wrong.Add($"карта {size}, зерно {seed}: эталон {hash}, вышло {got}");
+        }
+        Assert.True(wrong.Count == 0, "карты разошлись с эталоном: " + string.Join("; ", wrong));
     }
 
     [Test("3.4")]
@@ -258,6 +307,34 @@ public static class MapTests
     }
 
     [Test("3.3")]
+    public static void Land_by_the_water_stands_at_most_1_3_m_above_it()
+    {
+        // берег без обрывов (находка окна 30.11: у холма — до 11,7 м прямо у воды): суша рядом с водой (8 соседей) не выше
+        // 30 см над водой и ещё метра — как обрыв между клетками суши. На холме тоже: его склон к воде сходит на суше
+        const int Bank = 130;
+        var high = new List<string>();
+        foreach (int size in Sizes(Data))
+            for (ulong seed = 1; seed <= 100; seed++)
+            {
+                var m = Make(seed, size);
+                int top = 0;
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                        if (m.LandAt(x, y) != Land.Water && NextToWater(m, x, y)) top = Math.Max(top, m.HeightAt(x, y));
+                if (top > Bank) high.Add($"карта {size}, зерно {seed}: {top} см");
+            }
+        Assert.True(high.Count == 0, $"суша у воды выше {Bank} см на {high.Count} картах из 300: " + string.Join("; ", high.Take(10)));
+    }
+
+    static bool NextToWater(MapData m, int x, int y)
+    {
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+                if (m.In(x + dx, y + dy) && m.LandAt(x + dx, y + dy) == Land.Water) return true;
+        return false;
+    }
+
+    [Test("3.3")]
     public static void River_crosses_the_map_and_passes_near_the_start()
     {
         foreach (int size in Sizes(Data))
@@ -433,7 +510,7 @@ public static class MapTests
         var m = HonestMap();
         long lo = Data.Map.Land.Fertility.LoValue.Raw;
         InRadius(m, i => { if (m.LandLayer[i] == (byte)Land.Arable) m.Fertility[i] = (short)lo; });
-        ExpectMiss(m, Honesty.Farm);
+        ExpectMiss(m, Honesty.FarmLine(Data));
     }
 
     [Probe("карта: честность")]

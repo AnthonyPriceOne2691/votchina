@@ -48,7 +48,7 @@ public static class DocTables
         [typeof(TradeLevel)] = (["Building", "VisitDays", "Toll", "Sells", "Stage", "St", "Note"], ["Ref"]),
         // таблица сытности: вид товара у еды всегда «еда»; ноша и единица — логистика, им место в своей таблице;
         // признак голодной еды показывает столбец «вид еды»
-        [typeof(Good)] = (["Name", "Nutrition", "FoodKind", "Stage", "St", "Note"], ["Id", "Kind", "Unit", "Carry", "Equipment", "Famine", "Ref"]),
+        [typeof(Good)] = (["Name", "Nutrition", "FoodKind", "Stage", "St", "Note"], ["Id", "Kind", "Unit", "Carry", "Length", "Equipment", "Famine", "Ref"]),
     };
 
     /// <summary>Что есть в данных таблицы, а таблица не показывает: путь и вид. Пусто — показано всё.</summary>

@@ -60,6 +60,7 @@ internal static partial class SaveIO
         if (bl.Cells.Length == 0) throw new SaveException($"постройка №{x.Id}: середина ({x.Cx}, {x.Cy}) см — вне карты");
         if (!bl.Shape.InsideMap(g.CellCm, g.W.Map.Size * g.CellCm, default, 0))
             throw new SaveException($"постройка №{x.Id}: стены выходят за край карты");
+        if (x.Base != bl.BaseCm) throw new SaveException($"постройка №{x.Id}: основание {x.Base} см, а самая высокая земля под следом — {bl.BaseCm} см");
         bl.Built = x.Built;
         if (x.Stock is { } stock)
         {

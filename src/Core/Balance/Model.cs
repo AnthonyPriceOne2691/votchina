@@ -328,6 +328,9 @@ public sealed class Good
     public required string Unit { get; init; }
     /// <summary>Сколько единиц в одной ноше носильщика.</summary>
     public required Fx Carry { get; init; }
+    /// <summary>Длина ноши, м — только у длинных (бревно, тёс): пара носильщиков (13.6), анимация, проверка стенда «длинная ноша».</summary>
+    [Whole(100)]
+    public Fx? Length { get; init; }
     public Fx? Nutrition { get; init; }
     /// <summary>Вид еды для разнообразия: четыре овоща — один вид «овощи».</summary>
     public string? FoodKind { get; init; }
@@ -389,6 +392,12 @@ public sealed class ConstructionSection : Section
     /// <summary>14.9 Полоса с боков и сзади, метров; нет — половина <see cref="Gap"/>. Нет ни её, ни gap — ошибка загрузки.</summary>
     [Whole(100)]
     public P? SideMargin { get; init; }
+    /// <summary>14.9 Срезать и подсыпать под постройкой не больше, м: основание — середина высшей и низшей земли; нет поля — только slope_max.</summary>
+    [Whole(100)]
+    public P? LevelMax { get; init; }
+    /// <summary>У каждого конца длинной ноши — на работу и проход, метров (физика: проход впускает тело с ношей; §12).</summary>
+    [Whole(100)]
+    public P? WorkRoom { get; init; }
     /// <summary>14.9 Перепад высот по занятым клеткам не больше, метров.</summary>
     [Whole(100)]
     public required P SlopeMax { get; init; }

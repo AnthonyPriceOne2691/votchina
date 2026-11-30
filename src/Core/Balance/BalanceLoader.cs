@@ -116,11 +116,20 @@ public static class BalanceLoader
             Money = money!, Threats = threats!, Regions = regions!,
         };
         CheckBuildings(data, errors);
+        CheckHonest(data, errors);
         LoadChecks.Whole(data, errors);
         if (errors.Count > 0) return new(null, errors);
         data.Entries = EntryIndex.Build(data);
         data.Fingerprint = Fingerprint(n => texts.TryGetValue(n, out var t) ? t : "");
         return new(data, errors);
+    }
+
+    /// <summary>Пашня в честности карты (3.5): места под клин (farm_plots) или, пока их нет, клетки пашни (farm_cells) — хоть одно.</summary>
+    static void CheckHonest(BalanceData data, List<LoadError> errors)
+    {
+        var h = data.Map.Honest;
+        if (h.FarmPlots is null && h.FarmCells is null)
+            errors.Add(new("map.json", "map.honest.farm_plots", null, "нет ни farm_plots (места под клин), ни farm_cells (клетки пашни) — честности нечем мерить пашню"));
     }
 
     /// <summary>

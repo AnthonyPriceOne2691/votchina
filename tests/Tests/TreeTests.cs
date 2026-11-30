@@ -160,7 +160,8 @@ public static class TreeTests
         New(Patched(a => { Bld(a, "carpentry")["place"] = place; Bld(a, "carpentry")["radius"] = radius; }), map);
 
     /// <summary>Плотницкая 2×2 по клеткам: левый верхний угол — клетка (x, y), середина — на углу клеток (x + 1, y + 1).</summary>
-    static string Carpentry(int x, int y) => $"build carpentry {x * 300 + 300} {y * 300 + 300}";
+    /// <summary>Плотницкий двор без поворота, левый верхний угол — клетка (x, y); размер — из таблиц (3×2: заявка «размеры по физике»).</summary>
+    static string Carpentry(int x, int y) => TestWorld.Build("carpentry", x, y);
 
     [Test("дерево построек: места")]
     public static void New_places_bog_stone_clay_and_not_ready()
@@ -174,9 +175,9 @@ public static class TreeTests
         Assert.Equal("not_near_stone", stone.Submit(Carpentry(12, 4)).Code, "камня в радиусе нет");
 
         var m = TestWorld.Map();
-        m.ItemLayer[m.Index(14, 4)] = (byte)Item.Clay;
+        m.ItemLayer[m.Index(15, 4)] = (byte)Item.Clay;
         var clay = WithPlace(Building.PlaceClay, m);
-        Assert.True(clay.Submit(Carpentry(12, 4)).Ok, "у глины: глина в (14, 4)");
+        Assert.True(clay.Submit(Carpentry(12, 4)).Ok, "у глины: глина в (15, 4), за восточной стеной");
         Assert.Equal("not_near_clay", clay.Submit(Carpentry(12, 25)).Code, "глины в радиусе нет");
 
         Assert.Equal("place_not_ready", WithPlace(Building.PlaceShore).Submit(Carpentry(12, 4)).Code, "пристань — правило этапа 4, пока честный отказ");
@@ -186,8 +187,8 @@ public static class TreeTests
     [Test("дерево построек: места")]
     public static void Bog_counts_only_a_shared_side()
     {
-        // плотницкая на (12–13, 4–5); одна клетка болота рядом — радиус 10 ей не помогает: правило «граничит стороной»
-        foreach (var (x, y, ok, why) in new[] { (14, 4, true, "стороной"), (14, 3, false, "только углом"), (15, 4, false, "через клетку") })
+        // плотницкая на (12–14, 4–5); одна клетка болота рядом — радиус 10 ей не помогает: правило «граничит стороной»
+        foreach (var (x, y, ok, why) in new[] { (15, 4, true, "стороной"), (15, 3, false, "только углом"), (16, 4, false, "через клетку") })
         {
             var m = TestWorld.Map();
             m.LandLayer[m.Index(x, y)] = (byte)Land.Bog;
@@ -200,7 +201,8 @@ public static class TreeTests
     [Test("дерево построек: места")]
     public static void Clay_and_stone_count_within_the_work_radius()
     {
-        // середина плотницкой — (3900, 1500) см; середина клетки (17, 4) — (5250, 1350): до неё около 4,5 клетки
+        // плотницкая 3×2 на (12–14, 4–5), середина — (4050, 1500) см; середина клетки (17, 4) — (5250, 1350): до неё 1209 см,
+        // чуть больше 4 клеток
         foreach (var (place, item, code) in new[] { (Building.PlaceClay, Item.Clay, "not_near_clay"), (Building.PlaceStone, Item.StoneDeposit, "not_near_stone") })
         {
             foreach (var (radius, ok) in new[] { (10, true), (5, true), (4, false), (3, false) })
@@ -208,8 +210,8 @@ public static class TreeTests
                 var m = TestWorld.Map();
                 m.ItemLayer[m.Index(17, 4)] = (byte)item; // на лугу: генератор кладёт «камень для ломки» и на склоны холмов
                 var r = WithPlace(place, m, radius).Submit(Carpentry(12, 4));
-                if (ok) Assert.True(r.Ok, $"«{place}», радиус {radius}: {item} в 4,5 клетки — можно; {r.Text}");
-                else Assert.Equal(code, r.Code, $"«{place}», радиус {radius}: {item} в 4,5 клетки — далеко");
+                if (ok) Assert.True(r.Ok, $"«{place}», радиус {radius}: {item} в 4 клетках с лишком — можно; {r.Text}");
+                else Assert.Equal(code, r.Code, $"«{place}», радиус {radius}: {item} в 4 клетках с лишком — далеко");
             }
         }
     }
