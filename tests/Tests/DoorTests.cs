@@ -307,7 +307,7 @@ public static class DoorTests
         var both = Load(c => c["side_margin"] = Metres("с боков", 1.25), null);
         Assert.False(both.Ok, "и gap, и side_margin — таблицы не грузятся: gap молча не в счёт был бы тихим выходом");
         Assert.True(both.Errors.Any(e => e.Path == "construction.gap" && e.Text.Contains("убери", StringComparison.Ordinal)), "ошибка на gap: " + string.Join("; ", both.Errors.Select(e => e.Text)));
-        foreach (var (door, says) in new[] { (3.0, "на стене"), (-3.0, "на стене"), (0.905, "сантиметрах") })
+        foreach (var (door, says) in new[] { (3.0, "на стене"), (-3.0, "на стене"), (0.905, "сантиметров") })
         {
             var r = Load(_ => { }, door);
             var err = r.Errors.FirstOrDefault(e => e.Path == "buildings.house.door_offset");

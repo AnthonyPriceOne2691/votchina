@@ -16,7 +16,9 @@ public sealed class TimeFile
 public sealed class ClockSection : Section
 {
     public required P TickSeconds { get; init; }
+    [Whole]
     public required P HourTicks { get; init; }
+    [Whole]
     public required P DayHours { get; init; }
     public required P DayMinutes { get; init; }
     public required P NeedsPeriodHours { get; init; }
@@ -370,18 +372,25 @@ public sealed class ConstructionSection : Section
     public required P RoadPavedPlanks { get; init; }
     public required P DemolishReturn { get; init; }
     /// <summary>«У леса»: деревьев в радиусе работы постройки не меньше (заявка «край и карта», 29.11).</summary>
+    [Whole]
     public required P ForestPlaceTrees { get; init; }
     /// <summary>14.5 Точка входа — столько метров перед дверью (серединой передней стороны, если дверь не сдвинута, — <see cref="Building.DoorOffset"/>).</summary>
+    [Whole(100)]
     public required P DoorAhead { get; init; }
     /// <summary>14.5 Клетку входа заняла сама постройка — точку ещё на столько метров дальше.</summary>
+    [Whole(100)]
     public required P DoorStep { get; init; }
     /// <summary>14.9 Прежний зазор: от стены до стены и до края карты не меньше, метров, — полоса gap / 2 со всех сторон. Не нужен, если есть <see cref="SideMargin"/>.</summary>
+    [Whole(100)]
     public P? Gap { get; init; }
     /// <summary>14.9 Полоса перед дверью, метров; нет — как с боков (заявка «сдвиг двери», 30.11).</summary>
+    [Whole(100)]
     public P? FrontMargin { get; init; }
     /// <summary>14.9 Полоса с боков и сзади, метров; нет — половина <see cref="Gap"/>. Нет ни её, ни gap — ошибка загрузки.</summary>
+    [Whole(100)]
     public P? SideMargin { get; init; }
     /// <summary>14.9 Перепад высот по занятым клеткам не больше, метров.</summary>
+    [Whole(100)]
     public required P SlopeMax { get; init; }
 }
 
@@ -403,6 +412,7 @@ public sealed class Building
     /// <summary>Ведёт клинья (farming.json) и даёт зерно.</summary>
     public bool Field { get; init; }
     /// <summary>14.5 Дверь сдвинута от середины передней стены, м, в целых сантиметрах: плюс — вправо, если смотреть на дверь снаружи (при 0° — на восток); нет — посередине.</summary>
+    [Whole(100)]
     public Fx? DoorOffset { get; init; }
     /// <summary>Где ставится: одно из <see cref="KnownPlaces"/>; нет — где угодно.</summary>
     public string? Place { get; init; }
@@ -433,8 +443,9 @@ public sealed class Building
     /// открыта со старта, а с <see cref="NeedHouses"/> — как только изб хватит. Правило — с меню стройки, этап 1.
     /// </summary>
     public string? UnlockedBy { get; init; }
-    /// <summary>Кусок линии (тын): постройка 1×1, ставится ломаной, кусок — 3 м (заявка «дерево построек»). Правило ломаной — этап 6, до него стройка — отказ line_not_ready.</summary>
+    /// <summary>Кусок линии (тын): постройка 1×1, ставится ломаной, кусок — 3 м (заявка «дерево построек»). Правило ломаной — этап 5 (тын в плане и данных — этап 5), до него стройка — отказ line_not_ready.</summary>
     public bool Line { get; init; }
+    [Whole]
     public Fx? Places { get; init; }
     public Fx? Storage { get; init; }
     public Fx? Herd { get; init; }
@@ -444,6 +455,7 @@ public sealed class Building
     /// Ступени торга: строить можно от стольких готовых изб. С <see cref="UnlockedBy"/> постройка открыта, когда готов родитель
     /// и изб не меньше (заявка «дерево построек»: «открывается ещё и по числу изб»).
     /// </summary>
+    [Whole]
     public Fx? NeedHouses { get; init; }
     public string? UpgradeOf { get; init; }
     public required string Stage { get; init; }
