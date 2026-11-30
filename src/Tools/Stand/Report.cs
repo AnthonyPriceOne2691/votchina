@@ -22,13 +22,15 @@ public static class Report
         return $"в норме {C(Verdict.Ok)} · на грани {C(Verdict.Edge)} · мимо {C(Verdict.Miss)} · нет числа {C(Verdict.NoNumber)} · справочно {C(Verdict.Info)} · принято {C(Verdict.Accepted)}";
     }
 
+    static string Thresholds(Layer0Result r) => r.ThresholdsLine.Length > 0 ? r.ThresholdsLine : "пороги: не сверялись";
+
     public static string Digest(Layer0Result r)
     {
         var sb = new StringBuilder();
         var gate = r.InGate.ToList();
         string upTo = UpTo(r);
         sb.AppendLine($"СТЕНД · слой 0 · {DateTime.Now:dd.MM.yyyy HH:mm} · таблицы {r.TablesHash} · {Ru.Num(r.Seconds, 2)} с ");
-        if (r.ThresholdsLine.Length > 0) sb.AppendLine(r.ThresholdsLine);
+        sb.AppendLine(Thresholds(r)); // пустая строка отпечатков — «не сверялись», а не молчание (проверка 30.11)
         sb.AppendLine($"проверено   {r.Coverage}");
         sb.AppendLine($"всего       {Counts(r.Findings)}");
         sb.AppendLine($"этапы {upTo}{new string(' ', Math.Max(1, 6 - upTo.Length))}{Counts(gate)}");
@@ -109,7 +111,7 @@ public static class Report
         string upTo = UpTo(r);
         sb.AppendLine($"# Стенд, слой 0 — {DateTime.Now:dd.MM.yyyy}");
         sb.AppendLine();
-        sb.AppendLine($"Таблицы `{r.TablesHash}`. Счёт за {Ru.Num(r.Seconds, 2)} с. {r.ThresholdsLine}.");
+        sb.AppendLine($"Таблицы `{r.TablesHash}`. Счёт за {Ru.Num(r.Seconds, 2)} с. {Thresholds(r)}.");
         sb.AppendLine();
         sb.AppendLine($"- Всего: {Counts(r.Findings)}.");
         sb.AppendLine($"- Этапы {upTo} (их «мимо» держит этап {r.CurrentStage}): {Counts(gate)}.");

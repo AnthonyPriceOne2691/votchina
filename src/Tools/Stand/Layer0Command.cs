@@ -26,18 +26,45 @@ public sealed record Layer0Result(List<Finding> Findings, Paper? Paper, string T
 }
 
 /// <summary>
-/// Остальной репозиторий для слоя 0: есть ли файл (путь от корня; решения судьи у законов) и какие подсадки [Probe("…")]
-/// есть в тестах (законы с подсадкой). Тесты на чтении в памяти его не дают — тогда это не сверяется, и сводка так и пишет.
+/// Остальной репозиторий для слоя 0: есть ли файл (путь от корня; решения судьи у законов) и сколько тестов-подсадок
+/// [Probe("…")] у каждой проверки (законы с подсадкой). Probes — null, если сборки тестов нет: тогда не сверяется,
+/// и сводка так и пишет. Тесты на чтении в памяти RepoView не дают.
 /// </summary>
-public sealed record RepoView(Func<string, bool> Exists, Func<IReadOnlySet<string>> Probes)
+public sealed record RepoView(Func<string, bool> Exists, Func<IReadOnlyDictionary<string, int>?> Probes)
 {
-    static readonly System.Text.RegularExpressions.Regex ProbeRx = new(@"\[Probe\(""([^""]+)""\)\]");
+    public const string TestsDll = "artifacts/bin/Tests/release/Votchina.Tests.dll";
 
-    public static RepoView Of(string root) => new(
-        path => File.Exists(Path.Combine(root, path)),
-        () => Directory.EnumerateFiles(Path.Combine(root, "tests"), "*.cs", SearchOption.AllDirectories)
-            .SelectMany(f => ProbeRx.Matches(File.ReadAllText(f)).Select(m => m.Groups[1].Value))
-            .ToHashSet(StringComparer.Ordinal));
+    public static RepoView Of(string root) => new(path => File.Exists(Path.Combine(root, path)), () => ProbesIn(TestsAssembly(root)));
+
+    /// <summary>
+    /// Сборка тестов: уже загруженная (слой 0 из тестов) или собранная (./stand.sh check собирает её до слоя 0). По тексту
+    /// исходников искать нельзя (проверка 30.11): закомментированная строка засчитывалась, а [Probe("…"), Test] — нет.
+    /// </summary>
+    static System.Reflection.Assembly? TestsAssembly(string root)
+    {
+        var loaded = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "Votchina.Tests");
+        if (loaded is not null) return loaded;
+        string dll = Path.Combine(root, TestsDll);
+        try { return File.Exists(dll) ? System.Reflection.Assembly.LoadFrom(dll) : null; }
+        catch (Exception e) when (e is BadImageFormatException or FileLoadException) { return null; }
+    }
+
+    /// <summary>Сколько тестов ([Test]) несут [Probe(проверка)] — по каждой проверке; атрибуты читаются без запуска тестов.</summary>
+    public static IReadOnlyDictionary<string, int>? ProbesIn(System.Reflection.Assembly? tests)
+    {
+        if (tests is null) return null;
+        Type[] types;
+        try { types = tests.GetTypes(); }
+        catch (System.Reflection.ReflectionTypeLoadException e) { types = [.. e.Types.OfType<Type>()]; }
+        const System.Reflection.BindingFlags All = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+            | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly;
+        return types.SelectMany(t => t.GetMethods(All))
+            .Select(m => m.GetCustomAttributesData())
+            .Where(attrs => attrs.Any(a => a.AttributeType.Name == "TestAttribute"))
+            .SelectMany(attrs => attrs.Where(a => a.AttributeType.Name == "ProbeAttribute").Select(a => a.ConstructorArguments[0].Value as string ?? ""))
+            .GroupBy(x => x, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+    }
 }
 
 /// <summary>Слой 0 стенда: сверка таблиц и бумажная модель. Секунды, без запуска ядра.</summary>
@@ -121,10 +148,17 @@ public static class Layer0
     static Finding Laws(LawsFile laws, RepoView? repo)
     {
         var probes = repo?.Probes();
-        var bare = probes is null ? [] : laws.Laws.Where(l => !probes.Contains($"закон {l.N}")).OrderBy(l => l.N).ToList();
-        string text = $"законов {laws.Laws.Length}" + (probes is null
-            ? "; подсадки в тестах не сверялись"
-            : $", с подсадкой в тестах {laws.Laws.Length - bare.Count}" + (bare.Count > 0 ? $" (без кода и подсадки: {string.Join(", ", bare.Select(l => l.N))})" : ""));
+        if (probes is null)
+            return new("З", "З", Verdict.Info, "0а", "законы stand/laws.json", $"законов {laws.Laws.Length}; подсадки в тестах не сверялись — нет сборки тестов");
+        // подсадок у закона столько, сколько записано в probes: тест на каждую, а не один на всех
+        int Have(Law l) => probes.GetValueOrDefault($"закон {l.N}");
+        var bare = laws.Laws.Where(l => Have(l) == 0).OrderBy(l => l.N).ToList();
+        var few = laws.Laws.Where(l => Have(l) > 0 && Have(l) < l.Probes.Length).OrderBy(l => l.N).ToList();
+        var notes = new List<string>();
+        if (bare.Count > 0) notes.Add($"без кода и подсадки: {string.Join(", ", bare.Select(l => l.N))}");
+        if (few.Count > 0) notes.Add($"подсадок меньше записанных: {string.Join(", ", few.Select(l => $"{l.N} — {Have(l)} из {l.Probes.Length}"))}");
+        string text = $"законов {laws.Laws.Length}, со всеми подсадками в тестах {laws.Laws.Length - bare.Count - few.Count}" +
+                      (notes.Count > 0 ? $" ({string.Join("; ", notes)})" : "");
         return new("З", "З", Verdict.Info, "0а", "законы stand/laws.json", text);
     }
 
@@ -200,16 +234,19 @@ public static class Layer0
 
 public static class Layer0Command
 {
-    public static int Run(string root, bool quiet)
+    public static int Run(string root, bool quiet) => Run(root, quiet, Console.Out);
+
+    /// <summary>output — куда сводка: тест гоняет команду на временной папке и читает её (строка отпечатков порогов).</summary>
+    public static int Run(string root, bool quiet, TextWriter output)
     {
         Report.Clear(root); // старый отчёт не должен пережить упавший прогон
         var res = Layer0.Run(root) with { ThresholdsLine = Thresholds.Status(root) };
         var paths = Report.Write(root, res);
-        Console.WriteLine(Report.Digest(res));
+        output.WriteLine(Report.Digest(res));
         if (!quiet)
         {
-            Console.WriteLine();
-            foreach (string p in paths) Console.WriteLine("отчёт: " + Path.GetRelativePath(root, p));
+            output.WriteLine();
+            foreach (string p in paths) output.WriteLine("отчёт: " + Path.GetRelativePath(root, p));
         }
         return res.DataBroken ? 1 : 0;
     }
