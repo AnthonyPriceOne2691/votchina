@@ -4,9 +4,11 @@
 #   game/godot.sh import                импорт ресурсов без окна (новые модели, картинки, шейдеры)
 #   game/godot.sh check                 сборка, импорт, 120 кадров сцены и самопроверка камеры без окна;
 #                                       ошибка или предупреждение — провал; подсадки pan и zoom самопроверка обязана поймать,
-#                                       на подсадке dishonest (нечестное зерно) окно обязано взять другое зерно
+#                                       на подсадке dishonest (нечестное зерно) окно обязано взять другое зерно;
+#                                       потом окно на пару секунд: ветер доходит до шейдеров, подсадку wind ловит
 #   game/godot.sh snap ИМЯ [ключи]      снимок PNG: окно открывается, ждёт прогрева, сохраняет кадр и закрывается само
 #                                       ключи игры после имени: --view mid|izba|far|close  --at X Z  --hour 16  --seed 1  --map КЛЕТОК
+#                                       --wind ОТКУДА СИЛА (градусы от севера, 0–2; на снимке ветер стоит)
 #                                       --shadows 1|2|4  --aa РЕЖИМ  --yaw Г  --village N  --keep (малая копия в game/snapshots)
 #                                       --full сразу после имени — окно во весь экран, кадр в настоящих пикселях
 #   game/godot.sh compare A.png B.png   отличие двух снимков: среднеквадратичное и наибольшее, из 255
@@ -81,27 +83,39 @@ drop_lock() { rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; trap - EXIT 
 log_dir="$here/out/log"
 esc=$(printf '\033')
 # Переменные функции — с подчёркиванием: в sh они общие со всем скриптом.
-# Сторож: прогон, который закрывается сам, не висит вечно — через _limit секунд (ставит вызывающий) Godot
-# останавливается и прогон проваливается. Сторож снимается вместе со своим sleep: чужой pid позже не тронет.
+# Сторож: прогон, который закрывается сам, не висит вечно — через LIMIT секунд Godot останавливается (код 143).
+# Сторож снимается вместе со своим sleep: чужой pid позже не тронет. guarded LIMIT LOG команда… — код команды.
+guarded() {
+  _glim="$1"; _glog="$2"; shift 2
+  _gstatus=0
+  sandbox-exec -p "$nonet" "$@" > "$_glog" 2>&1 &
+  _pid=$!
+  ( sleep "$_glim" && kill "$_pid" 2>/dev/null ) 2>/dev/null &
+  _dog=$!
+  { wait "$_pid" || _gstatus=$?; } 2>/dev/null
+  pkill -P "$_dog" 2>/dev/null || true; kill "$_dog" 2>/dev/null || true
+  { wait "$_dog" || true; } 2>/dev/null
+  sed -i '' -e "s/${esc}\[[0-9;]*m//g" "$_glog"
+  return "$_gstatus"
+}
+# Подсадка: прогон обязан провалиться сам (код не 0 и не 143 — не сторож); иначе — провал проверки.
+caught() {
+  _what="$1"; shift
+  _cstatus=0
+  guarded 300 "$log_dir/fault-$_what.log" "$@" || _cstatus=$?
+  if [ "$_cstatus" -eq 0 ] || [ "$_cstatus" -eq 143 ]; then
+    echo "подсадка $_what: проверка её не поймала (код $_cstatus) — out/log/fault-$_what.log" >&2
+    exit 1
+  fi
+}
+# _limit — предел прогона в секундах (ставит вызывающий; без него — час).
 strict() {
   _log="$log_dir/$1.log"; _what="$1"; shift
-  _lim="${_limit:-}"; _limit=""
+  _lim="${_limit:-3600}"; _limit=""
   mkdir -p "$log_dir"
   _status=0
-  sandbox-exec -p "$nonet" "$@" > "$_log" 2>&1 &
-  _pid=$!
-  _dog=""
-  if [ -n "$_lim" ]; then
-    ( sleep "$_lim" && kill "$_pid" 2>/dev/null ) 2>/dev/null &
-    _dog=$!
-  fi
-  { wait "$_pid" || _status=$?; } 2>/dev/null
-  if [ -n "$_dog" ]; then
-    pkill -P "$_dog" 2>/dev/null || true; kill "$_dog" 2>/dev/null || true
-    { wait "$_dog" || true; } 2>/dev/null
-  fi
-  sed -i '' -e "s/${esc}\[[0-9;]*m//g" "$_log"
-  if [ "$_status" -eq 143 ] && [ -n "$_lim" ]; then
+  guarded "$_lim" "$_log" "$@" || _status=$?
+  if [ "$_status" -eq 143 ]; then
     echo "$_what: Godot не закрылся сам за $_lim с — остановлен сторожем; out/log/$_what.log" >&2
     return 1
   fi
@@ -123,11 +137,9 @@ case "${1:-help}" in
     _limit=300; strict check "$godot" --headless --path . -- --check 120
     _limit=300; strict selftest "$godot" --headless --path . -- --selftest
     grep -h "самопроверка" "$log_dir/selftest.log"
+    mkdir -p "$log_dir"
     for fault in pan zoom; do
-      if nonet "$godot" --headless --path . -- --selftest --fault "$fault" > "$log_dir/fault-$fault.log" 2>&1; then
-        echo "подсадка $fault: самопроверка её не поймала — out/log/fault-$fault.log" >&2
-        exit 1
-      fi
+      caught "$fault" "$godot" --headless --path . -- --selftest --fault "$fault"
     done
     # Подсадка dishonest: первое зерно будто без честной карты — окно обязано сказать игроку и открыть карту по другому зерну.
     _limit=300; strict dishonest "$godot" --headless --path . -- --check 30 --fault dishonest
@@ -136,7 +148,13 @@ case "${1:-help}" in
       echo "подсадка dishonest: окно не сказало о нечестном зерне или не взяло другое — out/log/dishonest.log" >&2
       exit 1
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна — чисто; подсадки pan и zoom пойманы, нечестное зерно заменено" ;;
+    # Окно на пару секунд: ветер доходит до шейдеров — без экрана у Godot нет видеокарты, проверить нечем.
+    small="--windowed --resolution 640x360 --position 40,60 --always-on-top"
+    _limit=120; strict wind "$godot" --path . $small -- --check 60 --wind 90 2
+    grep -q "ветер: в шейдерах как задано" "$log_dir/wind.log" \
+      || { echo "ветер: проверка в окне не сказала «как задано» — out/log/wind.log" >&2; exit 1; }
+    caught wind "$godot" --path . $small -- --check 60 --wind 90 2 --fault wind
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, ветер в окне — чисто; подсадки pan, zoom и wind пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate
@@ -271,5 +289,5 @@ XML
     take_lock; build; drop_lock
     exec sandbox-exec -p "$nonet" "$godot" --path . -e ;;
   *)
-    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

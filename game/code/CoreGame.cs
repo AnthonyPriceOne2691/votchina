@@ -95,7 +95,14 @@ public static class CoreGame
             ["метров"] = map.Size * Ground.Cell,
             ["старт_x"] = map.StartX,
             ["старт_y"] = map.StartY,
-            ["построек"] = game.W.Buildings.Count,
+            ["постройки"] = new JsonArray(game.W.Buildings.Select(b => (JsonNode)new JsonObject
+            {
+                ["тип"] = b.Type,
+                ["x_м"] = b.Cx / 100.0,
+                ["z_м"] = b.Cy / 100.0,
+                ["угол_град"] = b.Angle,
+                ["готова"] = b.Built,
+            }).ToArray()),
             ["вершина_м"] = new JsonArray((top % map.Size + 0.5f) * Ground.Cell, (top / map.Size + 0.5f) * Ground.Cell, map.Height[top] / 100f),
             ["отпечаток_таблиц"] = game.B.Fingerprint,
         };

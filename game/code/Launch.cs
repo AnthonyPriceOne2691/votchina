@@ -20,6 +20,9 @@ public sealed class Launch
     /// <summary>--at X Z: камера смотрит на эту точку карты, м (x — восток, z — юг), а не на избу старта.</summary>
     public (float X, float Z)? At { get; private set; }
 
+    /// <summary>--wind ОТКУДА СИЛА: ветер до ветра ядра — откуда дует, градусы (0 — север, 90 — восток), сила 0–2.</summary>
+    public (float From, float Force) WindSetting { get; private set; } = (270f, 1f);
+
     /// <summary>--hour: местное солнечное время, часы.</summary>
     public float Hour { get; private set; } = 16f;
 
@@ -46,7 +49,8 @@ public sealed class Launch
 
     /// <summary>
     /// --fault pan|zoom|dishonest: подсадка. pan, zoom — сломать одно правило ввода, самопроверка обязана поймать;
-    /// dishonest — первое зерно будто без честной карты, окно обязано сказать об этом и взять другое.
+    /// dishonest — первое зерно будто без честной карты, окно обязано сказать об этом и взять другое;
+    /// wind — ветер не доходит до шейдеров, проверка в окне обязана поймать.
     /// </summary>
     public string? Fault { get; private set; }
 
@@ -81,7 +85,7 @@ public sealed class Launch
     public string? CompareB { get; private set; }
 
     static readonly string[] Views = ["mid", "izba", "far", "close"];
-    static readonly string[] Faults = ["pan", "zoom", "dishonest"];
+    static readonly string[] Faults = ["pan", "zoom", "dishonest", "wind"];
 
     /// <summary>Ключи со значением и без: таблица, а не ветвление, — разбор не растёт с каждым ключом.</summary>
     static readonly Dictionary<string, Action<Launch, Func<string>>> Keys = new(StringComparer.Ordinal)
@@ -94,6 +98,7 @@ public sealed class Launch
         ["--seed"] = (l, next) => l.Seed = Number(next(), "--seed", (string v, out ulong r) => ulong.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out r)),
         ["--map"] = (l, next) => l.MapCells = Int(next()),
         ["--at"] = (l, next) => l.At = (Float(next()), Float(next())),
+        ["--wind"] = (l, next) => l.WindSetting = (Float(next()), Float(next())),
         ["--shadows"] = (l, next) => l.Shadows = int.Parse(OneOf(next(), ["1", "2", "4"], "каскадов у солнца"), CultureInfo.InvariantCulture),
         ["--check"] = (l, next) => l.CheckFrames = Int(next()),
         ["--frames"] = (l, next) => l.MaxFrames = Int(next()),
