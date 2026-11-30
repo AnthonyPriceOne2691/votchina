@@ -343,19 +343,21 @@ public static class PathTests
         var g = New(Meadow());
         var barn = Barn(g);
         var r = g.W.Residents[0];
-        TicksTo(g, (2, 12), barn, field: true); // поле посчитано и прогрето
-        var house = g.Submit(TestWorld.Build("house", 8, 11));
-        Assert.True(house.Ok, "изба поперёк прежнего пути");
+        (r.X, r.Y) = (2, 12);
+        Assert.True(g.Submit($"cheat go {r.Id} {barn.Id}").Ok, "к амбару по полю");
+        g.Tick();
+        int n = g.W.Map.Size, mid = r.Path[r.Path.Count / 2];
+        var house = g.Submit(TestWorld.Build("house", mid % n, mid / n));
+        Assert.True(house.Ok, $"изба прямо на пути по полю, на клетке ({mid % n}, {mid / n}): " + house.Text);
         var cells = g.FindBuilding(house.Id)!;
-        r.X = 2;
-        r.Y = 12;
+        (r.X, r.Y) = (2, 12);
         Assert.True(g.Submit($"cheat go {r.Id} {barn.Id}").Ok, "снова к амбару");
         for (int t = 0; t < 3000 && (r.X, r.Y) != barn.Entry; t++)
         {
             g.Tick();
-            Assert.False(cells.Covers(g.W.Map.Index(r.X, r.Y)), $"тик {t}: житель в избе ({r.X}, {r.Y}) — поле не пересчитали");
+            Assert.False(cells.Covers(g.W.Map.Index(r.X, r.Y)), $"тик {t}: житель в избе ({r.X}, {r.Y})");
         }
-        Assert.Equal(barn.Entry, (r.X, r.Y), "дошёл до амбара в обход");
+        Assert.Equal(barn.Entry, (r.X, r.Y), "поле пересчитали — дошёл до амбара в обход");
     }
 
     [Probe("путь: поле к входу")]

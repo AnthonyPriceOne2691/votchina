@@ -78,6 +78,8 @@ public static class CoreFormTests
         // у безымянного типа Equals и GetHashCode тоже от компилятора, но он не запись: хэш его строки — от процесса
         string anon = string.Join("; ", CodeScan.Scan([Planted.AnonymousPair.Make().GetType()]));
         Assert.Contains("GetHashCode", anon, "безымянный тип — не запись, его хэш считается");
+        Assert.Contains("GetHashCode", string.Join("; ", CodeScan.Scan([typeof(Planted.FakeGenerated)])),
+            "пометка «от компилятора» в обычном классе — не член записи: ею запрет не обойти");
     }
 
     [Test("разведка 03, приложение В")]
@@ -365,6 +367,15 @@ public static class Planted
         public static int First() => Items.Shuffle().First();
     }
     public static class AnonymousPair { public static object Make() => new { A = 1, B = "b" }; }
+
+    /// <summary>Метод с пометкой «от компилятора» в обычном классе (без PrintMembers): исключение для записей его не покрывает.</summary>
+    public sealed class FakeGenerated
+    {
+        [CompilerGenerated]
+        public override int GetHashCode() => EqualityComparer<string>.Default.GetHashCode("x");
+
+        public override bool Equals(object? obj) => ReferenceEquals(this, obj);
+    }
     public sealed record RecordPair(int A, string B);
     public readonly record struct RecordStructPair(int A, long B);
     public static class Iterator
