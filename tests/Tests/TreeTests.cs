@@ -23,6 +23,15 @@ public static class TreeTests
 
     static string Errors(LoadResult r) => string.Join(" ", r.Errors.Select(e => e.Text));
 
+    static string Paths(LoadResult r) => string.Join(" ", r.Errors.Select(e => e.Path));
+
+    /// <summary>Ошибка таблиц — это отказ целиком: данных нет вовсе, а не полу-данные, которые взял бы тот, кто смотрит только .Data.</summary>
+    static void Refused(LoadResult r, string what)
+    {
+        Assert.False(r.Ok, what);
+        Assert.True(r.Data is null, $"{what}: при ошибке загрузки данных нет вовсе, а не полу-данные");
+    }
+
     [Probe("таблицы: дерево построек")]
     [Test("дерево построек")]
     public static void Tree_parent_exists_and_has_no_circles()
@@ -32,10 +41,57 @@ public static class TreeTests
         Assert.Equal("gumno", ok.Data!.BuildingOrThrow("mill").UnlockedBy, "родитель прочитан");
         var missing = Patched(a => Bld(a, "mill")["unlocked_by"] = "watermill");
         Assert.Contains("watermill", Errors(missing), "родителя нет в таблице");
+        Refused(missing, "родителя нет");
         var self = Patched(a => Bld(a, "mill")["unlocked_by"] = "mill");
-        Assert.Contains("круг", Errors(self), "постройка открывает сама себя");
+        Assert.Contains(": mill → mill — ", Errors(self), "постройка открывает сама себя — круг из одной");
+        Refused(self, "постройка открывает сама себя");
         var circle = Patched(a => { Bld(a, "mill")["unlocked_by"] = "bakery"; Bld(a, "bakery")["unlocked_by"] = "mill"; });
         Assert.Contains("mill → bakery → mill", Errors(circle), "круг из двух — ничто не откроется");
+        Assert.Equal(1, circle.Errors.Count, "круг из двух назван один раз, а не каждым членом: " + Errors(circle));
+        Refused(circle, "круг из двух");
+    }
+
+    [Probe("таблицы: дерево построек")]
+    [Test("дерево построек")]
+    public static void Circle_of_three_with_a_tail_is_named_once()
+    {
+        // гумно → мукомольня → хлебня → гумно; плотницкая открывается от мукомольни — ведёт в круг, но сама не в нём
+        var r = Patched(a =>
+        {
+            Bld(a, "gumno")["unlocked_by"] = "mill";
+            Bld(a, "mill")["unlocked_by"] = "bakery";
+            Bld(a, "bakery")["unlocked_by"] = "gumno";
+            Bld(a, "carpentry")["unlocked_by"] = "mill";
+        });
+        Assert.Equal(1, r.Errors.Count, "круг из трёх — одна ошибка, хвост молчит: " + Errors(r));
+        Assert.Contains("gumno → mill → bakery → gumno", Errors(r), "круг назван от первой в файле постройки — гумна");
+        Assert.Equal("buildings.gumno.unlocked_by", r.Errors[0].Path, "ошибка — у первой в файле постройки круга");
+        Refused(r, "круг из трёх");
+        // круг через этапы (мукомольня 2 ↔ собор 8): у мукомольни и круг, и родитель позже — названа одна ошибка, главная
+        var cross = Patched(a => { Bld(a, "mill")["unlocked_by"] = "cathedral"; Bld(a, "cathedral")["unlocked_by"] = "mill"; });
+        Assert.Equal(1, cross.Errors.Count, "на поле одна ошибка: " + Errors(cross));
+        Assert.Contains("mill → cathedral → mill", Errors(cross), "главная — круг");
+    }
+
+    [Probe("таблицы: дерево построек")]
+    [Test("дерево построек")]
+    public static void Parent_is_not_from_a_later_stage()
+    {
+        var late = Patched(a => Bld(a, "mill")["unlocked_by"] = "cathedral");
+        Assert.Contains("этапа 8", Errors(late), "мукомольня этапа 2 от собора этапа 8 — до этапа 8 её не открыть");
+        Assert.Contains("buildings.mill.unlocked_by", Paths(late), "ошибка у той, что открывается");
+        Refused(late, "родитель позже этапом");
+        var next = Patched(a => { Bld(a, "bakery")["stage"] = "2а"; Bld(a, "mill")["unlocked_by"] = "bakery"; });
+        Refused(next, "родитель этапа 2а для постройки этапа 2 — тоже позже, на один шаг");
+        var same = Patched(a => Bld(a, "bakery")["unlocked_by"] = "mill");
+        Assert.True(same.Ok, "родитель того же этапа — можно: " + Errors(same));
+        var earlier = Patched(a => Bld(a, "church")["unlocked_by"] = "carpentry");
+        Assert.True(earlier.Ok, "родитель раньше этапом — можно: " + Errors(earlier));
+        // незнакомый этап (латинская «a») загрузка не сравнивает и не падает: его называет стенд, А5
+        var oddParent = Patched(a => { Bld(a, "bakery")["stage"] = "2a"; Bld(a, "mill")["unlocked_by"] = "bakery"; });
+        Assert.False(Errors(oddParent).Contains("её открывает", StringComparison.Ordinal), "незнакомый этап родителя не сравнивают: " + Errors(oddParent));
+        var oddChild = Patched(a => { Bld(a, "mill")["stage"] = "2b"; Bld(a, "mill")["unlocked_by"] = "gumno"; });
+        Assert.False(Errors(oddChild).Contains("её открывает", StringComparison.Ordinal), "незнакомый этап постройки не сравнивают: " + Errors(oddChild));
     }
 
     [Test("дерево построек")]
@@ -46,13 +102,60 @@ public static class TreeTests
         foreach (string p in Building.KnownPlaces) Assert.Contains($"«{p}»", Errors(r), "в ошибке названы места, что знает ядро");
     }
 
-    static Game WithPlace(string place, MapData? map = null)
+    [Probe("таблицы: место постройки")]
+    [Test("дерево построек: места")]
+    public static void Place_by_radius_needs_a_whole_radius()
     {
-        var r = Patched(a => { Bld(a, "carpentry")["place"] = place; Bld(a, "carpentry")["radius"] = 10; });
+        Assert.Equal(MapGen.MaxSize, Building.RadiusMax, "предел радиуса — сторона самой большой карты");
+        string[] byRadius = [Building.PlaceForest, Building.PlaceStone, Building.PlaceClay];
+        Assert.Equal(string.Join(" ", byRadius), string.Join(" ", Building.RadiusPlaces), "в радиусе ищут лес, камень и глину");
+        foreach (string place in byRadius)
+        {
+            var none = Patched(a => Bld(a, "carpentry")["place"] = place);
+            Assert.Contains("buildings.carpentry.radius", Paths(none), $"«{place}» без радиуса: искать не в чем");
+            Refused(none, $"«{place}» без радиуса");
+            foreach (decimal bad in new[] { 0m, -1m, 0.5m, Building.RadiusMax + 1 })
+                Refused(Patched(a => { Bld(a, "carpentry")["place"] = place; Bld(a, "carpentry")["radius"] = bad; }), $"«{place}», радиус {bad}");
+            foreach (decimal good in new[] { 1m, Building.RadiusMax })
+            {
+                var r = Patched(a => { Bld(a, "carpentry")["place"] = place; Bld(a, "carpentry")["radius"] = good; });
+                Assert.True(r.Ok, $"«{place}», радиус {good} — можно: " + Errors(r));
+            }
+        }
+        var water = Patched(a => { Bld(a, "carpentry")["place"] = Building.PlaceWater; Bld(a, "carpentry")["radius"] = 2.5m; });
+        Assert.True(water.Ok, "«у воды» радиуса не ищет — дробный радиус ему не помеха: " + Errors(water));
+    }
+
+    [Probe("таблицы: кусок линии")]
+    [Test("дерево построек: тын")]
+    public static void Line_is_one_cell_and_not_built_yet()
+    {
+        Refused(Patched(a => Bld(a, "garden")["line"] = true), "кусок линии 3×3");
+        foreach (var size in new[] { new JsonArray(1, 2), new JsonArray(2, 1) })
+        {
+            string s = size.ToJsonString();
+            var r = Patched(a => { Bld(a, "carpentry")["line"] = true; Bld(a, "carpentry")["size"] = size; });
+            Assert.Contains("buildings.carpentry.size", Paths(r), $"кусок линии {s} — не 1×1");
+            Refused(r, $"кусок линии {s}");
+        }
+        var piece = Patched(a => { Bld(a, "carpentry")["line"] = true; Bld(a, "carpentry")["size"] = new JsonArray(1, 1); });
+        Assert.True(piece.Ok, "кусок линии 1×1 грузится: " + Errors(piece));
+        var plain = Patched(a => Bld(a, "carpentry")["size"] = new JsonArray(1, 1));
+        string cmd = $"build carpentry {12 * 300 + 150} {4 * 300 + 150}";
+        Assert.True(New(plain).Submit(cmd).Ok, "то же место без линии годится");
+        Assert.Equal("line_not_ready", New(piece).Submit(cmd).Code, "тын ставят ломаной — правило этапа 6, пока честный отказ");
+    }
+
+    static Game New(LoadResult r, MapData? map = null)
+    {
         Assert.True(r.Ok, Errors(r));
         return Game.New(r.Data!, new Settings(1, 32, Season.Summer), map ?? TestWorld.Map());
     }
 
+    static Game WithPlace(string place, MapData? map = null, decimal radius = 10) =>
+        New(Patched(a => { Bld(a, "carpentry")["place"] = place; Bld(a, "carpentry")["radius"] = radius; }), map);
+
+    /// <summary>Плотницкая 2×2 по клеткам: левый верхний угол — клетка (x, y), середина — на углу клеток (x + 1, y + 1).</summary>
     static string Carpentry(int x, int y) => $"build carpentry {x * 300 + 300} {y * 300 + 300}";
 
     [Test("дерево построек: места")]
@@ -74,5 +177,48 @@ public static class TreeTests
 
         Assert.Equal("place_not_ready", WithPlace(Building.PlaceShore).Submit(Carpentry(12, 4)).Code, "пристань — правило этапа 4, пока честный отказ");
         Assert.Equal("place_not_ready", WithPlace(Building.PlaceWall).Submit(Carpentry(12, 4)).Code, "на тыне — правило этапа 6");
+    }
+
+    [Test("дерево построек: места")]
+    public static void Bog_counts_only_a_shared_side()
+    {
+        // плотницкая на (12–13, 4–5); одна клетка болота рядом — радиус 10 ей не помогает: правило «граничит стороной»
+        foreach (var (x, y, ok, why) in new[] { (14, 4, true, "стороной"), (14, 3, false, "только углом"), (15, 4, false, "через клетку") })
+        {
+            var m = TestWorld.Map();
+            m.LandLayer[m.Index(x, y)] = (byte)Land.Bog;
+            var r = WithPlace(Building.PlaceBog, m).Submit(Carpentry(12, 4));
+            if (ok) Assert.True(r.Ok, $"болото в ({x}, {y}) — {why}: можно; {r.Text}");
+            else Assert.Equal("not_near_bog", r.Code, $"болото в ({x}, {y}) — {why}: не у болота");
+        }
+    }
+
+    [Test("дерево построек: места")]
+    public static void Clay_and_stone_count_within_the_work_radius()
+    {
+        // середина плотницкой — (3900, 1500) см; середина клетки (17, 4) — (5250, 1350): до неё около 4,5 клетки
+        foreach (var (place, item, code) in new[] { (Building.PlaceClay, Item.Clay, "not_near_clay"), (Building.PlaceStone, Item.StoneDeposit, "not_near_stone") })
+        {
+            foreach (var (radius, ok) in new[] { (10, true), (5, true), (4, false), (3, false) })
+            {
+                var m = TestWorld.Map();
+                m.ItemLayer[m.Index(17, 4)] = (byte)item; // на лугу: генератор кладёт «камень для ломки» и на склоны холмов
+                var r = WithPlace(place, m, radius).Submit(Carpentry(12, 4));
+                if (ok) Assert.True(r.Ok, $"«{place}», радиус {radius}: {item} в 4,5 клетки — можно; {r.Text}");
+                else Assert.Equal(code, r.Code, $"«{place}», радиус {radius}: {item} в 4,5 клетки — далеко");
+            }
+        }
+    }
+
+    [Test("дерево построек: места")]
+    public static void Near_water_needs_fish()
+    {
+        Assert.True(TestWorld.New().Submit(TestWorld.Build("fishery", 6, 2)).Ok, "рыбаки у озера с рыбой — можно");
+        var m = TestWorld.Map();
+        m.Waters[0].Fish = Fx.Zero;
+        var g = Game.New(TestWorld.B, new Settings(1, 32, Season.Summer), m);
+        Assert.Equal("not_near_water", g.Submit(TestWorld.Build("fishery", 6, 2)).Code, "то же место, а в озере рыбы нет — не «у воды»");
+        var odd = Patched(a => { Bld(a, "carpentry")["place"] = Building.PlaceWater; Bld(a, "carpentry")["radius"] = 2.5m; });
+        Assert.True(New(odd).Submit(Carpentry(6, 2)).Ok, "«у воды» с дробным радиусом: радиус не берут — стройка не падает");
     }
 }

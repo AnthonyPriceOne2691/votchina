@@ -26,9 +26,13 @@ public sealed partial class Game
         return new MapBuilding { Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Entry = entry };
     }
 
-    /// <summary>Годится ли место: края и зазоры, клетки, перепад высот, вход, «у воды», «у леса», достижимость от амбара.</summary>
+    /// <summary>Годится ли место: кусок линии, края и зазоры, клетки, перепад высот, вход, место постройки, достижимость от амбара.</summary>
     internal Outcome? CheckSite(int settlement, Building def, MapBuilding nb) =>
-        CheckBounds(nb) ?? CheckCells(nb) ?? CheckEntry(nb) ?? CheckNear(def, nb) ?? CheckReach(settlement, nb);
+        CheckLine(def) ?? CheckBounds(nb) ?? CheckCells(nb) ?? CheckEntry(nb) ?? CheckNear(def, nb) ?? CheckReach(settlement, nb);
+
+    /// <summary>Кусок линии (тын) ставят ломаной — правило этапа 6; до него честный отказ, а не одиночный столб. Проверка общая для команды и старта.</summary>
+    static Outcome? CheckLine(Building def) =>
+        def.Line ? Outcome.No("line_not_ready", $"«{def.Name}» ставят ломаной линией — это правило в ядре ещё не сделано (этап 6)") : null;
 
     Outcome? CheckBounds(MapBuilding nb)
     {
@@ -82,7 +86,6 @@ public sealed partial class Game
     Outcome? CheckNear(Building def, MapBuilding nb)
     {
         var map = W.Map;
-        int r = def.Radius?.Whole32 ?? 0;
         return def.Place switch
         {
             null => null,
@@ -90,20 +93,28 @@ public sealed partial class Game
                 : Outcome.No("not_near_water", $"«{def.Name}» ставят у воды: хоть одна клетка постройки должна граничить с водой, где есть рыба"),
             Building.PlaceBog => Touches(nb, (x, y) => map.LandAt(x, y) == Land.Bog) ? null
                 : Outcome.No("not_near_bog", $"«{def.Name}» ставят у болота: хоть одна клетка постройки должна граничить с болотом"),
-            Building.PlaceForest => NearForest(def, nb, r),
-            Building.PlaceStone => CountAround(nb.Cx, nb.Cy, r, (x, y) => map.LandAt(x, y) == Land.Stone || map.ItemAt(x, y) == Item.StoneDeposit) > 0 ? null
-                : Outcome.No("not_near_stone", $"«{def.Name}» ставят у камня: в радиусе работы ({r} клеток) нет камня"),
-            Building.PlaceClay => CountAround(nb.Cx, nb.Cy, r, (x, y) => map.ItemAt(x, y) == Item.Clay) > 0 ? null
-                : Outcome.No("not_near_clay", $"«{def.Name}» ставят у глины: в радиусе работы ({r} клеток) нет глины"),
+            Building.PlaceForest => NearForest(def, nb),
+            Building.PlaceStone => NearAny(def, nb, "not_near_stone", "камня", (x, y) => map.LandAt(x, y) == Land.Stone || map.ItemAt(x, y) == Item.StoneDeposit),
+            Building.PlaceClay => NearAny(def, nb, "not_near_clay", "глины", (x, y) => map.ItemAt(x, y) == Item.Clay),
             _ => Outcome.No("place_not_ready", $"«{def.Name}» ставят «{def.Place}» — это правило в ядре ещё не сделано"),
         };
     }
 
-    Outcome? NearForest(Building def, MapBuilding nb, int r)
+    /// <summary>Радиус работы в клетках — только у мест из <see cref="Building.RadiusPlaces"/>: там загрузка ручается, что он целый, от 1 до <see cref="Building.RadiusMax"/>.</summary>
+    static int WorkRadius(Building def) => def.Radius?.Whole32 ?? 0;
+
+    Outcome? NearForest(Building def, MapBuilding nb)
     {
         int need = B.Buildings.Construction.ForestPlaceTrees.Value.Whole32;
-        int have = CountAround(nb.Cx, nb.Cy, r, W.Map.HasTree);
+        int have = CountAround(nb.Cx, nb.Cy, WorkRadius(def), W.Map.HasTree);
         return have >= need ? null : Outcome.No("not_near_forest", $"«{def.Name}» ставят у леса: в радиусе работы деревьев {have}, нужно {need}");
+    }
+
+    /// <summary>«У камня», «у глины»: в радиусе работы хоть одна клетка, где верно test; what — чего ищем («камня»).</summary>
+    Outcome? NearAny(Building def, MapBuilding nb, string code, string what, Func<int, int, bool> test)
+    {
+        int r = WorkRadius(def);
+        return CountAround(nb.Cx, nb.Cy, r, test) > 0 ? null : Outcome.No(code, $"«{def.Name}» ставят у {what}: в радиусе работы ({r} клеток) нет {what}");
     }
 
     /// <summary>Хоть одна занятая клетка граничит стороной с клеткой, где верно test.</summary>
