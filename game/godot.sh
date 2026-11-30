@@ -3,9 +3,12 @@
 #   game/godot.sh build                 сборка C# (Debug)
 #   game/godot.sh import                импорт ресурсов без окна (новые модели, картинки, шейдеры)
 #   game/godot.sh check                 сборка, импорт, 120 кадров сцены и самопроверка камеры без окна;
-#                                       ошибка или предупреждение — провал; подсадки pan и zoom самопроверка обязана поймать
+#                                       ошибка или предупреждение — провал; подсадки pan и zoom самопроверка обязана поймать,
+#                                       на подсадке dishonest (нечестное зерно) окно обязано взять другое зерно;
+#                                       потом окно на пару секунд: ветер доходит до шейдеров, подсадку wind ловит
 #   game/godot.sh snap ИМЯ [ключи]      снимок PNG: окно открывается, ждёт прогрева, сохраняет кадр и закрывается само
-#                                       ключи игры после имени: --view mid|izba|far|close  --hour 16  --seed 1
+#                                       ключи игры после имени: --view mid|izba|far|close  --at X Z  --hour 16  --seed 1  --map КЛЕТОК
+#                                       --wind ОТКУДА СИЛА (градусы от севера, 0–2; на снимке ветер стоит)
 #                                       --shadows 1|2|4  --aa РЕЖИМ  --yaw Г  --village N  --keep (малая копия в game/snapshots)
 #                                       --full сразу после имени — окно во весь экран, кадр в настоящих пикселях
 #   game/godot.sh compare A.png B.png   отличие двух снимков: среднеквадратичное и наибольшее, из 255
@@ -22,14 +25,41 @@
 # Сеть закрыта песочницей macOS: выход по IP запрещён всем запускам (сборке, импорту, игре, редактору, экспорту);
 # с сетью только fetch — разовая загрузка пакета по правилу пакетов (CLAUDE.md, «Безопасность»).
 # Замок: сборка и импорт пишут в game/.godot — два прогона разом его портят, второй ждёт первого.
+# Второй замок — стенда (.stand.lock в корне копии): сборка окна собирает и ядро в общий artifacts/, поэтому
+# dotnet build, restore и экспорт ждут ./stand.sh и он их (docs/студия.md, «Сборка»).
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
 command -v dotnet >/dev/null 2>&1 || PATH="/usr/local/share/dotnet:$PATH"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+# Пакет среды ASP.NET Core «на всякий случай» не просит и ядро (src/Core): переменная среды — свойство MSBuild
+# для всех проектов сборки, и для dotnet publish, который зовёт экспорт Godot. У game/ оно и в Directory.Build.props.
+export DisableTransitiveFrameworkReferenceDownloads=true
 godot=/Applications/Godot_mono.app/Contents/MacOS/Godot
 nonet='(version 1)(allow default)(deny network-outbound (remote ip))'
 nonet() { sandbox-exec -p "$nonet" "$@"; }
+
+stand_lock="$(cd "$here/.." && pwd)/.stand.lock"
+stand_take() {
+  while ! mkdir "$stand_lock" 2>/dev/null; do
+    _owner=$(cat "$stand_lock/pid" 2>/dev/null || true)
+    if [ -n "$_owner" ] && ! kill -0 "$_owner" 2>/dev/null; then
+      rm -f "$stand_lock/pid"; rmdir "$stand_lock" 2>/dev/null || true
+      continue
+    fi
+    [ -n "${_stand_waited:-}" ] || echo "сборка ждёт стенд (pid ${_owner:-?}) — ядро собирается в общий artifacts/…" >&2
+    _stand_waited=1
+    sleep 1
+  done
+  echo $$ > "$stand_lock/pid"
+}
+# Снимает только свой замок: зовётся и из ловушки выхода, чужой прогон стенда не трогает.
+stand_drop() {
+  [ "$(cat "$stand_lock/pid" 2>/dev/null || true)" = "$$" ] || return 0
+  rm -f "$stand_lock/pid"; rmdir "$stand_lock" 2>/dev/null || true
+}
+# Команда целиком под замком стенда; замок снимается и при ошибке.
+standing() { stand_take; _st=0; "$@" || _st=$?; stand_drop; return "$_st"; }
 
 lock="$here/.godot/run.lock"
 take_lock() {
@@ -45,7 +75,7 @@ take_lock() {
     sleep 1
   done
   echo $$ > "$lock/pid"
-  trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT INT TERM
+  trap 'stand_drop; rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT INT TERM
 }
 drop_lock() { rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; trap - EXIT INT TERM; }
 
@@ -53,12 +83,42 @@ drop_lock() { rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; trap - EXIT 
 log_dir="$here/out/log"
 esc=$(printf '\033')
 # Переменные функции — с подчёркиванием: в sh они общие со всем скриптом.
+# Сторож: прогон, который закрывается сам, не висит вечно — через LIMIT секунд Godot останавливается (код 143).
+# Сторож снимается вместе со своим sleep: чужой pid позже не тронет. guarded LIMIT LOG команда… — код команды.
+guarded() {
+  _glim="$1"; _glog="$2"; shift 2
+  _gstatus=0
+  sandbox-exec -p "$nonet" "$@" > "$_glog" 2>&1 &
+  _pid=$!
+  ( sleep "$_glim" && kill "$_pid" 2>/dev/null ) 2>/dev/null &
+  _dog=$!
+  { wait "$_pid" || _gstatus=$?; } 2>/dev/null
+  pkill -P "$_dog" 2>/dev/null || true; kill "$_dog" 2>/dev/null || true
+  { wait "$_dog" || true; } 2>/dev/null
+  sed -i '' -e "s/${esc}\[[0-9;]*m//g" "$_glog"
+  return "$_gstatus"
+}
+# Подсадка: прогон обязан провалиться сам (код не 0 и не 143 — не сторож); иначе — провал проверки.
+caught() {
+  _what="$1"; shift
+  _cstatus=0
+  guarded 300 "$log_dir/fault-$_what.log" "$@" || _cstatus=$?
+  if [ "$_cstatus" -eq 0 ] || [ "$_cstatus" -eq 143 ]; then
+    echo "подсадка $_what: проверка её не поймала (код $_cstatus) — out/log/fault-$_what.log" >&2
+    exit 1
+  fi
+}
+# _limit — предел прогона в секундах (ставит вызывающий; без него — час).
 strict() {
   _log="$log_dir/$1.log"; _what="$1"; shift
+  _lim="${_limit:-3600}"; _limit=""
   mkdir -p "$log_dir"
   _status=0
-  nonet "$@" > "$_log" 2>&1 || _status=$?
-  sed -i '' -e "s/${esc}\[[0-9;]*m//g" "$_log"
+  guarded "$_lim" "$_log" "$@" || _status=$?
+  if [ "$_status" -eq 143 ]; then
+    echo "$_what: Godot не закрылся сам за $_lim с — остановлен сторожем; out/log/$_what.log" >&2
+    return 1
+  fi
   if grep -n -E 'ERROR|WARNING|SCRIPT ERROR|Unhandled exception|USER ERROR' "$_log" >&2; then
     echo "$_what: в выводе Godot есть ошибки или предупреждения — out/log/$_what.log" >&2
     return 1
@@ -66,28 +126,53 @@ strict() {
   [ "$_status" -eq 0 ] || { echo "$_what: Godot вышел с кодом $_status — out/log/$_what.log" >&2; return "$_status"; }
 }
 
-build() { nonet dotnet build Game.slnx -c Debug -nologo -v quiet -tl:off -clp:ErrorsOnly; }
-import() { strict import "$godot" --headless --path . --import; }
+build() { standing nonet dotnet build Game.slnx -c Debug -nologo -v quiet -tl:off -clp:ErrorsOnly; }
+import() { _limit=900; strict import "$godot" --headless --path . --import; }
 
 case "${1:-help}" in
   build)  take_lock; build ;;
   import) take_lock; import ;;
   check)
     take_lock; build; import
-    strict check "$godot" --headless --path . -- --check 120
-    strict selftest "$godot" --headless --path . -- --selftest
+    _limit=300; strict check "$godot" --headless --path . -- --check 120
+    _limit=300; strict selftest "$godot" --headless --path . -- --selftest
     grep -h "самопроверка" "$log_dir/selftest.log"
+    mkdir -p "$log_dir"
     for fault in pan zoom; do
-      if nonet "$godot" --headless --path . -- --selftest --fault "$fault" > "$log_dir/fault-$fault.log" 2>&1; then
-        echo "подсадка $fault: самопроверка её не поймала — out/log/fault-$fault.log" >&2
-        exit 1
-      fi
+      caught "$fault" "$godot" --headless --path . -- --selftest --fault "$fault"
     done
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна — чисто; подсадки pan и zoom пойманы" ;;
+    # Подсадка dishonest: первое зерно будто без честной карты — окно обязано сказать игроку и открыть карту по другому зерну.
+    _limit=300; strict dishonest "$godot" --headless --path . -- --check 30 --fault dishonest
+    if ! grep -q "игроку: По зерну 1 честной карты нет — карта по зерну 2" "$log_dir/dishonest.log" \
+      || ! grep -q "карта 96×96 клеток, зерно 2;" "$log_dir/dishonest.log"; then
+      echo "подсадка dishonest: окно не сказало о нечестном зерне или не взяло другое — out/log/dishonest.log" >&2
+      exit 1
+    fi
+    # Окно на пару секунд: ветер доходит до шейдеров — без экрана у Godot нет видеокарты, проверить нечем.
+    small="--windowed --resolution 640x360 --position 40,60 --always-on-top"
+    _limit=120; strict wind "$godot" --path . $small -- --check 60 --wind 90 2
+    grep -q "ветер: в шейдерах как задано" "$log_dir/wind.log" \
+      || { echo "ветер: проверка в окне не сказала «как задано» — out/log/wind.log" >&2; exit 1; }
+    caught wind "$godot" --path . $small -- --check 60 --wind 90 2 --fault wind
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, ветер в окне — чисто; подсадки pan, zoom и wind пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
-    nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate
-    nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=ExportRelease -r osx-arm64 -p:VotchinaRelock=true --force-evaluate
+    standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate
+    # Restore под osx-arm64 просит пакет среды .NET; пока его нет в кэше (до fetch), restore падает на нём одном,
+    # а lock-файл экспорта уже записан — пакеты среды в lock-файлы не входят.
+    _pack="${NUGET_PACKAGES:-$HOME/.nuget/packages}/microsoft.netcore.app.runtime.osx-arm64"
+    if [ -d "$_pack" ]; then
+      standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=ExportRelease -r osx-arm64 -p:VotchinaRelock=true --force-evaluate
+    else
+      standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=ExportRelease -r osx-arm64 -p:VotchinaRelock=true --force-evaluate \
+        > "$here/out/relock-export.log" 2>&1 || true
+      if grep -v -q -E 'Microsoft\.NETCore\.App\.Runtime\.osx-arm64|^\s*$' "$here/out/relock-export.log"; then
+        cat "$here/out/relock-export.log" >&2; exit 1
+      fi
+      echo "пакета среды .NET в кэше ещё нет (game/godot.sh fetch) — restore экспорта пройдёт после него, lock-файл записан"
+    fi
+    # Итог restore (project.assets.json) — снова обычной сборки, закреплённый: его читает тест пакетов стенда.
+    standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug
     echo "lock-файлы: game/packages.Debug.lock.json, game/packages.ExportRelease.lock.json" ;;
   templates)
     # Свой шаблон arm64 из официальных шаблонов 4.7.2 (развилка «свой шаблон arm64», журнал решений).
@@ -131,7 +216,7 @@ case "${1:-help}" in
   <auditSources><clear /></auditSources>
 </configuration>
 XML
-    dotnet restore Game.csproj -nologo -p:Configuration=ExportRelease -r osx-arm64 -p:VotchinaRelock=true \
+    standing dotnet restore Game.csproj -nologo -p:Configuration=ExportRelease -r osx-arm64 -p:VotchinaRelock=true \
       --configfile out/export/nuget.fetch.config
     pack=$(ls -d "${NUGET_PACKAGES:-$HOME/.nuget/packages}"/microsoft.netcore.app.runtime.osx-arm64/*/ | tail -1)
     dotnet nuget verify --all "$pack"*.nupkg
@@ -141,7 +226,7 @@ XML
     take_lock; build; import
     app="$here/out/export/Вотчина.app"
     rm -rf "$app"
-    strict export "$godot" --headless --path . --export-release "macOS" "$app"
+    _limit=1800; standing strict export "$godot" --headless --path . --export-release "macOS" "$app"   # экспорт сам собирает C# и ядро
     codesign --verify --deep --strict --verbose=2 "$app"
     for f in "$app/Contents/MacOS/"*; do printf '%s: ' "$(basename "$f")"; lipo -archs "$f"; done
     echo "экспорт: game/out/export/Вотчина.app ($(du -sh "$app" | cut -f1))" ;;
@@ -149,7 +234,7 @@ XML
     [ $# -ge 2 ] || { echo "нужен скрипт: game/godot.sh tool res://art/tools/ИМЯ.gd [ключи]" >&2; exit 2; }
     script="$2"; shift 2
     take_lock; import
-    strict "tool-$(basename "$script" .gd)" "$godot" --headless --path . --script "$script" -- "$@"
+    _limit=900; strict "tool-$(basename "$script" .gd)" "$godot" --headless --path . --script "$script" -- "$@"
     grep -v -E '^Godot Engine|^$' "$log_dir/tool-$(basename "$script" .gd).log" || true ;;
   snap)
     [ $# -ge 2 ] || { echo "нужно имя снимка: game/godot.sh snap ИМЯ [ключи]" >&2; exit 2; }
@@ -157,7 +242,7 @@ XML
     window="--windowed --resolution 1920x1080 --position 40,60"
     if [ "${1:-}" = "--full" ]; then window="--maximized"; shift; fi   # во весь экран, в настоящих пикселях окна
     take_lock; build; import
-    strict "snap-$name" "$godot" --path . $window --always-on-top \
+    _limit=180; strict "snap-$name" "$godot" --path . $window --always-on-top \
       --disable-vsync --fixed-fps 60 -- --snap "$name" "$@"
     echo "снимок: game/out/snap/$name.png и $name.json" ;;
   compare)
@@ -176,7 +261,7 @@ XML
     take_lock; build; import; drop_lock
     mkdir -p "$log_dir"
     pmset -g therm > "$log_dir/bench-$stamp-therm-before.txt" 2>&1 || true
-    strict "bench-$stamp" "$godot" --path . --maximized $vsync -- --bench "$seconds" --bench-name "$stamp" "$@"
+    _limit=$(( ${seconds%.*} + 300 )); strict "bench-$stamp" "$godot" --path . --maximized $vsync -- --bench "$seconds" --bench-name "$stamp" "$@"
     pmset -g therm > "$log_dir/bench-$stamp-therm-after.txt" 2>&1 || true
     grep -h "нагрев" "$log_dir/bench-$stamp.log"
     echo "замер: game/out/bench/$stamp.csv и .json; тепло до и после — game/out/log/bench-$stamp-therm-*.txt" ;;
@@ -204,5 +289,5 @@ XML
     take_lock; build; drop_lock
     exec sandbox-exec -p "$nonet" "$godot" --path . -e ;;
   *)
-    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//' ;;
+    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -20,6 +20,7 @@ public partial class ViewPanel : CanvasLayer
     };
 
     public SunClock Clock { get; set; } = null!;
+    public Wind Wind { get; set; } = null!;
     public WorldEnvironment World { get; set; } = null!;
     public bool StartOpen { get; set; }
 
@@ -53,6 +54,9 @@ public partial class ViewPanel : CanvasLayer
         Row(box, "насыщенность", "Цвет: насыщенность", 0.3f, 1.8f, 0.02f, () => Env.AdjustmentSaturation, v => Env.AdjustmentSaturation = v);
         Row(box, "контраст", "Цвет: контраст", 0.6f, 1.6f, 0.02f, () => Env.AdjustmentContrast, v => Env.AdjustmentContrast = v);
         Row(box, "яркость", "Цвет: яркость", 0.6f, 1.6f, 0.02f, () => Env.AdjustmentBrightness, v => Env.AdjustmentBrightness = v);
+        // Ветер — как у ядра (этап 3): откуда дует, 0 — север, 90 — восток; сила 0 тихо, 1 ветер, 2 сильный.
+        Row(box, "ветер_откуда_град", "Ветер: откуда, °", 0f, 359f, 1f, () => Wind.From, v => Wind.From = v);
+        Row(box, "ветер_сила", "Ветер: сила 0–2", 0f, 2f, 0.05f, () => Wind.Force, v => Wind.Force = v);
         Choice(box, "Сглаживание", RenderModes.All.Select(m => m.Title).ToArray(),
             Array.FindIndex(RenderModes.All, m => m.Key == AaMode), i =>
             {
