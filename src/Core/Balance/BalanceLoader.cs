@@ -133,6 +133,10 @@ public static class BalanceLoader
         if (c.SideMargin is null && c.Gap is null)
             errors.Add(new("buildings.json", "construction.side_margin", null,
                 "нет полосы зазора (14.9): нужно side_margin — полоса с боков и сзади, м, — или прежний gap"));
+        else if (c.SideMargin is not null && c.Gap is not null)
+            // поле, что молча не в счёт, — тот же класс, что тихий выход из проверки (проверка core/door 30.11)
+            errors.Add(new("buildings.json", "construction.gap", null,
+                "заданы и gap, и side_margin: полосы теперь — side_margin с боков и сзади и front_margin перед дверью, gap больше не в счёт — убери его"));
         foreach (var bl in data.Buildings.Buildings)
         {
             CheckPlace(bl, errors);

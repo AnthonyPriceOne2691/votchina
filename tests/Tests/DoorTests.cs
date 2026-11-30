@@ -220,7 +220,6 @@ public static class DoorTests
             (TestWorld.B, 150, 150, "нынешние таблицы: только gap 3 — по 1,5 м со всех сторон, как было"),
             (Tables(c => { c.Remove("gap"); c["side_margin"] = Metres("с боков", 1.25); }), 125, 125, "только side_margin 1,25 — спереди как с боков"),
             (Tables(c => c["front_margin"] = Metres("перед дверью", 3)), 300, 150, "gap 3 и front_margin 3 — с боков половина gap"),
-            (Tables(c => c["side_margin"] = Metres("с боков", 1.25)), 125, 125, "gap 3 и side_margin 1,25 — gap уже не в счёт"),
         })
             foreach (var (how, need) in new[] { ("дверь к двери", 2 * front), ("бок к боку", 2 * side) })
                 foreach (var (wall, ok) in new[] { (need - 10, false), (need, true) })
@@ -305,6 +304,9 @@ public static class DoorTests
         var none = Load(c => c.Remove("gap"), null);
         Assert.False(none.Ok, "ни gap, ни side_margin — таблицы не грузятся");
         Assert.True(none.Errors.Any(e => e.Path == "construction.side_margin"), "ошибка называет поле: " + string.Join("; ", none.Errors.Select(e => e.Path)));
+        var both = Load(c => c["side_margin"] = Metres("с боков", 1.25), null);
+        Assert.False(both.Ok, "и gap, и side_margin — таблицы не грузятся: gap молча не в счёт был бы тихим выходом");
+        Assert.True(both.Errors.Any(e => e.Path == "construction.gap" && e.Text.Contains("убери", StringComparison.Ordinal)), "ошибка на gap: " + string.Join("; ", both.Errors.Select(e => e.Text)));
         foreach (var (door, says) in new[] { (3.0, "на стене"), (-3.0, "на стене"), (0.905, "сантиметрах") })
         {
             var r = Load(_ => { }, door);
@@ -322,11 +324,11 @@ public static class DoorTests
     /// и закладка (Start.FindSpot → CheckSite), — здесь полосы считаем сами, прямоугольниками под 0°, без кода ядра.
     /// </summary>
     [Test("14.9")]
-    public static void Start_buildings_keep_their_strips_on_100_seeds_of_every_size()
+    public static void Start_buildings_keep_their_strips_on_20_seeds_of_every_size()
     {
         int maps = 0, pairs = 0;
         foreach (int size in new[] { 64, 96, 128 })
-            for (ulong seed = 1; seed <= 100; seed++)
+            for (ulong seed = 1; seed <= 20; seed++) // в гейте — 20 зёрен; 300 карт разом прогоняет проверяющий (решение ведущего 30.11)
             {
                 var g = Game.New(T, new Settings(seed, size, (Season)(int)(seed % 4)));
                 var bs = g.W.Buildings;
@@ -348,7 +350,7 @@ public static class DoorTests
                     }
                 maps++;
             }
-        Assert.True(maps == 300 && pairs >= 300, $"карт {maps}, пар {pairs}");
+        Assert.True(maps == 60 && pairs >= 60, $"карт {maps}, пар {pairs}");
     }
 
     /// <summary>Постройка под 0° с полосой, см: 1,5 м с боков и сзади (на север), 3 м перед дверью (на юг).</summary>
