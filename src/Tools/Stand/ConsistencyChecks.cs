@@ -7,7 +7,8 @@ namespace Votchina.Tools.Stand;
 
 /// <summary>
 /// Слой 0, семейство К: согласованность документов, данных и реестров (план, «Стенд», «Согласованность»).
-/// К1 — реестр возможностей против таблиц; К2 — открытые вопросы со сроком; К3 — ушедшие слова в живых документах.
+/// К1 — реестр возможностей против таблиц; К2 — открытые вопросы со сроком; К3 — ушедшие слова и слова «вместо»
+/// (use_instead_of) в живых документах.
 /// Реестры написаны агентами и читаются нестрого (JsonNode): обязательные поля проверяются здесь.
 /// Уровни находок и этап проекта — из stand/checks.json (levels, stage_gate): их решает судья.
 /// </summary>
@@ -129,14 +130,14 @@ public static class ConsistencyChecks
             docs++;
             foreach (var w in words)
             {
-                string replaced = (string?)w["replaced_by"] ?? "";
+                string replaced = Fold((string?)w["replaced_by"] ?? "");
                 var forms = new[] { (string?)w["word"] ?? "" }.Concat(w["also"]?.AsArray().Select(a => (string?)a ?? "") ?? [])
                     .Where(s => s.Length > 0).ToList();
-                var ok = w["ok_phrases"]?.AsArray().Select(a => (string?)a ?? "").Where(s => s.Length > 0).ToList() ?? [];
-                var rx = new Regex(@"(?<!\w)(" + string.Join("|", forms.Select(Regex.Escape)) + @")(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                var ok = Strings(w["ok_phrases"]);
+                var rx = Words(forms);
                 for (int i = 0; i < lines.Length; i++)
                 {
-                    string line = lines[i];
+                    string line = Fold(lines[i]);
                     // «Возраста нет», «без семьи», «возраст … ушли» — объяснение, что слова больше нет, а не старое слово.
                     var hit = rx.Matches(line).FirstOrDefault(m => !Explained(line, m));
                     if (hit is null) continue;
@@ -145,13 +146,94 @@ public static class ConsistencyChecks
                     if (ok.Any(o => line.Contains(o, StringComparison.OrdinalIgnoreCase))) continue;
                     hits++;
                     f.Add(new("К3", $"К3:{doc}:{i + 1}:{w["word"]}", lv.Of(l => l.K3Obsolete), "0а",
-                        $"{doc}, строка {i + 1}: ушедшее слово «{hit.Value}»",
-                        $"с {w["since"]} вместо него — «{replaced}»: {Trim(line)}"));
+                        $"{doc}, строка {i + 1}: ушедшее слово «{lines[i].Substring(hit.Index, hit.Length)}»",
+                        $"с {w["since"]} вместо него — «{w["replaced_by"]}»: {Trim(lines[i])}"));
                 }
             }
         }
-        f.Add(new("К3", "К3", Verdict.Info, "0а", "сверка ушедших слов", $"документов {docs}, слов {words.Count}, мест {hits}"));
+        var (phrases, strict, hints) = InsteadOf(root, readDoc, lv, f);
+        f.Add(new("К3", "К3", Verdict.Info, "0а", "сверка ушедших слов и слов «вместо»",
+            $"документов {docs}, слов {words.Count}, мест {hits}; «вместо» — слов {phrases}, мест {strict}, подсказок {hints}"));
     }
+
+    // ---------- К3. Слова «вместо» (use_instead_of) в живых документах ----------
+
+    static readonly string[] StrictStatuses = ["решён", "в документах"];
+
+    /// <summary>
+    /// Слова, которых избегаем (поле use_instead_of у термина словаря), — по шапке словаря (meta.matching): у «решён» и
+    /// «в документах» строго, находка уровня К3; у «предложен» — подсказка (справочно); у «открыт» — не проверяется.
+    /// Целые слова без учёта регистра и ё/е. Части названий не запрещаются: место внутри названия термина (word, also),
+    /// и длиннее слова, и равного ему, — не находка («закон» — сам термин, его «вместо» у ориентира — про смысл).
+    /// Отрицания рядом здесь не спасают: шапка велит строго, а «мягкая отмена» — не отмена слова. Законный оборот —
+    /// поле ok_phrases у термина, как у ушедших слов. Слово «вместо» у нескольких терминов — одна находка на место.
+    /// </summary>
+    static (int Phrases, int Strict, int Hints) InsteadOf(JsonNode root, Func<string, string[]?> readDoc, Levels? lv, List<Finding> f)
+    {
+        var terms = root["terms"]?.AsArray().OfType<JsonObject>().ToList() ?? [];
+        var names = Words(terms.SelectMany(t => new[] { (string?)t["word"] ?? "" }.Concat(Strings(t["also"]))).Where(s => s.Length > 0).ToList());
+        var avoid = new Dictionary<string, Avoided>(StringComparer.OrdinalIgnoreCase);
+        foreach (var t in terms)
+        {
+            string status = (string?)t["status"] ?? "";
+            bool strict = StrictStatuses.Contains(status);
+            if (!strict && status != "предложен") continue; // «открыт» — не проверяется
+            foreach (string w in Strings(t["use_instead_of"]))
+            {
+                string key = Fold(w);
+                var a = avoid.TryGetValue(key, out var had) ? had : avoid[key] = new Avoided(w, Words([w]));
+                a.Strict |= strict;
+                a.Use.Add($"{t["word"]} ({status})");
+                a.Ok.AddRange(Strings(t["ok_phrases"]));
+            }
+        }
+        int strictHits = 0, hints = 0;
+        foreach (string doc in LivingDocs)
+        {
+            var lines = readDoc(doc);
+            if (lines is null) continue;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = Fold(lines[i]);
+                var spans = names.Matches(line).Select(m => (m.Index, End: m.Index + m.Length)).ToList();
+                foreach (var a in avoid.Values)
+                {
+                    var hit = a.Rx.Matches(line).FirstOrDefault(m => !spans.Any(s => s.Index <= m.Index && m.Index + m.Length <= s.End));
+                    if (hit is null || a.Ok.Any(o => line.Contains(Fold(o), StringComparison.OrdinalIgnoreCase))) continue;
+                    if (a.Strict) strictHits++;
+                    else hints++;
+                    string use = string.Join(" или ", a.Use.Distinct());
+                    f.Add(new("К3", $"К3:вместо:{doc}:{i + 1}:{a.Word}", a.Strict ? lv.Of(l => l.K3Obsolete) : Verdict.Info, "0а",
+                        $"{doc}, строка {i + 1}: «{lines[i].Substring(hit.Index, hit.Length)}» — словарь {(a.Strict ? "велит" : "советует")}: {use}",
+                        $"stand/glossary.json, use_instead_of: {Trim(lines[i])}"));
+                }
+            }
+        }
+        return (avoid.Count, strictHits, hints);
+    }
+
+    sealed class Avoided(string word, Regex rx)
+    {
+        public string Word { get; } = word;
+        public Regex Rx { get; } = rx;
+        public bool Strict { get; set; }
+        public List<string> Use { get; } = [];
+        public List<string> Ok { get; } = [];
+    }
+
+    /// <summary>Шапка словаря: сверка без учёта ё/е. Длина строки та же, поэтому места совпадают с исходной строкой.</summary>
+    static string Fold(string s) => s.Replace('ё', 'е').Replace('Ё', 'Е');
+
+    /// <summary>Целые слова (и обороты) без учёта регистра и ё/е; длинные — первыми.</summary>
+    static Regex Words(IEnumerable<string> forms)
+    {
+        var list = forms.Select(Fold).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Length).ToList();
+        // без слов — ничего не ловит: пустая группа «()» нашла бы пустое место в каждой строке
+        return list.Count == 0 ? new Regex("(?!)") : new(@"(?<!\w)(" + string.Join("|", list.Select(Regex.Escape)) + @")(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    static List<string> Strings(JsonNode? node) =>
+        node is JsonArray arr ? arr.Select(a => a is JsonValue v && v.TryGetValue(out string? s) ? s : "").Where(s => s.Length > 0).ToList() : [];
 
     static readonly char[] ClauseEnd = ['.', ';', '!', '?'];
 
