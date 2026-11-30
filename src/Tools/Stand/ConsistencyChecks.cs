@@ -133,7 +133,7 @@ public static class ConsistencyChecks
                 string replaced = Fold((string?)w["replaced_by"] ?? "");
                 var forms = new[] { (string?)w["word"] ?? "" }.Concat(w["also"]?.AsArray().Select(a => (string?)a ?? "") ?? [])
                     .Where(s => s.Length > 0).ToList();
-                var ok = Strings(w["ok_phrases"]);
+                var ok = Strings(w["ok_phrases"]).Select(Fold).ToList(); // строка уже сведена по ё/е — и обороты тоже
                 var rx = Words(forms);
                 for (int i = 0; i < lines.Length; i++)
                 {
@@ -172,21 +172,7 @@ public static class ConsistencyChecks
     {
         var terms = root["terms"]?.AsArray().OfType<JsonObject>().ToList() ?? [];
         var names = Words(terms.SelectMany(t => new[] { (string?)t["word"] ?? "" }.Concat(Strings(t["also"]))).Where(s => s.Length > 0).ToList());
-        var avoid = new Dictionary<string, Avoided>(StringComparer.OrdinalIgnoreCase);
-        foreach (var t in terms)
-        {
-            string status = (string?)t["status"] ?? "";
-            bool strict = StrictStatuses.Contains(status);
-            if (!strict && status != "предложен") continue; // «открыт» — не проверяется
-            foreach (string w in Strings(t["use_instead_of"]))
-            {
-                string key = Fold(w);
-                var a = avoid.TryGetValue(key, out var had) ? had : avoid[key] = new Avoided(w, Words([w]));
-                a.Strict |= strict;
-                a.Use.Add($"{t["word"]} ({status})");
-                a.Ok.AddRange(Strings(t["ok_phrases"]));
-            }
-        }
+        var avoid = Avoid(root, terms, lv, f);
         int strictHits = 0, hints = 0;
         foreach (string doc in LivingDocs)
         {
@@ -198,8 +184,10 @@ public static class ConsistencyChecks
                 var spans = names.Matches(line).Select(m => (m.Index, End: m.Index + m.Length)).ToList();
                 foreach (var a in avoid.Values)
                 {
-                    var hit = a.Rx.Matches(line).FirstOrDefault(m => !spans.Any(s => s.Index <= m.Index && m.Index + m.Length <= s.End));
-                    if (hit is null || a.Ok.Any(o => line.Contains(Fold(o), StringComparison.OrdinalIgnoreCase))) continue;
+                    // законный оборот прощает только место внутри себя, а не всю строку (проверка 30.11)
+                    var ok = Occurrences(line, a.Ok);
+                    var hit = a.Rx.Matches(line).FirstOrDefault(m => !Inside(spans, m) && !Inside(ok, m));
+                    if (hit is null) continue;
                     if (a.Strict) strictHits++;
                     else hints++;
                     string use = string.Join(" или ", a.Use.Distinct());
@@ -211,6 +199,61 @@ public static class ConsistencyChecks
         }
         return (avoid.Count, strictHits, hints);
     }
+
+    /// <summary>
+    /// Слова «вместо» по терминам: строгие («решён», «в документах») и подсказки («предложен»); запись термина с чужим
+    /// статусом или use_instead_of не списком — находка К0, а не молчаливый выход термина из проверки (проверка 30.11).
+    /// Слово, которое уже в ушедших, «вместо» не проверяет: на одну ошибку — одна находка, и законная отметка ушедших
+    /// («убрано») действует («довольство», «радость города», «рождение» стояли в обоих списках).
+    /// </summary>
+    static Dictionary<string, Avoided> Avoid(JsonNode root, List<JsonObject> terms, Levels? lv, List<Finding> f)
+    {
+        var gone = (root["obsolete"]?.AsArray().OfType<JsonObject>() ?? [])
+            .SelectMany(o => new[] { (string?)o["word"] ?? "" }.Concat(Strings(o["also"]))).Select(Fold).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var known = root["meta"]?["statuses"] is JsonObject st ? st.Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal) : ["решён", "в документах", "предложен", "открыт"];
+        var avoid = new Dictionary<string, Avoided>(StringComparer.OrdinalIgnoreCase);
+        foreach (var t in terms)
+        {
+            string? status = Status(t, known, lv, f);
+            bool strict = status is not null && StrictStatuses.Contains(status);
+            if (!strict && status != "предложен") continue; // «открыт» и чужой статус — не проверяются
+            foreach (string w in Strings(t["use_instead_of"]).Where(w => !gone.Contains(Fold(w))))
+            {
+                string key = Fold(w);
+                var a = avoid.TryGetValue(key, out var had) ? had : avoid[key] = new Avoided(w, Words([w]));
+                a.Strict |= strict;
+                a.Use.Add($"{t["word"]} ({status})");
+                a.Ok.AddRange(Strings(t["ok_phrases"]).Select(Fold));
+            }
+        }
+        return avoid;
+    }
+
+    /// <summary>Статус термина из списка шапки; иначе — находка К0 и null. use_instead_of не списком — тоже К0.</summary>
+    static string? Status(JsonObject t, HashSet<string> known, Levels? lv, List<Finding> f)
+    {
+        string id = (string?)t["id"] ?? "?", word = (string?)t["word"] ?? id;
+        if (t["use_instead_of"] is JsonNode u && u is not JsonArray)
+            f.Add(new("К0", $"К0:glossary:{id}:use_instead_of", lv.Of(l => l.K0Unreadable), "0а", $"stand/glossary.json: у «{word}» use_instead_of — не список",
+                $"нужен список строк, а записано {u.ToJsonString()}"));
+        string status = t["status"] is JsonValue sv && sv.TryGetValue(out string? sval) ? sval : "";
+        if (known.Contains(status)) return status;
+        f.Add(new("К0", $"К0:glossary:{id}:status", lv.Of(l => l.K0Unreadable), "0а", $"stand/glossary.json: у «{word}» статус «{status}» не из списка",
+            $"статусы — {string.Join(", ", known)}; пока статус не из них, «вместо» у термина не проверяется"));
+        return null;
+    }
+
+    /// <summary>Все места оборотов в строке, без учёта регистра.</summary>
+    static List<(int Index, int End)> Occurrences(string line, IEnumerable<string> phrases)
+    {
+        var list = new List<(int Index, int End)>();
+        foreach (string p in phrases.Where(p => p.Length > 0))
+            for (int at = line.IndexOf(p, StringComparison.OrdinalIgnoreCase); at >= 0; at = line.IndexOf(p, at + 1, StringComparison.OrdinalIgnoreCase))
+                list.Add((at, at + p.Length));
+        return list;
+    }
+
+    static bool Inside(List<(int Index, int End)> spans, Match m) => spans.Any(s => s.Index <= m.Index && m.Index + m.Length <= s.End);
 
     sealed class Avoided(string word, Regex rx)
     {
@@ -238,10 +281,11 @@ public static class ConsistencyChecks
     static readonly char[] ClauseEnd = ['.', ';', '!', '?'];
 
     /// <summary>Отрицание перед словом: «нет детей», «без семьи», «вместо довольства» — через одно слово самое большее.</summary>
-    static readonly Regex NegBefore = new(@"(?<!\w)(нет|без|вместо)\s+(\w+\s+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Отрицания ищутся в строке, сведённой по ё/е, — значит, и сами они сведены: «ушёл» иначе не находился (проверка 30.11).
+    static readonly Regex NegBefore = new(Fold(@"(?<!\w)(нет|без|вместо)\s+(\w+\s+)?$"), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>Отрицание после слова в той же части предложения, не дальше 40 знаков: «возраста нет», «толпа … ушли», «убраны».</summary>
-    static readonly Regex NegAfter = new(@"^[^.;!?]{0,40}?(?<!\w)(нет|убран\w*|ушл\w*|ушёл|отмен\w*|устарел\w*|не нужн\w*)(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex NegAfter = new(Fold(@"^[^.;!?]{0,40}?(?<!\w)(нет|убран\w*|ушл\w*|ушёл|отмен\w*|устарел\w*|не нужн\w*)(?!\w)"), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     static bool Explained(string line, Match m)
     {
