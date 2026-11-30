@@ -43,7 +43,7 @@ public static class Layer0
         if (load.Data is { } b)
         {
             if (load.Errors.Count == 0)
-                findings.Add(new("А1", "А1", Verdict.Ok, "0а", "таблицы по схеме", $"{RuWords.Count(BalanceLoader.Files.Length, "файл", "файла", "файлов")}, чисел {b.Entries.Count}"));
+                findings.Add(new("А1", "А1", Verdict.Ok, "0а", "таблицы по схеме", TablesText(BalanceLoader.Files.Length, b.Entries.Count)));
             TableChecks(b, readStand, readDoc, checks, findings);
             if (sd is not null && Structural(findings))
                 findings.Add(new("Т0", "Т0:skipped", Verdict.Miss, "0а", "бумажная модель не считалась",
@@ -110,6 +110,9 @@ public static class Layer0
         Accept(findings, sd.Accepted, c.Levels);
         return paper;
     }
+
+    /// <summary>Текст А1 «таблицы по схеме»: «14 файлов, чисел 241» — число файлов со словом в нужном падеже.</summary>
+    public static string TablesText(int files, int numbers) => $"{RuWords.Count(files, "файл", "файла", "файлов")}, чисел {numbers}";
 
     /// <summary>Счёт справочной находки в строку «проверено» («Контур»: сводка пишет, сколько проверено).</summary>
     static string Info(List<Finding> findings, string key, string label) =>

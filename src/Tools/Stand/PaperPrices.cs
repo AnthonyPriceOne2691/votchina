@@ -105,7 +105,7 @@ public sealed partial class Paper
     }
 
     /// <summary>Почему у Д10 нет пар: сколько товаров берут гости и у скольких цена у гостей «нет числа».</summary>
-    static string NoPairs(int goods, int open) => (goods, open) switch
+    public static string NoPairs(int goods, int open) => (goods, open) switch
     {
         (0, _) => "гости не покупают ни одного товара",
         (_, 0) => $"гости покупают {RuWords.Count(goods, "товар", "товара", "товаров")}, но ни у одного нет цены у гостей и источника с трудом",

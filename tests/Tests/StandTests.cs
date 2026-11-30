@@ -396,7 +396,9 @@ public static class StandTests
     public static void Count_words_at_call_sites()
     {
         string a1 = Get(Run(), "А1")?.Text ?? "";
-        Assert.True(a1.StartsWith(RuWords.Count(BalanceLoader.Files.Length, "файл", "файла", "файлов") + ", чисел ", StringComparison.Ordinal), "А1: " + a1);
+        Assert.Equal(Layer0.TablesText(BalanceLoader.Files.Length, BalanceLoader.Load(Repo.ReadBalance).Data!.Entries.Count), a1, "А1 в сводке — этим текстом");
+        foreach (var (n, want) in new[] { (1, "1 файл, чисел 7"), (2, "2 файла, чисел 7"), (5, "5 файлов, чисел 7"), (21, "21 файл, чисел 7") })
+            Assert.Equal(want, Layer0.TablesText(n, 7), $"А1 на {n} файлах");
         foreach (var (n, want) in new[] { (2, "2 раза"), (5, "5 раз"), (21, "21 раз") })
         {
             var acc = Run(standFile: "accepted", standPatch: root =>
