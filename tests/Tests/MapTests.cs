@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using Votchina.Core;
 using Votchina.Core.Balance;
 using Votchina.Core.Maps;
@@ -40,6 +42,46 @@ public static class MapTests
             if (x.Id != y.Id || x.River != y.River || x.Cells != y.Cells || x.Fish != y.Fish) return $"водоём {x.Id}";
         }
         return "";
+    }
+
+    /// <summary>Отпечаток карты: SHA-256 по старту, всем слоям и водоёмам, первые 16 знаков.</summary>
+    internal static string Hash(MapData m)
+    {
+        var bytes = new List<byte>();
+        bytes.AddRange(BitConverter.GetBytes(m.StartX));
+        bytes.AddRange(BitConverter.GetBytes(m.StartY));
+        foreach (short h in m.Height) bytes.AddRange(BitConverter.GetBytes(h));
+        bytes.AddRange(m.LandLayer);
+        foreach (short f in m.Fertility) bytes.AddRange(BitConverter.GetBytes(f));
+        bytes.AddRange(m.TreeLayer);
+        bytes.AddRange(m.Growth);
+        bytes.AddRange(m.ItemLayer);
+        bytes.AddRange(m.WaterLayer);
+        foreach (var w in m.Waters) bytes.AddRange(Encoding.UTF8.GetBytes($"{w.Id},{w.River},{w.Cells},{w.Fish.Raw};"));
+        return Convert.ToHexString(SHA256.HashData(bytes.ToArray()))[..16];
+    }
+
+    [Test("3.4")]
+    public static void Maps_without_the_optional_fields_match_the_reference()
+    {
+        // Эталон 30.11: без необязательных полей честности (honest.build_cells, honest.farm_plots) карты побайтно прежние.
+        // Ловит и правку генератора, которую не видят другие тесты (порча NearAlong + 1 меняла 798 карт из 1200 при зелёных
+        // тестах). Эталон меняется только намеренно — правкой генератора, с записью в журнал баланса: что поменялось и на
+        // скольких картах.
+        var b = MapHonestyTests.Norms(("build_cells", null), ("farm_plots", null));
+        (int Size, ulong Seed, string Hash)[] reference =
+        [
+            (64, 1, "CDE7C737973BD910"), (64, 2, "2DA5591A3EFEC897"),
+            (96, 1, "5BFF09862FFA3BFA"), (96, 2, "4A5303FB186DF758"),
+            (128, 1, "36822479539E59F9"), (128, 2, "4EA02C95F4C593C9"),
+        ];
+        var wrong = new List<string>();
+        foreach (var (size, seed, hash) in reference)
+        {
+            string got = Hash(MapGen.Generate(b, seed, size, North).Map);
+            if (got != hash) wrong.Add($"карта {size}, зерно {seed}: эталон {hash}, вышло {got}");
+        }
+        Assert.True(wrong.Count == 0, "карты разошлись с эталоном: " + string.Join("; ", wrong));
     }
 
     [Test("3.4")]

@@ -11,8 +11,17 @@ namespace Votchina.Tests;
 /// </summary>
 public static class MapTownTests
 {
+    // 800 — жадная норма: «просторно» перестраивает около 70 % карт, правилам перестройки есть что проверять
     const int Size = 64, S = 32, Norm = 800;
     const string Rebuilt = "место под город:";
+    /// <summary>Порог геймдизайнера 30.11 (механика 3.5): 700 клеток-углов в радиусе. Пока поля нет в map.json, тесты ставят его патчем.</summary>
+    internal const int DesignerNorm = 700;
+
+    static readonly Lazy<BalanceData> withTown = new(() =>
+        MapTests.Data.Map.Honest.BuildCells is null ? MapHonestyTests.Norms(("build_cells", DesignerNorm)) : MapTests.Data);
+
+    /// <summary>Таблицы со строкой «место под город»: как в map.json, а нет там поля — с порогом геймдизайнера.</summary>
+    internal static BalanceData WithTown => withTown.Value;
 
     static BalanceData Data => MapTests.Data;
     static int R => Data.Map.Honest.Radius.Value.Whole32;
@@ -93,6 +102,27 @@ public static class MapTownTests
         Assert.True(Honesty.Check(Flat(), without).Lines.All(l => l.What != Honesty.Town), "поля honest.build_cells нет — строки «место под город» нет");
         var with = Honesty.Check(Flat(), MapHonestyTests.Norms(("build_cells", Norm))).Line(Honesty.Town);
         Assert.Equal((long)Norm, with.Need, "поле есть — строка с нормой из таблиц");
+    }
+
+    [Test("3.5")]
+    public static void Maps_are_honest_on_50_seeds_of_each_size_with_the_town_norm_700()
+    {
+        // порог геймдизайнера патчем, пока его нет в map.json: внесёт — гейт не покраснеет (замер 30.11 на 1000 зёрнах:
+        // «просторно» перестраивает около 15 % карт, все честны с первой попытки)
+        var b = MapHonestyTests.Norms(("build_cells", DesignerNorm));
+        var misses = new List<string>();
+        int maps = 0;
+        foreach (int size in MapTests.Sizes(b))
+            for (ulong seed = 1; seed <= 50; seed++)
+            {
+                var (map, report) = MapGen.Generate(b, seed, size, MapTests.North);
+                var h = Honesty.Check(map, b);
+                maps++;
+                if (!h.Ok || report.Attempts != 1 || !report.Honest)
+                    misses.Add($"карта {size}, зерно {seed}: {h.Misses} (попыток {report.Attempts}, честна по отчёту: {report.Honest})");
+            }
+        Assert.Equal(150, maps, "карт проверено");
+        Assert.True(misses.Count == 0, "нечестные карты: " + string.Join("; ", misses));
     }
 
     [Test("3.5")]

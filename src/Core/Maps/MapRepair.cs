@@ -135,6 +135,8 @@ internal sealed class Fixer
     /// <summary>
     /// Мало воды с рыбой — пруд: круг на низком месте, вокруг достижимая суша, до другой воды не меньше трёх клеток;
     /// пологий берег не срезает ни площадку старта, ни вершину холма с плечом (<see cref="Keep"/>).
+    /// Место под город (3.5) починка не лечит — его даёт генератор («просторно», новая попытка), — но и не портит:
+    /// пруд, после которого углов избы стало бы меньше нормы, не копают (<see cref="TownToKeep"/>).
     /// </summary>
     void DigPond()
     {
@@ -147,13 +149,47 @@ internal sealed class Fixer
         var spots = ring.Where(i => D2(i) >= inner * inner && D2(i) <= outer * outer)
             .OrderBy(i => map.Height[i]).ThenBy(i => i).ToList();
         var keep = Keep();
+        long? town = TownToKeep();
+        bool townStopped = false;
         foreach (int c in spots)
         {
             if (!PondFits(c, r2) || CutsKept(c, r2, keep)) continue;
-            Dig(c, r2);
+            var before = town is null ? null : new Layers(map);
+            int cells = Dig(c, r2);
+            if (before is not null && Honesty.TownCells(map, Honesty.Reach(map), radius2, Honesty.SlopeCm(b)) < town)
+            {
+                before.Restore(map);
+                townStopped = true;
+                continue;
+            }
+            notes.Add($"вода: выкопан пруд в {cells} клеток");
             return;
         }
-        notes.Add("вода: пруду не нашлось места");
+        notes.Add(townStopped ? "вода: пруду не нашлось места — место под город ушло бы ниже нормы" : "вода: пруду не нашлось места");
+    }
+
+    /// <summary>Норма места под город, если строка есть и проходит, — её пруд не нарушает; иначе беречь нечего (null).</summary>
+    long? TownToKeep() => Honesty.Check(map, b).Lines.FirstOrDefault(l => l.What == Honesty.Town) is { Ok: true } town ? town.Need : null;
+
+    /// <summary>Слои карты, что меняет пруд, и число водоёмов — чтобы вернуть карту как была.</summary>
+    sealed class Layers(MapData m)
+    {
+        readonly short[] height = (short[])m.Height.Clone(), fertility = (short[])m.Fertility.Clone();
+        readonly byte[] land = (byte[])m.LandLayer.Clone(), tree = (byte[])m.TreeLayer.Clone(), growth = (byte[])m.Growth.Clone();
+        readonly byte[] item = (byte[])m.ItemLayer.Clone(), water = (byte[])m.WaterLayer.Clone();
+        readonly int waters = m.Waters.Count;
+
+        public void Restore(MapData to)
+        {
+            height.CopyTo(to.Height, 0);
+            fertility.CopyTo(to.Fertility, 0);
+            land.CopyTo(to.LandLayer, 0);
+            tree.CopyTo(to.TreeLayer, 0);
+            growth.CopyTo(to.Growth, 0);
+            item.CopyTo(to.ItemLayer, 0);
+            water.CopyTo(to.WaterLayer, 0);
+            to.Waters.RemoveRange(waters, to.Waters.Count - waters);
+        }
     }
 
     static int DiscCells(int r2)
@@ -215,7 +251,8 @@ internal sealed class Fixer
         return PondBankCm + over16 * PondSlopeCm / 16;
     }
 
-    void Dig(int c, int r2)
+    /// <summary>Копает пруд; ответ — сколько клеток воды.</summary>
+    int Dig(int c, int r2)
     {
         int cx = c % n, cy = c / n, rp = Noise.Sqrt(r2), id = map.Waters.Count + 1, cells = 0;
         if (id > byte.MaxValue) throw new InvalidOperationException($"водоёмов {id}: номер не влезает в слой");
@@ -243,7 +280,7 @@ internal sealed class Fixer
                 if (LandOf(i) == Land.Water) continue;
                 map.Height[i] = (short)Math.Min(map.Height[i], BankCm(x, y, cx, cy, r2));
             }
-        notes.Add($"вода: выкопан пруд в {cells} клеток");
+        return cells;
     }
 
     /// <summary>Мало пашни от нормы плодородия — луг становится пашней (поле растёт от поля), потом слабая пашня — сильной.</summary>
