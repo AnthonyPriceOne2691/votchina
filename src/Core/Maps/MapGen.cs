@@ -2,8 +2,21 @@ using Votchina.Core.Balance;
 
 namespace Votchina.Core.Maps;
 
-/// <summary>Как строилась карта (механика 3.4): сколько попыток ушло, что чинили и что пошло не по плану.</summary>
-public sealed record MapReport(int Attempts, IReadOnlyList<string> Repairs);
+/// <summary>
+/// Как строилась карта (механика 3.4): сколько попыток ушло, что чинили и что пошло не по плану.
+/// Honest — отданная карта честна (3.5). Нет — это лучшая из нечестных попыток: партию на ней <c>Game.New</c> не начинает
+/// (<see cref="DishonestMapException"/>), а стенд может её разглядывать.
+/// </summary>
+public sealed record MapReport(int Attempts, IReadOnlyList<string> Repairs, bool Honest);
+
+/// <summary>
+/// Генератор не дал честной карты и за <see cref="MapGen.MaxAttempts"/> попыток (механика 3.5): партию на ней не начинаем.
+/// Окно и стенд берут другое зерно; в <see cref="Report"/> — что не сошлось в каждой попытке.
+/// </summary>
+public sealed class DishonestMapException(MapReport report, string message) : Exception(message)
+{
+    public MapReport Report { get; } = report;
+}
 
 /// <summary>
 /// Генератор карты от старта по зерну (механика §3; разведка 04, приложение Г): старт у середины, русло через карту,
@@ -34,7 +47,7 @@ public static class MapGen
             var builder = new MapBuilder(b, reg, AttemptSeed(seed, attempt), size);
             var notes = builder.Build();
             var honesty = Honesty.Check(builder.Map, b);
-            if (honesty.Ok) return (builder.Map, new MapReport(attempt + 1, [.. failed, .. notes]));
+            if (honesty.Ok) return (builder.Map, new MapReport(attempt + 1, [.. failed, .. notes], Honest: true));
             failed.Add($"попытка {attempt + 1} не честна: {honesty.Misses}");
             int misses = honesty.Lines.Count(l => !l.Ok);
             if (misses < bestMisses)
@@ -45,7 +58,7 @@ public static class MapGen
             }
         }
         failed.AddRange(bestNotes);
-        return (best!, new MapReport(MaxAttempts, failed));
+        return (best!, new MapReport(MaxAttempts, failed, Honest: false));
     }
 
     /// <summary>
