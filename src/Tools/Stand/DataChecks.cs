@@ -24,7 +24,7 @@ public static class DataChecks
         Steps.Run(f, "А", "ссылки", () => Refs(b, f));
         Steps.Run(f, "А", "единицы и виды", () => UnitsAndKinds(b, f));
         Steps.Run(f, "А", "диапазоны", () => Ranges(b, f));
-        Steps.Run(f, "А", "этапы", () => StageOrder(b, f));
+        Steps.Run(f, "А", "этапы", () => StageOrder(b, lv, f));
         Steps.Run(f, "А", "пометки", () => Marks(b, lv, f));
         return f;
     }
@@ -265,7 +265,7 @@ public static class DataChecks
 
     // ---------- А5. Этап: ничто не опирается на более поздний этап ----------
 
-    static void StageOrder(BalanceData b, List<Finding> f)
+    static void StageOrder(BalanceData b, Levels? levels, List<Finding> f)
     {
         int before = f.Count;
         UnknownStages(b, f);
@@ -273,7 +273,7 @@ public static class DataChecks
         foreach (var bl in b.AllBuildings) BuildingOrder(b, bl, f);
         foreach (var p in b.Start.People)
             Later(f, b.Role(p.Role)?.Stage ?? "0а", "1", $"А5:start:{p.Role}", $"на старте роль {p.Role} более позднего этапа", "");
-        foreach (var lv in b.Trade.Levels) TradeOrder(b, lv, f);
+        foreach (var lv in b.Trade.Levels) TradeOrder(b, lv, levels, f);
         if (f.Count == before)
             f.Add(new("А5", "А5", Verdict.Ok, "0а", "этапы по порядку", "ничто не опирается на более поздний этап"));
     }
@@ -319,12 +319,17 @@ public static class DataChecks
         }
     }
 
-    static void TradeOrder(BalanceData b, TradeLevel lv, List<Finding> f)
+    /// <summary>
+    /// Ступень торга продаёт товар позднего этапа. По правилу 15.1 (выбор 30.11) так можно: гости повезут его с этапа товара.
+    /// Это уже не закон, а находка с уровнем из stand/checks.json (А5:sells; решение судьи 2026-11-30-товар-у-гостей-не-раньше-этапа).
+    /// </summary>
+    static void TradeOrder(BalanceData b, TradeLevel lv, Levels? levels, List<Finding> f)
     {
         string ls = lv.Stage ?? b.Building(lv.Building)?.Stage ?? "4";
-        foreach (string g in lv.Sells)
-            Later(f, GoodStage(b, g), ls, $"А5:sells:{lv.Building}:{g}", $"{b.Building(lv.Building)?.Name} (этап {ls}) продаёт «{b.Good(g)?.Name}» — товар этапа {GoodStage(b, g)}",
-                "гости привезут то, чему в игре ещё нет применения");
+        foreach (string g in lv.Sells.Where(g => Stages.Index(GoodStage(b, g)) > Stages.Index(ls)))
+            f.Add(new("А5", $"А5:sells:{lv.Building}:{g}", levels.Of(l => l.A5Sells), ls,
+                $"{b.Building(lv.Building)?.Name} (этап {ls}) продаёт «{b.Good(g)?.Name}» — товар этапа {GoodStage(b, g)}",
+                $"по правилу 15.1 гости повезут его с этапа {GoodStage(b, g)}; уровень — stand/checks.json, А5:sells"));
     }
 
     // ---------- А7. Пометки: открытые числа, толкования ----------
