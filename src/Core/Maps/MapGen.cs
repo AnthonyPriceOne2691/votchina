@@ -21,8 +21,8 @@ public sealed class DishonestMapException(MapReport report, string message) : Ex
 /// <summary>
 /// Генератор карты от старта по зерну (механика §3; разведка 04, приложение Г): старт у середины, русло через карту,
 /// озёра, рельеф с холмом под детинец, виды земли правилами, лес и предметы. Потом — честность (3.5) и починка (3.4);
-/// не помогла — новая попытка с зерном из ключа (зерно, номер попытки), не больше <see cref="MaxAttempts"/>.
-/// Одно (зерно, размер, край, таблицы) — побайтно одна карта.
+/// мало места под город — та же попытка просторнее; не помогло — новая попытка с зерном из ключа (зерно, номер попытки),
+/// не больше <see cref="MaxAttempts"/>. Одно (зерно, размер, край, таблицы) — побайтно одна карта.
 /// </summary>
 public static class MapGen
 {
@@ -44,18 +44,34 @@ public static class MapGen
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
             attempts++;
-            var builder = new MapBuilder(b, reg, AttemptSeed(seed, attempt), size);
-            var notes = builder.Build();
-            var honesty = Honesty.Check(builder.Map, b);
-            if (honesty.Ok) return (builder.Map, new MapReport(attempts, [.. failed, .. notes], Honest: true));
+            var (map, notes, honesty) = Attempt(b, reg, AttemptSeed(seed, attempt), size);
+            if (honesty.Ok) return (map, new MapReport(attempts, [.. failed, .. notes], Honest: true));
             failed.Add($"попытка {attempts} не честна: {honesty.Misses}");
             int misses = honesty.Lines.Count(l => !l.Ok);
             // первая попытка — лучшая, пока не нашлась с меньшим числом промахов
-            if (best is null || misses < best.Value.Misses) best = (builder.Map, notes, misses);
+            if (best is null || misses < best.Value.Misses) best = (map, notes, misses);
         }
         var (bestMap, bestNotes, _) = best!.Value;
         failed.AddRange(bestNotes);
         return (bestMap, new MapReport(attempts, failed, Honest: false));
+    }
+
+    /// <summary>
+    /// Одна попытка: карта, починка, честность. Мало места под город (3.5; строка есть, только когда в map.json есть
+    /// honest.build_cells) — та же попытка заново и просторнее (<see cref="MapBuilder"/>, roomy): русло в 9 клетках от старта,
+    /// озёра и болото — не в круге честности на стороне старта, холм — дальше по реке, если влезет. Зерно то же.
+    /// </summary>
+    static (MapData Map, List<string> Notes, HonestyReport Honesty) Attempt(BalanceData b, Region reg, ulong seed, int size)
+    {
+        var builder = new MapBuilder(b, reg, seed, size, roomy: false);
+        var notes = builder.Build();
+        var honesty = Honesty.Check(builder.Map, b);
+        if (honesty.Lines.FirstOrDefault(l => l.What == Honesty.Town) is not { Ok: false } town) return (builder.Map, notes, honesty);
+        var roomy = new MapBuilder(b, reg, seed, size, roomy: true);
+        var again = roomy.Build();
+        again.Insert(0, $"место под город: {town.Have} из {town.Need} — карта заново, просторнее: русло в 9 клетках от старта, "
+            + "озёра и болото — за кругом честности");
+        return (roomy.Map, again, Honesty.Check(roomy.Map, b));
     }
 
     /// <summary>
@@ -85,6 +101,7 @@ internal sealed partial class MapBuilder
     const int LakeMax16 = 96;
     const int LakeFromStart = 12;    // озеро не ближе к старту, клетки
     const int LakeGap = 15;          // от озера до другой воды — 3 клетки (5 на клетку)
+    const int RoomyBank16 = 144;     // просторно (место под город): ближний берег — 9 клеток, изгибы не ближе (правило 6–10)
 
     // 16 направлений через 22,5°: косинус и синус ×1024.
     static ReadOnlySpan<int> DirCos => [1024, 946, 724, 392, 0, -392, -724, -946, -1024, -946, -724, -392, 0, 392, 724, 946];
@@ -96,6 +113,9 @@ internal sealed partial class MapBuilder
     readonly ulong key;
     readonly int n;
     readonly int clearCells;
+    /// <summary>Просторно (место под город, 3.5): русло в RoomyBank16; озёра и болото — не на стороне старта в круге room2; холм дальше.</summary>
+    readonly bool roomy;
+    readonly int room2;
     readonly List<string> notes = [];
     readonly bool[] river;
     readonly bool[] water;
@@ -111,11 +131,14 @@ internal sealed partial class MapBuilder
 
     public MapData Map { get; }
 
-    public MapBuilder(BalanceData b, Region region, ulong seed, int size)
+    public MapBuilder(BalanceData b, Region region, ulong seed, int size, bool roomy)
     {
         this.b = b;
         this.region = region;
+        this.roomy = roomy;
         n = size;
+        int room = b.Map.Honest.Radius.Value.Whole32 + 1;
+        room2 = room * room;
         rng = Rng.Create(seed, "map");
         key = Hash.Mix(seed ^ Hash.Str("map-cells"));
         clearCells = b.Map.Honest.StartClearingCells.Value.Whole32;
@@ -175,6 +198,7 @@ internal sealed partial class MapBuilder
         var bendShort = Noise.Curve(rng, steps, 4 * MeanderShort);
         var widthWave = Noise.Curve(rng, steps, 4 * WidthWave);
         int bank16 = rng.Range(BankMin16, BankMax16);
+        if (roomy) bank16 = RoomyBank16;   // бросок остаётся: дальше по зерну всё то же
         int amp16 = 16 * Math.Min(MeanderCells, n / 6);
         offset16 = new int[steps];
         half16 = new int[steps];
@@ -188,8 +212,8 @@ internal sealed partial class MapBuilder
             // шум 1D почти весь в ±0,3 своего размаха: растягиваем вдвое, чтобы русло петляло
             int bend = Math.Clamp((bendLong[k] * 2 + bendShort[k]) * 2 / 3, -512, 512);
             int v = middle + (int)((long)bend * amp16 / 512 * calm / Noise.One);
-            // ни одна клетка русла не ближе 6 клеток к старту
-            long keep = BankMin16 + half16[k];
+            // ни одна клетка русла не ближе 6 клеток к старту (просторно — 9)
+            long keep = (roomy ? RoomyBank16 : BankMin16) + half16[k];
             long need = keep * keep - u16 * u16;
             if (need > 0) v = Math.Max(v, Noise.Sqrt(need) + 1);
             offset16[k] = v;
@@ -216,6 +240,9 @@ internal sealed partial class MapBuilder
             }
     }
 
+    /// <summary>Просторно — клетка в круге честности (с клеткой запаса под избу) на стороне старта: озеру и болоту туда нельзя.</summary>
+    bool Crowds(int i) => roomy && Dist2Start(i) <= room2 && StartSide(i % n, i / n);
+
     /// <summary>Клетка по ту же сторону русла, что и старт.</summary>
     bool StartSide(int x, int y)
     {
@@ -226,7 +253,7 @@ internal sealed partial class MapBuilder
         return v16 < offset16[k];
     }
 
-    /// <summary>Одно-два озера пятнами: круг с пятном-спутником, край волнистый от шума. Не ближе 12 клеток к старту.</summary>
+    /// <summary>Одно-два озера пятнами: круг с пятном-спутником, край волнистый от шума. Не ближе 12 клеток к старту; просторно — не в круге (<see cref="Crowds"/>).</summary>
     void PlaceLakes()
     {
         int count = n < 64 ? 1 : 1 + rng.Next(2);
@@ -254,7 +281,7 @@ internal sealed partial class MapBuilder
             {
                 int i = y * n + x;
                 if (!InBlob(x, y, mx, my, r16, wobble[i]) && !InBlob(x, y, satX, satY, satR16, wobble[i])) continue;
-                if (Dist2Start(i) < LakeFromStart * LakeFromStart || near[i] < LakeGap || NearHill(x, y)) return false;
+                if (Dist2Start(i) < LakeFromStart * LakeFromStart || near[i] < LakeGap || NearHill(x, y) || Crowds(i)) return false;
                 cells.Add(i);
             }
         if (cells.Count < 9) return false;
