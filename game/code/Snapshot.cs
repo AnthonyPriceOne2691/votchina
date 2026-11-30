@@ -29,7 +29,8 @@ public partial class Snapshot : Node
     public CameraRig Rig { get; set; } = null!;
     public SunClock Clock { get; set; } = null!;
     public string ViewName { get; set; } = "mid";
-    public int Seed { get; set; }
+    /// <summary>Карта ядра: зерно, размер, попытки, отпечаток таблиц (CoreGame.Describe).</summary>
+    public JsonObject MapInfo { get; set; } = [];
     public string IzbaSource { get; set; } = "";
     public string LookSource { get; set; } = "";
     public Vector3 IzbaAt { get; set; }
@@ -114,7 +115,7 @@ public partial class Snapshot : Node
             ["кадров_до_снимка"] = frame,
             ["прогрет"] = settled,
             ["вид"] = ViewName,
-            ["зерно_земли"] = Seed,
+            ["карта"] = MapInfo.DeepClone(),
             ["изба"] = IzbaSource,
             ["свет"] = LookSource,
             ["изба_x"] = R(IzbaAt.X, 3),
