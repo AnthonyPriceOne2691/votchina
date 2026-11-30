@@ -13,7 +13,7 @@ internal static class Reach
     /// Какие клетки достижимы от start; extra — занятые клетки постройки, которую только собираются заложить;
     /// ice — лёд проходим (зимняя карта).
     /// </summary>
-    public static bool[] From(MapData map, List<MapBuilding> buildings, (int X, int Y) start, int[]? extra = null, bool ice = false)
+    public static bool[] From(MapData map, IReadOnlyList<MapBuilding> buildings, (int X, int Y) start, int[]? extra = null, bool ice = false)
     {
         var blocked = Blocked(map, buildings, extra);
         var seen = new bool[map.Cells];
@@ -36,7 +36,7 @@ internal static class Reach
     public static bool Has(MapData map, bool[] seen, (int X, int Y) c) => map.In(c.X, c.Y) && seen[map.Index(c.X, c.Y)];
 
     /// <summary>Клетки под постройками и под закладкой extra.</summary>
-    public static bool[] Blocked(MapData map, List<MapBuilding> buildings, int[]? extra)
+    public static bool[] Blocked(MapData map, IReadOnlyList<MapBuilding> buildings, int[]? extra)
     {
         var blocked = new bool[map.Cells];
         foreach (var b in buildings)

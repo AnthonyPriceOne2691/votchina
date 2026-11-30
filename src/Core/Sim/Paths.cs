@@ -14,20 +14,28 @@ public readonly record struct PathRequest(long Seq, int Resident, int To, bool F
 /// </summary>
 public sealed partial class Game
 {
-    /// <summary>Узлов поиска пути на тик (производство §9; замер 30.11: путь на карте 128 — 3–4 тыс. узлов, до 0,4 мс).</summary>
+    /// <summary>
+    /// Узлов поиска пути на тик (производство §9). Первый запрос тика считается целиком, какой бы длины ни был: обычный путь
+    /// на карте 128 — 3–4 тыс. узлов, до 0,4 мс, худший (через всю область) — около 15 тыс., 4,6 мс; на 256 — до 60 тыс.
+    /// Пересчёт поля к входу (Дейкстра по области, около 5 мс на 128) в бюджет не входит: плата — длина пути, чтобы ход
+    /// игры не зависел от тёплого или холодного кэша; поле пересчитывается раз на правку построек или сети (проверка 30.11).
+    /// </summary>
     public const int PathNodesPerTick = 4000;
 
     Steps? steps;
     PathFinder? finder;
     readonly Dictionary<int, Field> fields = [];
-    int fieldVersion;
+    int fieldsPrunedFor = -1;
 
-    /// <summary>Поле к входу постройки (кэш): следующая клетка к входу от каждой клетки; Version — каких построек.</summary>
+    /// <summary>Поле к входу постройки (кэш): следующая клетка к входу от каждой клетки; Version — каких построек и сети.</summary>
     sealed class Field(int cells)
     {
         public int[] Next { get; } = new int[cells];
-        public int Version { get; set; } = -1;
+        public long Version { get; set; } = -1;
     }
+
+    /// <summary>Версия того, от чего зависит поле: список построек и слой покрытия (сеть троп).</summary>
+    long FieldVersion => (long)W.Buildings.Version << 32 | (uint)W.Map.SurfaceVersion;
 
     internal Steps Steps => steps ??= new Steps(B, W.Settings.Season);
 
@@ -48,7 +56,8 @@ public sealed partial class Game
         {
             int x = c % map.Size, y = c / map.Size;
             bool diag = x != px && y != py;
-            sum += (long)Steps.Of(map, c) * (diag ? 1414 : 1000) * (free || Steps.Network(map, c) ? 1000 : Steps.OffnetRaw) / 1000;
+            sum += (long)Steps.Of(map, c) * (diag ? PathFinder.Diagonal : PathFinder.Straight)
+                * (free || Steps.Network(map, c) ? PathFinder.Straight : Steps.OffnetRaw) / PathFinder.Straight;
             (px, py) = (x, y);
         }
         return sum;
@@ -56,27 +65,46 @@ public sealed partial class Game
 
     internal PathFinder Finder => finder ??= new PathFinder();
 
-    /// <summary>Постройки поменялись: кэш путей и поля к входам пересоберутся; поля снесённых построек — вон.</summary>
-    internal void BuildingsChanged()
+    /// <summary>Поля снесённых построек — вон (раз на версию списка построек; выделяет только тогда).</summary>
+    void PruneFields()
     {
-        finder?.Invalidate();
-        fieldVersion++;
+        if (fieldsPrunedFor == W.Buildings.Version) return;
+        fieldsPrunedFor = W.Buildings.Version;
+        if (fields.Count == 0) return;
         foreach (int id in fields.Keys.Where(id => FindBuilding(id) is null).ToList()) fields.Remove(id);
     }
 
     /// <summary>Послать жителя к клетке: запрос встаёт в очередь, путь посчитает тик. Новый запрос отменяет прежний.</summary>
     internal void Send(Resident r, int to, bool free) => Enqueue(r, to, free, 0);
 
-    /// <summary>Послать жителя к постройке: путь к её входу — по полю, без поиска (частые ходки: изба → амбар, амбар → стройка).</summary>
-    internal void SendTo(Resident r, MapBuilding b) => Enqueue(r, W.Map.Index(b.Entry.X, b.Entry.Y), false, b.Id);
+    /// <summary>
+    /// Послать жителя к постройке: путь к её входу — по полю, без поиска (частые ходки: изба → амбар, амбар → стройка).
+    /// «Свободный» путь (воин) сети не держится — ему поле с ×offnet не годится, он идёт обычным поиском.
+    /// </summary>
+    internal void SendTo(Resident r, MapBuilding b, bool free = false) =>
+        Enqueue(r, W.Map.Index(b.Entry.X, b.Entry.Y), free, free ? 0 : b.Id);
 
+    /// <summary>
+    /// Запрос в очередь. У жителя в очереди не больше одного запроса: новый встаёт на место прежнего с его номером —
+    /// очередь не растёт без предела, житель не теряет своё место, номера в очереди идут по возрастанию (сохранение их так
+    /// и проверяет; новый номер на старом месте ломал загрузку — проверка core/tracks 30.11). Поиск места — циклом: перезапрос
+    /// в тике ничего не выделяет.
+    /// </summary>
     void Enqueue(Resident r, int to, bool free, int building)
     {
         r.Target = to;
         r.Free = free;
         r.TargetBuilding = building;
+        var queue = W.PathRequests;
+        for (int i = 0; i < queue.Count; i++)
+            if (queue[i].Resident == r.Id)
+            {
+                r.PathSeq = queue[i].Seq;
+                queue[i] = new PathRequest(r.PathSeq, r.Id, to, free, building);
+                return;
+            }
         r.PathSeq = W.NextSeq++;
-        W.PathRequests.Add(new PathRequest(r.PathSeq, r.Id, to, free, building));
+        queue.Add(new PathRequest(r.PathSeq, r.Id, to, free, building));
     }
 
     /// <summary>
@@ -103,10 +131,10 @@ public sealed partial class Game
             f = new Field(W.Map.Cells);
             fields[b.Id] = f;
         }
-        if (f.Version != fieldVersion)
+        if (f.Version != FieldVersion)
         {
             Finder.Field(this, W.Map.Index(b.Entry.X, b.Entry.Y), f.Next);
-            f.Version = fieldVersion;
+            f.Version = FieldVersion;
         }
         return f.Next;
     }
@@ -114,6 +142,7 @@ public sealed partial class Game
     void ProcessPaths()
     {
         // бюджет в начале тика больше нуля, поэтому первый запрос тика считается всегда — и целиком
+        PruneFields();
         int budget = PathNodesPerTick;
         while (W.PathRequests.Count > 0 && budget > 0)
         {
@@ -138,7 +167,12 @@ public sealed partial class Game
             while (r.PathAt < r.Path.Count)
             {
                 int next = r.Path[r.PathAt];
-                if (Finder.Blocked(this, next))
+                bool diag = next % n != r.X && next / n != r.Y;
+                // путь перегородили: клетка впереди или, на шаге по диагонали, одна из боковых — под постройкой;
+                // кто стоит в постройке (её поставили на него), выходит из неё через её клетки
+                bool inside = Finder.Blocked(this, r.Y * n + r.X);
+                bool cut = diag && (Finder.Blocked(this, r.Y * n + next % n) || Finder.Blocked(this, next / n * n + r.X));
+                if (!inside && (Finder.Blocked(this, next) || cut))
                 {
                     // путь перегородила новая постройка — искать заново от того места, где стоит
                     r.Path.Clear();
@@ -149,12 +183,13 @@ public sealed partial class Game
                     break;
                 }
                 long cost = Steps.Of(W.Map, next);
-                if (next % n != r.X && next / n != r.Y) cost = cost * 1414 / 1000;
+                if (diag) cost = cost * PathFinder.Diagonal / PathFinder.Straight;
                 if (r.Progress < cost) break;
                 r.Progress -= cost;
                 r.X = next % n;
                 r.Y = next / n;
                 r.PathAt++;
+                Trails.Tread(this, next);
             }
             if (r.Path.Count > 0 && r.PathAt >= r.Path.Count)
             {

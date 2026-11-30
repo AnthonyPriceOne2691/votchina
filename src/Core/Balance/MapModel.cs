@@ -10,6 +10,30 @@ public sealed class MapFile
     public required LandSection Land { get; init; }
     public required HonestSection Honest { get; init; }
     public required NatureSection Nature { get; init; }
+    /// <summary>Натоптанность и тропы (механика 13.10). Нет раздела — ноги ничего не протаптывают: раздел завело ядро, числа вносит геймдизайнер.</summary>
+    public TracksSection? Tracks { get; init; }
+}
+
+/// <summary>
+/// Тропы протаптываются сами (механика 13.10): вошёл в клетку — +1 проход; раз в час натоптанность × decay; не больше cap.
+/// Ступени: трава → тропа от path_from → земляная дорога от road_from; ступень уходит ниже keep × её порога.
+/// Ширина для клиента — по прямой между точками (path_from; width_path), (road_from; width_road), (cap; width_max); ширины ядро берёт в сантиметрах.
+/// </summary>
+public sealed class TracksSection : Section
+{
+    public required P Decay { get; init; }
+    public required P Cap { get; init; }
+    public required P PathFrom { get; init; }
+    public required P RoadFrom { get; init; }
+    public required P Keep { get; init; }
+    [Whole(100)]
+    public required P WidthPath { get; init; }
+    [Whole(100)]
+    public required P WidthRoad { get; init; }
+    [Whole(100)]
+    public required P WidthMax { get; init; }
+    /// <summary>Тропа к готовой постройке рождается такой натоптанности (14.6).</summary>
+    public required P NewPath { get; init; }
 }
 
 public sealed class MapSizeSection : Section

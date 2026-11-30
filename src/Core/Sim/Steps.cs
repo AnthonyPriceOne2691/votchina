@@ -64,6 +64,33 @@ internal sealed class Steps
         return land == Land.Forest ? Forest : Grass;
     }
 
+    int fastestFor = -1, fastestNet = int.MaxValue, fastestOff = int.MaxValue;
+
+    /// <summary>
+    /// Нижняя граница цены шага для оценки остатка — по клеткам этой карты, а не по мостовой, которой на ней нет: самый
+    /// быстрый шаг по сети и самый быстрый вне её (у не «свободного» — ×offnet). На лугу без троп оценка точная, и узлов
+    /// в разы меньше (проверка core/path 30.11: прямая в 20 клеток — 21 узел вместо 201). Пересчёт — когда меняется покрытие.
+    /// </summary>
+    public int FastestOn(MapData map, bool free)
+    {
+        if (fastestFor != map.SurfaceVersion)
+        {
+            fastestNet = fastestOff = int.MaxValue;
+            for (int i = 0; i < map.Cells; i++)
+            {
+                var land = (Land)map.LandLayer[i];
+                if (land == Land.Bog || (land == Land.Water && !IceWalkable)) continue;
+                int step = Of(map, i);
+                if (Network(map, i)) fastestNet = Math.Min(fastestNet, step);
+                else fastestOff = Math.Min(fastestOff, step);
+            }
+            fastestFor = map.SurfaceVersion;
+        }
+        long off = fastestOff == int.MaxValue ? int.MaxValue : free ? fastestOff : (long)fastestOff * OffnetRaw / Fx.Scale;
+        long best = Math.Min(fastestNet, off);
+        return best >= int.MaxValue ? Fastest : (int)best;
+    }
+
     /// <summary>Сеть 13.7: покрытие от тропы и выше, а на зимней карте и лёд — он сам дорога.</summary>
     public bool Network(MapData map, int i) =>
         (Surface)map.SurfaceLayer[i] >= Surface.Path || (IceWalkable && (Land)map.LandLayer[i] == Land.Water);
