@@ -393,4 +393,46 @@ public static class PathTests
         Assert.Equal("bad_command", g.Submit($"cheat go {id}").Code, "без постройки");
         Assert.Equal(before, g.Hash(), "отказы ничего не меняют");
     }
+
+    [Probe("путь: лучший путь")]
+    [Test("13.7")]
+    public static void Search_finds_the_cheapest_way_from_everywhere()
+    {
+        // поле — Дейкстра без оценки остатка, оно точно лучшее; поиск с оценкой должен находить пути той же цены
+        var m = Meadow();
+        Trail(m, 1, 10, 22, 10);
+        Trail(m, 22, 10, 22, 30);
+        Trail(m, 5, 3, 5, 28);
+        int compared = 0;
+        for (int y = 1; y < 31; y += 3)
+            for (int x = 1; x < 31; x += 3)
+            {
+                var g = New(m);
+                var barn = Barn(g);
+                var r = g.W.Residents[0];
+                if (!g.W.Map.In(x, y) || g.W.Buildings.Any(b => b.Covers(g.W.Map.Index(x, y)))) continue;
+                (r.X, r.Y) = (x, y);
+                Assert.True(g.Submit($"cheat walk {r.Id} {barn.Entry.X} {barn.Entry.Y}").Ok, "поиском");
+                g.Tick();
+                long search = g.PathChoiceCost(x, y, r.Path, free: false);
+                (r.X, r.Y) = (x, y);
+                Assert.True(g.Submit($"cheat go {r.Id} {barn.Id}").Ok, "по полю");
+                g.Tick();
+                long field = g.PathChoiceCost(x, y, r.Path, free: false);
+                Assert.Equal(field, search, $"от ({x}, {y}) до амбара: поиском цена {search}, по полю {field}");
+                compared++;
+            }
+        Assert.True(compared > 80, $"сравнено мест {compared}");
+    }
+
+    [Probe("путь: лучший путь")]
+    [Test("производство §9")]
+    public static void Search_spends_few_nodes_on_a_straight_way()
+    {
+        var g = New(Meadow());
+        Walk(g, (2, 5), (22, 5), free: true);
+        int nodes = g.PathNodesLastTick;
+        // сейчас 201: оценка — по самому быстрому шагу (мостовая), он в 1,6 раза быстрее травы; без оценки — весь круг, больше тысячи
+        Assert.True(nodes is > 20 and <= 400, $"прямая в 20 клеток: узлов {nodes} — оценка остатка ведёт поиск, а не обход всего круга");
+    }
 }

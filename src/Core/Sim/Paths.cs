@@ -31,6 +31,29 @@ public sealed partial class Game
 
     internal Steps Steps => steps ??= new Steps(B, W.Settings.Season);
 
+    /// <summary>Узлов поиска пути за прошлый тик — для стенда и тестов; в состояние и хэш не входит.</summary>
+    public int PathNodesLastTick { get; private set; }
+
+    /// <summary>
+    /// Цена пути при выборе, в миллионных тика: время шагов (по диагонали ×1,414), вне сети ×offnet, если путь не
+    /// «свободный». Та же, что у поиска, — для тестов и стенда: лучший ли путь нашёлся.
+    /// </summary>
+    public long PathChoiceCost(int fromX, int fromY, IReadOnlyList<int> path, bool free)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        var map = W.Map;
+        long sum = 0;
+        int px = fromX, py = fromY;
+        foreach (int c in path)
+        {
+            int x = c % map.Size, y = c / map.Size;
+            bool diag = x != px && y != py;
+            sum += (long)Steps.Of(map, c) * (diag ? 1414 : 1000) * (free || Steps.Network(map, c) ? 1000 : Steps.OffnetRaw) / 1000;
+            (px, py) = (x, y);
+        }
+        return sum;
+    }
+
     internal PathFinder Finder => finder ??= new PathFinder();
 
     /// <summary>Постройки поменялись: кэш путей и поля к входам пересоберутся; поля снесённых построек — вон.</summary>
@@ -102,6 +125,7 @@ public sealed partial class Game
             r.PathAt = 0;
             r.Progress = 0;
         }
+        PathNodesLastTick = PathNodesPerTick - budget;
     }
 
     void StepWalkers()
