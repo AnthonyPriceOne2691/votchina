@@ -127,14 +127,14 @@ internal static partial class SaveIO
         Settlements = [.. g.W.Settlements.Select(s => new SettlementDto { Id = s.Id, Kuna = s.Kuna })],
         Buildings = [.. g.W.Buildings.Select(x => new BuildingDto
         {
-            Id = x.Id, Settlement = x.Settlement, Type = x.Type, Cx = x.Cx, Cy = x.Cy, Angle = x.Angle, Built = x.Built,
+            Id = x.Id, Settlement = x.Settlement, Type = x.Type, Cx = x.Cx, Cy = x.Cy, Angle = x.Angle, Built = x.Built, Base = x.BaseCm,
             Stock = x.Stock is { } inv ? StockToDto(g, inv) : null,
         })],
         Residents = [.. g.W.Residents.Select(r => new ResidentDto
         {
             Id = r.Id, Settlement = r.Settlement, Role = r.Role, House = r.House, X = r.X, Y = r.Y,
             Training = r.Training, Service = r.Service, Gear = [.. r.Gear],
-            Path = [.. r.Path], PathAt = r.PathAt, Progress = r.Progress, Target = r.Target, TargetBuilding = r.TargetBuilding, Free = r.Free, PathSeq = r.PathSeq,
+            Path = [.. r.Path], PathAt = r.PathAt, Progress = r.Progress, Target = r.Target, TargetBuilding = r.TargetBuilding, Free = r.Free, PathSeq = r.PathSeq, Hold = r.Hold,
         })],
         PathRequests = [.. g.W.PathRequests.Select(q => new PathRequestDto { Seq = q.Seq, Resident = q.Resident, To = q.To, Free = q.Free, Building = q.Building })],
     };

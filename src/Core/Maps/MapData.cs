@@ -151,6 +151,22 @@ public sealed class MapData
 
     /// <summary>Перепад высот по клеткам, см (<see cref="BuildGround.Spread"/>) — то же правило через карту: стройке не нужно знать помощника.</summary>
     public int SpreadCm(ReadOnlySpan<int> cells) => BuildGround.Spread(this, cells);
+
+    /// <summary>
+    /// Середина между самой высокой и самой низкой землёй по клеткам, см (вниз до сантиметра); клеток нет — 0. Высота основания
+    /// постройки (физика: опора; механика 14.9): под контуром выше неё срезают, ниже — подсыпают.
+    /// </summary>
+    public int MidCm(ReadOnlySpan<int> cells)
+    {
+        if (cells.IsEmpty) return 0;
+        int lo = int.MaxValue, hi = int.MinValue;
+        foreach (int i in cells)
+        {
+            lo = Math.Min(lo, Height[i]);
+            hi = Math.Max(hi, Height[i]);
+        }
+        return lo + (hi - lo) / 2;
+    }
 }
 
 /// <summary>

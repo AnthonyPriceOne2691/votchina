@@ -60,6 +60,7 @@ internal static partial class SaveIO
         if (bl.Cells.Length == 0) throw new SaveException($"постройка №{x.Id}: середина ({x.Cx}, {x.Cy}) см — вне карты");
         if (!bl.Shape.InsideMap(g.CellCm, g.W.Map.Size * g.CellCm, default, 0))
             throw new SaveException($"постройка №{x.Id}: стены выходят за край карты");
+        if (x.Base != bl.BaseCm) throw new SaveException($"постройка №{x.Id}: основание {x.Base} см, а самая высокая земля под следом — {bl.BaseCm} см");
         bl.Built = x.Built;
         if (x.Stock is { } stock)
         {
@@ -96,6 +97,7 @@ internal static partial class SaveIO
         r.TargetBuilding = x.TargetBuilding;
         r.Free = x.Free;
         r.PathSeq = x.PathSeq;
+        r.Hold = x.Hold;
         return r;
     }
 
@@ -109,6 +111,9 @@ internal static partial class SaveIO
         if (x.Target < -1 || x.Target >= cells || (x.Target < 0 && x.PathAt < x.Path.Length))
             throw new SaveException($"житель №{x.Id}: цель {x.Target} вне карты{(x.Target < 0 ? ", а путь есть" : "")}");
         if (x.TargetBuilding < 0) throw new SaveException($"житель №{x.Id}: цель — постройка №{x.TargetBuilding}");
+        int hold = g.HoldMax;
+        if (x.Hold < 0 || x.Hold > hold || (x.Hold > 0 && x.PathAt >= x.Path.Length))
+            throw new SaveException($"житель №{x.Id}: уступка {x.Hold} тиков — бывает от 0 до {hold} (yield_ticks), и только в пути");
         int px = x.X, py = x.Y;
         for (int k = x.PathAt; k < x.Path.Length; k++)
         {

@@ -63,7 +63,12 @@ public static class EntryLawTests
             int door = def.DoorOffset is { } off ? (off * 100L).Whole32 : 0;
             var e = shape.Entry(cell, door, (c.DoorAhead.Value * 100L).Whole32, (c.DoorStep.Value * 100L).Whole32, cells, g.W.Map.Size);
             if (!entry(e)) continue;
-            var b = new MapBuilding { Id = g.W.Buildings.Select(o => o.Id).DefaultIfEmpty(0).Max() + 100, Settlement = 1, Type = type, Shape = shape, Cells = cells, Entry = e };
+            int[] support = shape.Touched(g.W.Map, cell);
+            var b = new MapBuilding
+            {
+                Id = g.W.Buildings.Select(o => o.Id).DefaultIfEmpty(0).Max() + 100, Settlement = 1, Type = type, Shape = shape, Cells = cells,
+                Support = support, BaseCm = g.W.Map.MidCm(support), Entry = e,
+            };
             g.W.Buildings.Add(b);
             return b;
         }
@@ -268,8 +273,10 @@ public static class EntryLawTests
         var order = Fresh(TestWorld.Map());
         var first = Bypass(order, "house", 10, 2, OnFreeMeadow(order));
         var e = first.Entry;
-        var later = new MapBuilding { Id = first.Id - 50, Settlement = 1, Type = "palisade", Shape = new Footprint(e.X * order.CellCm + order.CellCm / 2, e.Y * order.CellCm + order.CellCm / 2, 0, 1, 1),
-            Cells = [order.W.Map.Index(e.X, e.Y)], Entry = (e.X, e.Y + 1) };
+        var laterShape = new Footprint(e.X * order.CellCm + order.CellCm / 2, e.Y * order.CellCm + order.CellCm / 2, 0, 1, 1);
+        int[] laterSupport = laterShape.Touched(order.W.Map, order.CellCm);
+        var later = new MapBuilding { Id = first.Id - 50, Settlement = 1, Type = "palisade", Shape = laterShape,
+            Cells = [order.W.Map.Index(e.X, e.Y)], Support = laterSupport, BaseCm = order.W.Map.MidCm(laterSupport), Entry = (e.X, e.Y + 1) };
         order.W.Buildings.Add(later);
         Assert.True(Misses(order).Any(f => f.Key == $"{EntryLaw.Check}:вход:{first.Id}" && f.Title.Contains($"№{later.Id}", StringComparison.Ordinal)),
             "вход под постройкой с номером вне порядка — «мимо» с её номером: " + Show(EntryLaw.Run(order)));

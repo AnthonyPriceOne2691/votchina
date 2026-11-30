@@ -30,6 +30,16 @@ public sealed class MapBuilding
     public required int[] Cells { get; init; }
     /// <summary>Клетка входа (14.5): суша без постройки и дерева, до неё можно дойти от амбара.</summary>
     public required (int X, int Y) Entry { get; init; }
+    /// <summary>
+    /// Клетки опоры — все, которых след касается (физика: всё стоит на опоре): суша под стройку, без дерева, перепад по ним
+    /// не больше slope_max. Шире занятых <see cref="Cells"/>: по клеткам опоры, которых нет в занятых, ходить можно.
+    /// </summary>
+    public required int[] Support { get; init; }
+    /// <summary>
+    /// Высота основания, см: самая высокая земля под следом (по клеткам опоры) при закладке. Ни один угол не уходит под пол,
+    /// подсыпка под нижним краем — не выше slope_max; окно ровняет площадку по этой высоте. В сохранении.
+    /// </summary>
+    public required int BaseCm { get; init; }
     /// <summary>Готова (иначе — стройка).</summary>
     public bool Built { get; internal set; }
     /// <summary>Запас в постройке (амбар); у остальных — null. Меняется только через <see cref="Ledger"/>.</summary>
@@ -77,6 +87,8 @@ public sealed class Resident
     public bool Free { get; internal set; }
     /// <summary>Номер последнего запроса пути: старые запросы в очереди пропускаются.</summary>
     public long PathSeq { get; internal set; }
+    /// <summary>Сколько тиков ещё стоит, уступив встречному на узкой тропе (13.5): шаг не копится.</summary>
+    public int Hold { get; internal set; }
 }
 
 /// <summary>Запас места (амбар, позже изба, мастерская, ноша): по товару в порядке goods.json, в тысячных.</summary>

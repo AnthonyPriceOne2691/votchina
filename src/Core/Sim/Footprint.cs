@@ -82,6 +82,34 @@ public readonly record struct Footprint(int Cx, int Cy, int Angle, int W, int H)
     }
 
     /// <summary>
+    /// Клетки опоры (физика, производство §16: всё стоит на опоре) — все клетки, которых прямоугольник касается площадью, и
+    /// те, что след задевает краем, а пять точек <see cref="Cells"/> их не видят: стена заходила на воду до 0,75 м даже под 0°.
+    /// Касание по одной границе — не касание. Разделяющие оси — стороны клетки и стороны прямоугольника, всё в целых:
+    /// координаты удвоены (половины сторон в см бывают нечётными) и × One. Порядок — по индексу клетки.
+    /// </summary>
+    public int[] Touched(MapData map, int cell)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        long reach = ((long)W + H) * cell / 2 + cell;
+        int x0 = Math.Max(0, FloorDiv(Cx - reach, cell)), x1 = Math.Min(map.Size - 1, FloorDiv(Cx + reach, cell));
+        int y0 = Math.Max(0, FloorDiv(Cy - reach, cell)), y1 = Math.Min(map.Size - 1, FloorDiv(Cy + reach, cell));
+        long w2 = (long)W * cell, h2 = (long)H * cell; // стороны — это удвоенные половины
+        long ax = Math.Abs(Ux), ay = Math.Abs(Uy), bx = Math.Abs(Nx), by = Math.Abs(Ny);
+        long rx = w2 * ax + h2 * bx, ry = w2 * ay + h2 * by, sq = (long)cell * Trig.One;
+        var list = new List<int>();
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++)
+            {
+                long dx = 2L * x * cell + cell - 2L * Cx, dy = 2L * y * cell + cell - 2L * Cy;
+                if (Math.Abs(dx) * Trig.One >= rx + sq || Math.Abs(dy) * Trig.One >= ry + sq) continue;
+                if (Math.Abs(dx * Ux + dy * Uy) >= w2 * Trig.One + cell * (ax + ay)) continue;
+                if (Math.Abs(dx * Nx + dy * Ny) >= h2 * Trig.One + cell * (bx + by)) continue;
+                list.Add(y * map.Size + x);
+            }
+        return [.. list];
+    }
+
+    /// <summary>
     /// Клетка входа: точка в ahead см перед дверью, по нормали наружу; дверь — на передней стене, сдвинута от её середины
     /// на door см вдоль u (плюс — вправо, если смотреть на дверь снаружи; заявка «сдвиг двери», 30.11). Клетка — где лежит
     /// точка (деление вниз). Пока эту клетку занимает сама постройка, точка уходит ещё на step см: под углом 29–61° внутри

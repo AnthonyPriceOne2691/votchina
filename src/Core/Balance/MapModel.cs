@@ -12,6 +12,24 @@ public sealed class MapFile
     public required NatureSection Nature { get; init; }
     /// <summary>Натоптанность и тропы (механика 13.10). Нет раздела — ноги ничего не протаптывают: раздел завело ядро, числа вносит геймдизайнер.</summary>
     public TracksSection? Tracks { get; init; }
+    /// <summary>Встречные на тропе (механика 13.5). Нет раздела — встречи не считаются: раздел завело ядро, числа вносит геймдизайнер.</summary>
+    public MeetSection? Meet { get; init; }
+}
+
+/// <summary>
+/// Встречные (механика 13.5, заявка «ширина и встречные»): тропа от abreast_from — двое проходят плечом; уже — уступающий
+/// стоит yield_ticks тиков, а его клетке +yield_wear проходов (шаг в обочину).
+/// </summary>
+public sealed class MeetSection : Section
+{
+    /// <summary>Двое проходят плечом, если тропа не уже, м; ядро берёт в сантиметрах.</summary>
+    [Whole(100)]
+    public required P AbreastFrom { get; init; }
+    /// <summary>Уступка — столько тиков: шаг в обочину, ждёт, шаг назад.</summary>
+    [Whole]
+    public required P YieldTicks { get; init; }
+    /// <summary>Шаг в обочину — столько лишних проходов клетке уступающего (тысячные прохода — можно).</summary>
+    public required P YieldWear { get; init; }
 }
 
 /// <summary>
