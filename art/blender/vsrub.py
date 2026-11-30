@@ -26,9 +26,22 @@ def _kit(rng, mb, info, origin, segs=12):
     ox, oy = origin[0], origin[1]
     info.setdefault("vol_est", 0.0)
 
+    def start():
+        """Стройка по кускам: если у сетки есть список mb.rec, каждое бревно и доска — свой кусок (mb.cur)."""
+        rec = getattr(mb, "rec", None)
+        if rec is not None:
+            mb.cur = len(rec)
+        return len(mb.V)
+
+    def note(kind, n0, **kw):
+        rec = getattr(mb, "rec", None)
+        if rec is not None:
+            rec.append(dict(role=info.get("_role", "?"), kind=kind, v0=n0, v1=len(mb.V), **kw))
+
     def log(p0, p1, rr, tint, segs_=segs, mids=(), profile=PROFILE, sag=0.008):
         p0 = (p0[0] + ox, p0[1] + oy, p0[2])
         p1 = (p1[0] + ox, p1[1] + oy, p1[2])
+        n0 = start()
         g.add_log(mb, p0, p1, rr, rng, segs=segs_, profile=profile, mids=mids, wobble=0.012, lump=0.025,
                   taper=0.05, sag=sag, col_side=g.mixs(light, dark, tint), col_end=end,
                   col_heart=g.mixs(dark, end, 0.45), col_ring=g.mixs(dark, end, 0.35), cap_rings=0, dome=0.012)
@@ -36,12 +49,15 @@ def _kit(rng, mb, info, origin, segs=12):
         info["logs"] += 1
         info["log_m"] += L
         info["vol_est"] += math.pi * rr * rr * L
+        note("log", n0, L=L, r=rr)
 
     def board(center, ex, ey, ez, hx, hy, hz, c, col, side_col, nw=1):
         c0 = Vector(center) + Vector((ox, oy, 0.0))
+        n0 = start()
         g.add_board(mb, c0, ex, ey, ez, hx, hy, hz, c, col, side_col, nw=nw)
         info["boards"] += 1
         info["vol_est"] += 8 * hx * hy * hz
+        note("board", n0, area=4 * hx * hy, t=2 * hz)
 
     return log, board, light, dark, end
 
@@ -95,17 +111,20 @@ def gable_roof(rng, log, board, info, x_lo, x_hi, y_out, z_ridge_u, p, slegi=2, 
     Lx = x_hi - x_lo
     Ls = y_out / cp
     nb = nboards or max(4, round(Lx / 0.875))
+    info["_role"] = "roof"
     for side in (+1, -1):
         if kind == "dran":
             _dran(rng, board, x_lo, x_hi, (0.0, z_ridge_u), side, p, Ls, roof_a, roof_b, dark)
         else:
             _tes(rng, board, info, x_lo, x_hi, (0.0, z_ridge_u), side, p, Ls, nb, roof_a, roof_b, dark)
+    info["_role"] = "slegi"
     for side in (+1, -1):                    # слеги под тёсом
         dvec = Vector((0, side * cp, -sp))
         nrm = Vector((side * 1.0, 0, 0)).cross(dvec)
         for k in range(slegi):
             c = Vector((0, 0, z_ridge_u)) + dvec * (Ls * (k + 1) / (slegi + 1)) - nrm * (0.10 + 0.005)
             log((x_lo + 0.06, c.y, c.z), (x_hi - 0.06, c.y, c.z), 0.10, 0.3, 8, mids=[Lx / 2 - 0.06], sag=0.02)
+    info["_role"] = "ridge"
     ridge_z = z_ridge_u + 0.09               # охлупень по коньку
     log((x_lo - ridge_over[0], 0, ridge_z), (x_hi + ridge_over[1], 0, ridge_z), 0.20, 0.15, max(8, segs - 2),
         mids=[Lx * k / 6 for k in range(1, 6)], sag=0.05)
@@ -155,7 +174,8 @@ def srub(rng, mb, W, D, height=2.4, courses=8, pitch=40.0, eave=0.5, gable_over=
     info.update(r=round(r, 4), wall_top_m=round(z_top - oz, 3),
                 ridge_m=round(z_ridge_u + 0.29 - oz, 3) if roof else None,
                 geom=dict(z0=z0, s=s, r=r, ax=ax, ay=ay, y_out=y_out, z_top=z_top, z_eave=z_eave,
-                          z_ridge_u=z_ridge_u, pitch=pitch, x_lo=x_lo, x_hi=x_hi, ay_top=ayk(n - 1)))
+                          z_ridge_u=z_ridge_u, pitch=pitch, x_lo=x_lo, x_hi=x_hi, ay_top=ayk(n - 1), n=n,
+                          ox=ox, oy=oy))
 
     def cut(x0, x1, gaps):
         segs_, cur = [], x0
@@ -185,6 +205,7 @@ def srub(rng, mb, W, D, height=2.4, courses=8, pitch=40.0, eave=0.5, gable_over=
         return out
 
     # ---- стены под стрехой (вдоль X)
+    info["_role"] = "wall"
     px_m, px_p = protrude_x if protrude_x else (protrude, protrude)
     for k in range(n):
         for wall, sy in (("y-", -1), ("y+", +1)):
@@ -216,6 +237,7 @@ def srub(rng, mb, W, D, height=2.4, courses=8, pitch=40.0, eave=0.5, gable_over=
             e1 = half + (rng.uniform(-0.06, 0.10) if full else 0.0)
             rr = r * rng.uniform(0.96, 1.04)
             tint = rng.uniform(0.0, 0.38)
+            info["_role"] = "gable" if j >= n else "wall"
             n0 = len(mb.V)
             if j == 0 and lift <= 0.0:       # нижний венец наполовину в земле: дешёвый
                 seg("y", sx * ax, zc, -e0, e1, rr, 8, tint, ayg, profile=((0.0, 0.90), (0.05, 1.0)), sag=0.0)
@@ -229,6 +251,7 @@ def srub(rng, mb, W, D, height=2.4, courses=8, pitch=40.0, eave=0.5, gable_over=
                         v.y = oy + math.copysign(max(lim, 0.0), v.y - oy)
             j += 1
     # ---- двери: три плахи в проёме
+    info["_role"] = "door"
     for op_ in openings:
         w, c, wd, k0, k1 = op_[:5]
         if w is None or not w.startswith(("x", "y")) or (len(op_) > 5 and op_[5] == "open"):
@@ -255,6 +278,7 @@ def srub(rng, mb, W, D, height=2.4, courses=8, pitch=40.0, eave=0.5, gable_over=
         под стрехой — между углами; шаг не больше stulya_span м. Вкопаны на 0,35 м."""
         if lift <= 0.0:
             return
+        info["_role"] = "stulya"
         pts = []
         ny = max(1, math.ceil(2 * ay / stulya_span))
         for sx in (-1, 1):
@@ -307,14 +331,17 @@ def canopy(rng, mb, W, D, h_eave=2.1, pitch=22.0, kind="shed", overhang=0.45, po
         rows = [(yf, xs), (0.0, [xs[0], xs[-1]]), (yb, xs)]
     for (y, xr) in rows:                                          # столбы и прогоны
         zb = roof_z(y) - beam_r
+        info["_role"] = "post"
         for x in xr:
             log((x, y, oz - 0.5), (x, y, zb), post_r * rng.uniform(0.92, 1.08), rng.uniform(0.15, 0.45), segs,
                 sag=0.0)
             info["posts"] += 1
+        info["_role"] = "beam"
         log((-W / 2 - 0.10, y, zb), (W / 2 + 0.10, y, zb), beam_r, rng.uniform(0.1, 0.35), segs,
             mids=[W / 2 + 0.10 - x for x in xr[1:-1]] + [W / 2 + 0.10], sag=0.01)
     x_lo, x_hi = -W / 2 - 0.25, W / 2 + 0.25
     nb = nboards or max(2, round((x_hi - x_lo) / 0.875))
+    info["_role"] = "roof"
     if kind == "shed":
         ytop = yb + overhang
         Ls = (ytop - (yf - overhang)) / cp
@@ -324,6 +351,7 @@ def canopy(rng, mb, W, D, h_eave=2.1, pitch=22.0, kind="shed", overhang=0.45, po
         Ls = (yb + overhang) / cp
         for side in (+1, -1):
             _tes(rng, board, info, x_lo, x_hi, (0.0, roof_z(0.0)), side, p, Ls, nb, roof_a, roof_b, dark)
+        info["_role"] = "ridge"
         log((x_lo - 0.2, 0.0, roof_z(0.0) + 0.07), (x_hi + 0.2, 0.0, roof_z(0.0) + 0.07), 0.15, 0.15, segs,
             mids=[(x_hi - x_lo + 0.4) * k / 4 for k in range(1, 4)], sag=0.03)
         top = roof_z(0.0) + 0.22
@@ -364,6 +392,7 @@ def porch(rng, mb, info, geom, wall, c, width, depth, z_deck, origin=(0.0, 0.0, 
     стульях (высокая) или срубец из колод (низкая, как у избы), ступени-колоды вниз к камере.
     c — середина по стене (локальная ось стены), width — вдоль стены, depth — наружу. Возвращает высоту и выход."""
     log, board, light, dark, end = _kit(rng, mb, info, (0.0, 0.0, 0.0), segs)
+    info["_role"] = "porch"
     n, t, face = _wall_frame(geom, wall, origin)
     oz = origin[2]
     base = face + t * c - n * 0.10                  # от стены, чуть заходя в бревно — без щели
@@ -405,6 +434,7 @@ def shegla(rng, mb, info, geom, wall, c, z_top, origin=(0.0, 0.0, 0.0), reach=0.
     """Шегла — бревно с зарубками вместо крыльца (у служб, разведка 7 — 01): от земли в reach м от стены до
     порога z_top. Зарубки с камеры не видны — бревно с рёбрами-кольцами."""
     log, board, light, dark, end = _kit(rng, mb, info, (0.0, 0.0, 0.0), 10)
+    info["_role"] = "porch"
     n, t, face = _wall_frame(geom, wall, origin)
     oz = origin[2]
     p0 = face + t * c + n * reach + Vector((0, 0, oz + 0.04))
@@ -414,10 +444,11 @@ def shegla(rng, mb, info, geom, wall, c, z_top, origin=(0.0, 0.0, 0.0), reach=0.
     info["shegla_m"] = round(L, 2)
 
 
-def vymostka(rng, mb, info, x0, x1, y0, y1, along="x", z=0.0, wmin=0.22, wmax=0.34):
+def vymostka(rng, mb, info, x0, x1, y0, y1, along="x", z=0.0, wmin=0.22, wmax=0.34, role="vymostka"):
     """Вымостка из плах на земле: прямоугольник x0…x1 × y0…y1, плахи вдоль along, с зазорами и разным тоном
     (серое, выветренное дерево) — двор Руссы XI–XII веков (разведка 7 — 01)."""
     log, board, light, dark, end = _kit(rng, mb, info, (0.0, 0.0, 0.0), 8)
+    info["_role"] = role
     grey = g.mixs(g.mixs(light, dark, 0.45), (0.62, 0.60, 0.56), 0.35)
     if along == "x":
         a0, a1, b0, b1, ex, ey = x0, x1, y0, y1, (1, 0, 0), (0, 1, 0)
@@ -460,19 +491,21 @@ def dvoinya(rng, mb, Wk=3.2, D=4.4, Ws=2.4, height=2.2, courses=9, pitch=35.0, e
     roof_a, roof_b = g.mixs(dark, light, 0.08), g.mixs(dark, light, 0.28)
     z0, s, r, ay, n = G["z0"], G["s"], G["r"], G["ay"], courses
     xp = Ws / 2 - (inner_protrude + 0.10 + post_r + 0.02)     # столбы — за концами выпусков
+    info["_role"] = "post"
     for sy in (-1, 1):
         for sx in (-1, 1):
             log((sx * xp, sy * ay, oz - 0.45), (sx * xp, sy * ay, G["z_top"] + 0.02), post_r, rng.uniform(0.15, 0.4),
                 segs, sag=0.0)
             info["posts"] += 1
     rs = r * 0.85
+    info["_role"] = "wall"
     for k in range(n):                                        # брёвна сеней между столбами
         for sy in (-1, 1):
             if sy < 0 and k < n - 1:                          # спереди проём нараспашку до верхнего венца
                 continue
             log((-xp + 0.02, sy * ay, z0 + k * s), (xp - 0.02, sy * ay, z0 + k * s), rs * rng.uniform(0.96, 1.04),
                 rng.uniform(0.0, 0.38), segs, sag=0.004)
-    vymostka(rng, mb, info, ox - xp, ox + xp, oy - ay - r * 0.5, oy + ay, along="y", z=oz)   # пол сеней
+    vymostka(rng, mb, info, ox - xp, ox + xp, oy - ay - r * 0.5, oy + ay, along="y", z=oz, role="floor")   # пол сеней
     x_lo = -(xc + G["ax"] + r + gable_over)
     x_hi = xc + G["ax"] + r + gable_over
     gable_roof(rng, log, board, info, x_lo, x_hi, G["y_out"], G["z_ridge_u"], math.radians(pitch), 2, segs, None,
@@ -481,7 +514,7 @@ def dvoinya(rng, mb, Wk=3.2, D=4.4, Ws=2.4, height=2.2, courses=9, pitch=35.0, e
     info.update(r=round(r, 4), wall_top_m=round(G["z_top"] - oz, 3), ridge_m=round(G["z_ridge_u"] + 0.29 - oz, 3),
                 length_m=round(2 * Wk + Ws, 2), roof_m=[round(x_hi - x_lo + 0.6, 2), round(2 * G["y_out"], 2)],
                 seni_clear_m=round(2 * (xp - post_r), 2),
-                seni_open_h_m=round(z0 + (n - 1) * s - rs - oz, 2), geom=dict(G, kleti_x=(-xc, xc)))
+                seni_open_h_m=round(z0 + (n - 1) * s - rs - oz, 2), geom=dict(G, kleti_x=(-xc, xc), ox=ox, oy=oy))
     return info
 
 

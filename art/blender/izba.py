@@ -521,8 +521,16 @@ def build_izba(A, seed, mat, name):
                   pos=[round(left_x * (inner + vpiles.LOGS_WIDTH / 2), 3), 0.0, 0.0], yaw_deg=0.0),
         planks=dict(glb="bld_pile_planks.glb", slots=6, per_slot="слой из 3 досок тёса",
                     pos=[round(-left_x * (inner + vpiles.PLANKS_WIDTH / 2), 3), 0.0, 0.0], yaw_deg=0.0))
+    # Дверь — точка входа (геймдизайнер 30.11, механика 14.5): середина двери в осях избы Godot (x, вверх, z; перед —
+    # +z) и сдвиг вдоль передней стены, если смотреть на дверь снаружи: плюс — вправо, минус — влево.
+    dcx = sum(v.x for v in dv) / len(dv)
+    dcy = sum(v.y for v in dv) / len(dv)
+    door = dict(center=[round(dcx, 3), round(min(v.z for v in dv), 3), round(-dcy, 3)],
+                offset_m=round(dcx * -dside, 3), width_m=A.door_w,
+                rule="середина двери на пороге, оси Godot; offset_m — вдоль передней стены, плюс — вправо, если "
+                     "смотреть на дверь снаружи")
     doc = dict(
-        model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof, piles=piles,
+        model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof, piles=piles, door=door,
         rule=("Изба — одна сетка, у каждой вершины номер куска стройки: второй UV, u = n (glTF TEXCOORD_1, "
               "в Godot UV2.x). Куски идут по порядку n, как клали плотники. Кусок n открыт, когда сработано не "
               "меньше logs_share_after брёвен и boards_share_after тёса. Сначала все брёвна, потом тёс (механика "

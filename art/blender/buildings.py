@@ -177,6 +177,8 @@ def main():
             print("VARIANT", name, json.dumps(rep, ensure_ascii=False))
             entries.append(dict(title=var["title"], src=var["src"], facts=rep["facts"], img=name + ".png",
                                 close=name + "_close.png"))
+            if getattr(mod, "CHOSEN", None) == i + 1:
+                entries[-1]["chosen"] = True              # выбран владельцем — метка на странице
         with open(os.path.join(A.out, bid + ".json"), "w", encoding="utf-8") as f:
             json.dump(dict(id=bid, name=mod.NAME, lot_m=list(mod.LOT), seed=A.seed, variants=reps), f,
                       ensure_ascii=False, indent=1)
