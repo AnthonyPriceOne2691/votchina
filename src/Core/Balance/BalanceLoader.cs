@@ -116,6 +116,7 @@ public static class BalanceLoader
             Money = money!, Threats = threats!, Regions = regions!,
         };
         CheckBuildings(data, errors);
+        LoadChecks.Whole(data, errors);
         if (errors.Count > 0) return new(null, errors);
         data.Entries = EntryIndex.Build(data);
         data.Fingerprint = Fingerprint(n => texts.TryGetValue(n, out var t) ? t : "");
@@ -215,6 +216,12 @@ public static class BalanceLoader
             else if (NullInList(JsonDocument.Parse(text).RootElement, "$") is { } at)
             {
                 errors.Add(new(name + ".json", at, null, "пустой элемент списка (null)"));
+                return null;
+            }
+            // и значения словарей: «"bread": null» в start.json проходил в данные (вторая проверка ядра 30.11)
+            else if (LoadChecks.NullInMap(value, "$") is { } empty)
+            {
+                errors.Add(new(name + ".json", empty, null, "пустое значение (null) — нужно число или убрать строку"));
                 return null;
             }
             return value;

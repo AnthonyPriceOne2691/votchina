@@ -14,9 +14,13 @@ public sealed class MapFile
 
 public sealed class MapSizeSection : Section
 {
+    [Whole(100)]
     public required P CellM { get; init; }
+    [Whole]
     public required P Small { get; init; }
+    [Whole]
     public required P Normal { get; init; }
+    [Whole]
     public required P War { get; init; }
 }
 
@@ -24,27 +28,37 @@ public sealed class LandSection : Section
 {
     public required PR Fertility { get; init; }
     public required P ForestDensity { get; init; }
+    [Whole]
     public required PR AshSites { get; init; }
 }
 
 /// <summary>Честность карты (механика 3.5, 3.6): всё — в радиусе radius от середины старта, по достижимой суше.</summary>
 public sealed class HonestSection : Section
 {
+    [Whole]
     public required P Radius { get; init; }
+    [Whole]
     public required P Trees { get; init; }
+    [Whole]
     public required P FarmCells { get; init; }
     public required P FarmFertility { get; init; }
     /// <summary>3.6 Поляна старта: высоких деревьев нет ближе стольких клеток от середины старта.</summary>
+    [Whole]
     public required P StartClearingCells { get; init; }
     /// <summary>Воды с рыбой не меньше.</summary>
+    [Whole]
     public required P FishWaterCells { get; init; }
     /// <summary>Мест глины или камня не меньше.</summary>
+    [Whole]
     public required P ClayStoneSpots { get; init; }
     /// <summary>Мест ягод и грибов не меньше.</summary>
+    [Whole]
     public required P ForageSpots { get; init; }
     /// <summary>Бортей не меньше.</summary>
+    [Whole]
     public required P BeeTrees { get; init; }
     /// <summary>Сплошного леса для дичи не меньше (лес у охотничьей избы).</summary>
+    [Whole]
     public required P GameForestCells { get; init; }
 }
 

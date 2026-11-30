@@ -16,7 +16,9 @@ public sealed class TimeFile
 public sealed class ClockSection : Section
 {
     public required P TickSeconds { get; init; }
+    [Whole]
     public required P HourTicks { get; init; }
+    [Whole]
     public required P DayHours { get; init; }
     public required P DayMinutes { get; init; }
     public required P NeedsPeriodHours { get; init; }
@@ -366,14 +368,19 @@ public sealed class ConstructionSection : Section
     public required P RoadPavedPlanks { get; init; }
     public required P DemolishReturn { get; init; }
     /// <summary>«У леса»: деревьев в радиусе работы постройки не меньше (заявка «край и карта», 29.11).</summary>
+    [Whole]
     public required P ForestPlaceTrees { get; init; }
     /// <summary>14.5 Точка входа — столько метров перед серединой передней стороны.</summary>
+    [Whole(100)]
     public required P DoorAhead { get; init; }
     /// <summary>14.5 Клетку входа заняла сама постройка — точку ещё на столько метров дальше.</summary>
+    [Whole(100)]
     public required P DoorStep { get; init; }
     /// <summary>14.9 От стены до стены и до края карты не меньше, метров.</summary>
+    [Whole(100)]
     public required P Gap { get; init; }
     /// <summary>14.9 Перепад высот по занятым клеткам не больше, метров.</summary>
+    [Whole(100)]
     public required P SlopeMax { get; init; }
 }
 
@@ -425,6 +432,7 @@ public sealed class Building
     public string? UnlockedBy { get; init; }
     /// <summary>Кусок линии (тын): постройка 1×1, ставится ломаной, кусок — 3 м (заявка «дерево построек»). Правило ломаной — этап 6, до него стройка — отказ line_not_ready.</summary>
     public bool Line { get; init; }
+    [Whole]
     public Fx? Places { get; init; }
     public Fx? Storage { get; init; }
     public Fx? Herd { get; init; }
@@ -434,6 +442,7 @@ public sealed class Building
     /// Ступени торга: строить можно от стольких готовых изб. С <see cref="UnlockedBy"/> постройка открыта, когда готов родитель
     /// и изб не меньше (заявка «дерево построек»: «открывается ещё и по числу изб»).
     /// </summary>
+    [Whole]
     public Fx? NeedHouses { get; init; }
     public string? UpgradeOf { get; init; }
     public required string Stage { get; init; }
