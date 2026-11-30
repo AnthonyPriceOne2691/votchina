@@ -115,14 +115,77 @@ public static class BalanceLoader
             Goods = goods!, Roles = roles!, Buildings = buildings!, Logistics = logistics!, Trade = trade!,
             Money = money!, Threats = threats!, Regions = regions!,
         };
-        foreach (var bl in data.Buildings.Buildings)
-            if (bl.Place is { } pl && pl != Building.PlaceWater && pl != Building.PlaceForest)
-                errors.Add(new("buildings.json", $"buildings.{bl.Id}.place", null,
-                    $"неизвестное место «{pl}»: можно «{Building.PlaceWater}» или «{Building.PlaceForest}»"));
+        CheckBuildings(data, errors);
         if (errors.Count > 0) return new(null, errors);
         data.Entries = EntryIndex.Build(data);
         data.Fingerprint = Fingerprint(n => texts.TryGetValue(n, out var t) ? t : "");
         return new(data, errors);
+    }
+
+    /// <summary>
+    /// Смысл построек, который схема одна не держит (заявка «дерево построек»): место — из известных, а место в радиусе работы —
+    /// с радиусом; кусок линии — 1×1; родитель в дереве есть, он не позже этапом и кругов нет — значит, от старта открывается всё.
+    /// </summary>
+    static void CheckBuildings(BalanceData data, List<LoadError> errors)
+    {
+        foreach (var bl in data.Buildings.Buildings)
+        {
+            CheckPlace(bl, errors);
+            if (bl.Line && bl.Size is not [1, 1])
+                errors.Add(new("buildings.json", $"buildings.{bl.Id}.size", null,
+                    $"кусок линии (line) — постройка 1×1, а не {string.Join("×", bl.Size)}: ломаную кладут кусками по клетке"));
+            CheckParent(data, bl, errors);
+        }
+    }
+
+    static void CheckPlace(Building bl, List<LoadError> errors)
+    {
+        if (bl.Place is not { } pl) return;
+        if (!Building.KnownPlaces.Contains(pl))
+            errors.Add(new("buildings.json", $"buildings.{bl.Id}.place", null,
+                $"неизвестное место «{pl}»: можно {string.Join(", ", Building.KnownPlaces.Select(p => $"«{p}»"))}"));
+        else if (Building.RadiusPlaces.Contains(pl) && bl.Radius is not { IsWhole: true, Raw: > 0 and <= Building.RadiusMax * Fx.Scale })
+            errors.Add(new("buildings.json", $"buildings.{bl.Id}.radius", null,
+                $"«{pl}» ищут в радиусе работы от середины, а радиус {(bl.Radius is { } r ? $"— {r}" : "не задан")}: нужно целое число клеток от 1 до {Building.RadiusMax}"));
+    }
+
+    /// <summary>
+    /// Родитель есть, кругов нет, родитель этапом не позже постройки (иначе до его этапа её не открыть).
+    /// На поле — одна ошибка, главная: стенд сверяет находки по ключу, и повтор ключа — отказ сверки (stand diff).
+    /// </summary>
+    static void CheckParent(BalanceData data, Building bl, List<LoadError> errors)
+    {
+        if (bl.UnlockedBy is not { } parent) return;
+        string at = $"buildings.{bl.Id}.unlocked_by";
+        if (data.Building(parent) is not { } p)
+            errors.Add(new("buildings.json", at, null, $"нет постройки «{parent}», которая должна её открыть"));
+        else if (Circle(data, bl) is { } circle)
+            errors.Add(new("buildings.json", at, null, $"круг в дереве построек: {circle} — ничто из него не откроется"));
+        // незнакомый этап здесь не сравнить — его называет стенд (А5)
+        else if (Stages.IsKnown(p.Stage) && Stages.IsKnown(bl.Stage) && Stages.Index(p.Stage) > Stages.Index(bl.Stage))
+            errors.Add(new("buildings.json", at, null,
+                $"её открывает «{parent}» этапа {p.Stage}, а сама она — этапа {bl.Stage}: на этапе {bl.Stage} её не открыть"));
+    }
+
+    /// <summary>
+    /// Идём от постройки к родителям; вернулись к ней — круг (текстом), дошли до корня — null. Круг называет один раз
+    /// его первая по порядку в файле постройка: встретили постройку выше по файлу — молчим (круг, если он есть, назовёт она),
+    /// и хвост, что ведёт в круг, но сам в нём не лежит, тоже молчит.
+    /// </summary>
+    static string? Circle(BalanceData data, Building start)
+    {
+        var all = data.Buildings.Buildings;
+        int first = Array.IndexOf(all, start);
+        var path = new List<string> { start.Id };
+        var cur = start;
+        for (int step = 0; step <= all.Length; step++)
+        {
+            if (cur.UnlockedBy is not { } parent || data.Building(parent) is not { } next || Array.IndexOf(all, next) < first) return null;
+            path.Add(next.Id);
+            if (next.Id == start.Id) return string.Join(" → ", path);
+            cur = next;
+        }
+        return null; // хвост: дальше по цепочке круг, но не через неё
     }
 
     /// <summary>Отпечаток таблиц по текстам файлов: имя, перевод строки, текст (CRLF → LF), перевод строки — по порядку Files.</summary>

@@ -40,8 +40,9 @@ public static class DocTables
     public static readonly IReadOnlyDictionary<Type, (string[] Shown, string[] Skipped)> Fields = new Dictionary<Type, (string[], string[])>
     {
         // id — внутреннее имя, в таблице — name; ref — ссылка на сам документ
+        // дерево — в таблицу построек следом (UnlockedBy, Line; согласие программиста стенда 30.11)
         [typeof(Building)] = (["Name", "Size", "Cost", "Kuna", "BuildHours", "Workers", "Recipes", "Effects", "Upkeep", "Field", "Place", "Places",
-            "Storage", "Herd", "Radius", "NeedHouses", "UpgradeOf", "Stage", "St", "Note"], ["Id", "Ref"]),
+            "Storage", "Herd", "Radius", "NeedHouses", "UpgradeOf", "Stage", "St", "Note"], ["Id", "Ref", "UnlockedBy", "Line"]),
         [typeof(Recipe)] = (["In", "Out", "Kuna", "Hours", "Per", "Season", "Rotate", "When", "Stage", "Note"], ["Id"]),
         [typeof(Worker)] = (["Role", "N", "Max"], []),
         [typeof(TradeLevel)] = (["Building", "VisitDays", "Toll", "Sells", "Stage", "St", "Note"], ["Ref"]),
