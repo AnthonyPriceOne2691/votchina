@@ -128,9 +128,11 @@ public static class CoreEdgeTests
         {
             var o = g.Submit(line);
             Assert.Equal("bad_command", o.Code, line);
-            Assert.Contains("файла команд", o.Text, $"«{line}» игре: подсказка, что это строка сценария");
+            Assert.Contains("строка сценария (файл команд или вход play", o.Text, $"«{line}» игре: подсказка, что это строка сценария и где она работает");
         }
-        Assert.Contains("wait и @", g.Submit("dance").Text, "и в общей подсказке");
+        Assert.Contains("wait и @ — строки сценария (файл команд, вход play)", g.Submit("dance").Text, "и в общей подсказке");
+        Assert.Equal("", CommandScript.Run(g, "cheat give log 1", hash: false).Hash, "шаг без хэша — для входа play");
+        Assert.Equal(16, CommandScript.Run(g, "cheat give log 1").Hash.Length, "по умолчанию хэш есть");
     }
 
     [Test("вопрос 8")]
