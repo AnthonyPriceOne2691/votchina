@@ -14,7 +14,7 @@ namespace Votchina.Core.Sim;
 public static class SaveFormat
 {
     /// <summary>Номер формата сейчас.</summary>
-    public const int Number = 3;
+    public const int Number = 4;
 
     /// <summary>История: номер → отпечаток схемы. Новая схема — новый номер и строка в конец.</summary>
     public static readonly ImmutableArray<(int Number, string Fingerprint)> History =
@@ -22,6 +22,7 @@ public static class SaveFormat
         (1, "3024276aed01e762"),
         (2, "d7e37c4e6ad00be1"),
         (3, "b072b810688b792f"),
+        (4, "15b1b01ecbccff98"),
     ];
 
     /// <summary>Отпечаток схемы сохранения: имена и типы полей всех записей файла и номера видов в слоях карты.</summary>
@@ -212,6 +213,8 @@ public sealed class ResidentDto
     public required int TargetBuilding { get; init; }
     public required bool Free { get; init; }
     public required long PathSeq { get; init; }
+    /// <summary>Тиков ещё стоять, уступив встречному на узкой тропе (механика 13.5); 0 — идёт.</summary>
+    public required int Hold { get; init; }
 }
 
 /// <summary>Учёт для амбарной книги: в файле есть, в хэш не входит.</summary>

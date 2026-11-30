@@ -35,4 +35,5 @@ public sealed class World
 }
 
 /// <summary>Событие для показа и звука: «стройка заложена», «отказ». Правила о нём не знают, в хэш оно не входит.</summary>
-public readonly record struct GameEvent(string Kind, int Id, int X, int Y, string Text);
+/// <remarks>Other — второй участник (встречный), At — тик, к которому событие (у «встреча скоро» — когда начнётся уступка).</remarks>
+public readonly record struct GameEvent(string Kind, int Id, int X, int Y, string Text, int Other = 0, long At = 0);

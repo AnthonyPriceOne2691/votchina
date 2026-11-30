@@ -24,6 +24,9 @@ public sealed partial class Game
 
     Steps? steps;
     PathFinder? finder;
+    Meetings? meets;
+
+    Meetings Meets => meets ??= new Meetings();
     readonly Dictionary<int, Field> fields = [];
     int fieldsPrunedFor = -1;
 
@@ -153,9 +156,17 @@ public sealed partial class Game
     void StepWalkers()
     {
         int n = W.Map.Size;
+        bool meet = Meetings.On(this);
+        if (meet) Meets.MapWalkers(this);
         foreach (var r in W.Residents)
         {
             if (r.PathAt >= r.Path.Count) continue;
+            if (r.Hold > 0)
+            {
+                r.Hold--; // уступил встречному: стоит, шаг не копится
+                continue;
+            }
+            if (meet) Meets.Forecast(this, r);
             r.Progress += 1000;
             while (r.PathAt < r.Path.Count)
             {
@@ -178,11 +189,12 @@ public sealed partial class Game
                 long cost = Steps.Of(W.Map, next);
                 if (diag) cost = cost * PathFinder.Diagonal / PathFinder.Straight;
                 if (r.Progress < cost) break;
+                if (meet && Meets.Meet(this, r)) break;
                 r.Progress -= cost;
                 r.X = next % n;
                 r.Y = next / n;
                 r.PathAt++;
-                Tread(next);
+                Trails.Tread(this, next);
             }
             if (r.Path.Count > 0 && r.PathAt >= r.Path.Count)
             {

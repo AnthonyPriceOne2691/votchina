@@ -134,7 +134,7 @@ internal static partial class SaveIO
         {
             Id = r.Id, Settlement = r.Settlement, Role = r.Role, House = r.House, X = r.X, Y = r.Y,
             Training = r.Training, Service = r.Service, Gear = [.. r.Gear],
-            Path = [.. r.Path], PathAt = r.PathAt, Progress = r.Progress, Target = r.Target, TargetBuilding = r.TargetBuilding, Free = r.Free, PathSeq = r.PathSeq,
+            Path = [.. r.Path], PathAt = r.PathAt, Progress = r.Progress, Target = r.Target, TargetBuilding = r.TargetBuilding, Free = r.Free, PathSeq = r.PathSeq, Hold = r.Hold,
         })],
         PathRequests = [.. g.W.PathRequests.Select(q => new PathRequestDto { Seq = q.Seq, Resident = q.Resident, To = q.To, Free = q.Free, Building = q.Building })],
     };

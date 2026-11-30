@@ -77,6 +77,10 @@ public sealed class Resident
     public bool Free { get; internal set; }
     /// <summary>Номер последнего запроса пути: старые запросы в очереди пропускаются.</summary>
     public long PathSeq { get; internal set; }
+    /// <summary>Сколько тиков ещё стоит, уступив встречному на узкой тропе (13.5): шаг не копится.</summary>
+    public int Hold { get; internal set; }
+    /// <summary>С кем уже предсказана встреча (для события «встреча скоро» один раз) — кэш показа, в сохранение не идёт.</summary>
+    internal int MeetForecast { get; set; }
 }
 
 /// <summary>Запас места (амбар, позже изба, мастерская, ноша): по товару в порядке goods.json, в тысячных.</summary>

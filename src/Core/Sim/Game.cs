@@ -141,7 +141,7 @@ public sealed partial class Game
         {
             case EvKind.Hour:
                 Ledger.CloseHour(this, Checks);
-                DecayTracks();
+                Trails.Decay(this);
                 if (e.Tick % Clock.DayTicks == 0) Ledger.CloseDay(this);
                 Schedule(e.Tick + Clock.HourTicks, EvKind.Hour);
                 break;

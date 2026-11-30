@@ -12,12 +12,25 @@ public sealed class MapFile
     public required NatureSection Nature { get; init; }
     /// <summary>Натоптанность и тропы (механика 13.10). Нет раздела — ноги ничего не протаптывают: раздел завело ядро, числа вносит геймдизайнер.</summary>
     public TracksSection? Tracks { get; init; }
+    /// <summary>Встречные на тропе (механика 13.5). Нет раздела — встречи не считаются: раздел завело ядро, числа вносит геймдизайнер.</summary>
+    public MeetSection? Meet { get; init; }
+}
+
+/// <summary>
+/// Встречные (механика 13.5, заявка «ширина и встречные»): тропа от abreast_from — двое проходят плечом; уже — уступающий
+/// стоит yield_ticks тиков, а его клетке +yield_wear проходов (шаг в обочину).
+/// </summary>
+public sealed class MeetSection : Section
+{
+    public required P AbreastFrom { get; init; }
+    public required P YieldTicks { get; init; }
+    public required P YieldWear { get; init; }
 }
 
 /// <summary>
 /// Тропы протаптываются сами (механика 13.10): вошёл в клетку — +1 проход; раз в час натоптанность × decay; не больше cap.
 /// Ступени: трава → тропа от path_from → земляная дорога от road_from; ступень уходит ниже keep × её порога.
-/// Ширина для клиента — по прямой между точками (path_from; width_path), (road_from; width_road), (cap; width_full).
+/// Ширина для клиента — по прямой между точками (path_from; width_path), (road_from; width_road), (cap; width_max).
 /// </summary>
 public sealed class TracksSection : Section
 {
@@ -28,7 +41,7 @@ public sealed class TracksSection : Section
     public required P Keep { get; init; }
     public required P WidthPath { get; init; }
     public required P WidthRoad { get; init; }
-    public required P WidthFull { get; init; }
+    public required P WidthMax { get; init; }
     /// <summary>Тропа к готовой постройке рождается такой натоптанности (14.6).</summary>
     public required P NewPath { get; init; }
 }
