@@ -47,6 +47,7 @@ public sealed partial class Paper
         FieldM();
         Feed();
         Chains();
+        LogsM();
         City();
         Growth();
         HungerM();
@@ -96,6 +97,31 @@ public sealed partial class Paper
 
     string WalkHow => $"путь «гумно — клин» {Ru.Num(a.FieldWalkCells.D)} клеток (допущение), ноша снопов {Ru.Num(b.Farming.Field.SheafLoad.D)} меры";
 
+    // ---------- ходьба лесорубов (механика 12.1) ----------
+
+    /// <summary>
+    /// 13.6 Сколько человек несут штуку от дерева: бревно — двое, вязанку — один; по штуке за ходку. На бревно работника пара
+    /// ходит дважды — за своим и за бревном напарника, на вязанку лесоруб ходит раз.
+    /// </summary>
+    static int Carriers(string good) => good == "log" ? 2 : 1; // не из таблиц: механика 13.6 «бревно несут вдвоём»; поле в goods.json — заявка ядру
+
+    /// <summary>12.1 Ходка «двор — дерево» туда и обратно, по полю; путь — допущение модели (решение судьи 30.11).</summary>
+    double ForestTripHours => 2 * a.ForestWalkCells.D / CellsPerHour;
+
+    /// <summary>12.1 Работа у дерева: бревно или дрова из ничего. Ходьба с ними — сверх часов рецепта (выбор 30.11 — и для дров).</summary>
+    static bool AtTree(Recipe r) => r.In.Count == 0 && r.Out.Keys.Any(g => g is "log" or "firewood");
+
+    /// <summary>12.1 Валка — работа у дерева, что даёт брёвна.</summary>
+    static bool Felling(Recipe r) => AtTree(r) && r.Out.ContainsKey("log");
+
+    /// <summary>
+    /// Часы работника на цикл рецепта — для выхода, не для цены: часы рецепта, а у работы у дерева ещё ходьба со штуками (12.1).
+    /// Цена (§15) берёт только часы рецепта: ходьба легла бы в неё второй раз, поверх носки (решение судьи 30.11) — как у пахаря.
+    /// </summary>
+    double CycleHours(Recipe r) => r.Hours.D() + (AtTree(r) ? r.Out.Sum(o => Carriers(o.Key) * o.Value.D()) * ForestTripHours : 0);
+
+    string ForestHow => $"путь «двор — дерево» {Ru.Num(a.ForestWalkCells.D)} клеток (допущение); бревно несут вдвоём, вязанку — один, по штуке за ходку";
+
     /// <summary>Расстояние из вывода механики 13.4 («20 клеток по дороге — около 1,2 часа», stand/claims.json, 13.4-road).</summary>
     const int ClaimRoadCells = 20;
     bool IsFood(string g) => b.Good(g)?.Nutrition is not null;
@@ -134,7 +160,7 @@ public sealed partial class Paper
         foreach (var r in bl.Recipes.Where(r => r.In.Count == 0 && r.When is null && Yields(r, s)).Take(1))
         {
             double mult = r.Season is null ? 1 : b.Seasons.Yield(r.Season)!.D(s);
-            double cycles = W(s) / r.Hours.D();
+            double cycles = W(s) / CycleHours(r);
             if (r.Rotate)
             {
                 var set = b.Seasons.GardenSet[s].Where(r.Out.ContainsKey).ToList();
@@ -357,10 +383,10 @@ public sealed partial class Paper
                 var down = b.BuildingOrThrow(downId);
                 var ru = up.Recipes.First(r => r.Out.ContainsKey(upGood) && (r.Stage is null || Stages.AtMost(r.Stage, "2")));
                 var rd = down.Recipes.First(r => r.In.ContainsKey(upGood));
-                double make = up.Workers.Sum(x => x.N) * W(s) / ru.Hours.D() * ru.Out[upGood].D();
+                double make = up.Workers.Sum(x => x.N) * W(s) / CycleHours(ru) * ru.Out[upGood].D();
                 double need = down.Workers.Sum(x => x.N) * W(s) / rd.Hours.D() * rd.In[upGood].D();
                 double ratio = make / need;
-                Put(id, ratio, "раз", title, "2", "выход верхней постройки ÷ потребность нижней, при полном штате, летом");
+                Put(id, ratio, "раз", title, "2", "выход верхней постройки ÷ потребность нижней, при полном штате, летом" + (Felling(ru) ? $"; валка — с ходьбой: {ForestHow}" : ""));
                 var band = rules.ChainRatio;
                 var v = BandChecks.Judge(ratio, ratio, band.Norm, band.Edge, EdgeRule.Whole);
                 string bands = $"норма {band.Norm.Show()}{(band.Edge is null ? "" : $", на грани {band.Edge.Show()}")} (stand/checks.json, chain_ratio)";
@@ -370,6 +396,23 @@ public sealed partial class Paper
             Ratio("chain.woodcutters_per_carpentry", "woodcutters", "log", "carpentry", "один двор лесорубов даёт брёвен на плотницких дворов");
             Ratio("chain.mill_per_bakery", "mill", "flour", "bakery", "одна мукомольня даёт муки на хлебен");
         });
+    }
+
+    // ---------- брёвна двора лесорубов по сезонам (механика 12.1) ----------
+
+    void LogsM()
+    {
+        foreach (var s in Seasons.All)
+        {
+            string k = s.Key(), st = s.FirstStage();
+            Try($"woodcutters.logs_day.{k}", st, () =>
+            {
+                var bl = b.AllBuildings.First(x => x.Recipes.Any(Felling));
+                double day = bl.Workers.Sum(x => x.N) * Outputs(bl, s).Where(o => o.Good == "log").Sum(o => o.PerDay);
+                Put($"woodcutters.logs_day.{k}", day, "бревно", $"{Rh(s)}: брёвен в сутки на двор лесорубов, с ходьбой", Stages.Later(bl.Stage, st),
+                    $"работники × рабочий день ÷ (часы у дерева + ходьба с брёвнами) × бревно; {ForestHow}");
+            });
+        }
     }
 
     // ---------- эталонный город (лето): работники на еду и носильщики (Т3, Т5, Т7) ----------
@@ -536,10 +579,10 @@ public sealed partial class Paper
             var s = Season.Winter;
             var wc = b.AllBuildings.First(x => x.Recipes.Any(r => r.Out.ContainsKey("firewood")));
             var fr = wc.Recipes.First(r => r.Out.ContainsKey("firewood"));
-            double perWorker = W(s) / fr.Hours.D() * fr.Out["firewood"].D();
+            double perWorker = W(s) / CycleHours(fr) * fr.Out["firewood"].D();
             double perHouse = b.Seasons.People.FirewoodPerHouse.D(s);
             double houses = b.Start.Buildings.Where(x => b.Building(x.Building)?.Places is not null).Sum(x => x.N);
-            Put("firewood.houses_per_woodcutter.winter", perWorker / perHouse, "изба", "зима: изб на одного лесоруба", "3", "вязанок за день ÷ расход избы");
+            Put("firewood.houses_per_woodcutter.winter", perWorker / perHouse, "изба", "зима: изб на одного лесоруба", "3", $"вязанок за день с ходьбой ÷ расход избы; {ForestHow}");
             Put("firewood.start_days.winter", Stock("firewood", s) / (houses * perHouse), "сутки", "зима: стартовых дров хватит двум избам", "3", "запас ÷ расход");
         });
     }
