@@ -333,6 +333,9 @@ def check_glb(path, clips, props):
                     slides.append(float(np.linalg.norm(seg - seg[0], axis=1).max()))
                     touches += 1
                 f += 1
+        # опора (§16 «всё стоит на опоре»): в каждом кадре хотя бы одна подошва на земле. Касания выше ищутся по высоте,
+        # и стопа, что висит над землёй, в них просто не попадает — без этой проверки висящий человек прошёл бы
+        low = track[:, :, 1].min(axis=1)
         loop_err = None
         if C["loop"]:
             loop_err = 0.0
@@ -355,12 +358,13 @@ def check_glb(path, clips, props):
         r = dict(frames=nfr - 1, duration_s=round(times[-1], 4),
                  slide_max_mm=round(1000 * max(slides), 2), slide_mean_mm=round(1000 * float(np.mean(slides)), 2),
                  contacts_checked=touches, sink_max_mm=round(-1000 * float(min(0.0, track[:, :, 1].min())), 2),
+                 support_gap_max_mm=round(1000 * max(0.0, float(low.max())), 2), support_gap_frame=int(np.argmax(low)),
                  skirt_poke_vertices_max=int(poke_max), skirt_poke_frames=poke_frames,
                  bone_speed_max_deg_s=round(flip, 1), bone_speed_max_bone=flip_bone)
         if loop_err is not None:
             r["loop_first_last_max_diff"] = float("%.2e" % loop_err)
         ok = dict(slide=r["slide_max_mm"] <= SLIDE_MAX_MM, sink=r["sink_max_mm"] <= SINK_MAX_MM, hem=poke_max == 0,
-                  flips=flip <= FLIP_DEG_S)
+                  flips=flip <= FLIP_DEG_S, support=float(low.max()) <= CONTACT_EPS)
         if loop_err is not None:                     # шов петли — проверка, а не только число в отчёте
             ok["loop"] = loop_err <= LOOP_SEAM
         if load:
@@ -445,6 +449,8 @@ def probe(key, P, poses, lf=None):
                 ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (u - 0.2) / 0.3)))
             if 0.6 < u < 0.8:                                    # стопа уходит в землю
                 ps.hips_pos = ps.hips_pos - Vector((0, 0.02, 0))
+            if 0.85 < u < 0.95:                                  # человек висит на 2 см над землёй: опоры нет
+                ps.hips_pos = ps.hips_pos + Vector((0, 0.02, 0))
         elif lf is None:
             if 0.12 < u < 0.30:
                 ps.hips_pos = ps.hips_pos + Vector((0, 0, 0.02 * math.sin(math.pi * (u - 0.12) / 0.18)))
@@ -536,7 +542,9 @@ def main():
     spindle_mb, grip_rest = PO.spindle_mesh(offset=0.06 if A.probe else 0.0)
     hand_obs = {"spoon": B.make_object(spoon_mb, arm_ob, mat), "spindle": B.make_object(spindle_mb, arm_ob, mat)}
     objs += list(hand_obs.values())
-    uv_split = {o.name: PO.add_cyl_uv(o) for o in objs}      # TEXCOORD_0: по ней Godot строит касательные ключа формы
+    # TEXCOORD_0: по ней Godot строит касательные ключа формы. Сетка со своей развёрткой по договору ткани (cloth.py)
+    # её сохраняет: add_cyl_uv переписала бы слой UVMap
+    uv_split = {o.name: PO.add_cyl_uv(o) for o in objs if not o.data.uv_layers}
     # ключ формы подола сидя: весами между тазом и бедром задняя пола уходит в лавку на 93 мм (poses.skirt_key)
     seat = PO.Seat()
     sk = PO.Skinner(parts["chr_body"])
@@ -649,6 +657,9 @@ def main():
             got = mod.man_clips(ctx)
             for n_, gc_ in got["clips"].items():
                 acts[n_] = gc_["act"]
+            new_obs = list(got.get("objects", ()))        # свои сетки сборки (топор рубки) — в общий файл
+            uv_split.update({o.name: PO.add_cyl_uv(o) for o in new_obs if not o.data.uv_layers})
+            objs += new_obs
             extra[key] = (mod, got, section)
     t2 = time.perf_counter()
     arm_ob.animation_data.action = None
@@ -671,6 +682,7 @@ def main():
     bpy.context.view_layer.objects.active = arm_ob
     kw = dict(filepath=glb, export_format="GLB", use_selection=True, export_yup=True,
               export_cameras=False, export_lights=False, export_normals=True,
+              export_tangents=True,                 # касательные в GLB — шейдеру тканей техарта (cloth.py, п. 7)
               export_vertex_color="ACTIVE", export_all_vertex_colors=False,
               export_active_vertex_color_when_no_material=True,
               export_materials="EXPORT", export_skins=True, export_influence_nb=4,

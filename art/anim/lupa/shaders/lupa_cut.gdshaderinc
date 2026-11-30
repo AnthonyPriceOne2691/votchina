@@ -23,6 +23,8 @@ instance uniform vec4 lupa_heights = vec4(2.4, 0.5, 5.2, 0.0);   // x — вер
 instance uniform vec4 lupa_door = vec4(0.0, 0.0, -10.0, -10.0);  // x, z — петля двери; z, w — куски двери, от и до (UV2.x)
 instance uniform float lupa_door_open = 0.0;                     // 0 — дверь закрыта, 1 — открыта наружу на 100°
 instance uniform vec4 lupa_glow = vec4(-10.0, -10.0, 0.0, 0.0);  // x, y — куски окошка; z — сила свечения проёма ночью
+instance uniform vec4 lupa_cam = vec4(0.0, 1.0e6, 0.0, 0.0);      // xyz — место камеры игры: по нему видно, что проход — не камера
+instance uniform float lupa_shadow_cut = 0.0;                    // подсадка проверки света: 1 — резать и в тени огня, как прежде
 
 const vec3 LUPA_CAP = vec3(0.50, 0.34, 0.20);          // срез бревна, линейный: торец #E2C39A, притемнён
 const vec3 LUPA_GLOW_COLOR = vec3(1.0, 0.578, 0.162);  // свет лучины в окне #FFC870 (визуальный стиль §4), линейный
@@ -48,6 +50,12 @@ float lupa_bayer2(vec2 a) {
 // порог пикселя 0 … 15/16: ровная решётка, без шума и без мерцания от кадра к кадру
 float lupa_bayer4(vec2 a) {
 	return lupa_bayer2(0.5 * a) * 0.25 + lupa_bayer2(a);
+}
+
+// Проход тени огня — не камера и не солнце: срез не делаем, стены постройки на месте, свет печи и лучины наружу
+// не идёт (производство §16, правило 5; разбор ведущего 30.11). Лупа — только вид: стена, которую не видно, тень даёт.
+bool lupa_lamp_shadow(vec3 cam_world, mat4 proj) {
+	return lupa_shadow_cut < 0.5 && proj[3][3] < 0.99 && distance(cam_world, lupa_cam.xyz) > 1.0;   // огни — внутри постройки, камера — от 5 м
 }
 
 bool lupa_cut(vec3 p, vec2 frag, float open, vec4 plane, vec4 heights, bool sun_shadow) {

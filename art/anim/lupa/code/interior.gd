@@ -20,7 +20,9 @@ const LAMPS := {
 const HAND_PROP := {"eat": "prop_spoon", "spin": "prop_spindle"}
 # кто дома для пробы (до ядра, этап 2): днём прядут, едят, сидят; ночью спят, одна прядёт при лучине
 const DAY_PEOPLE := ["spin_bench_1", "eat_table_1", "sit_bench_1"]
-const NIGHT_PEOPLE := ["spin_bench_1", "sleep_bench_1", "sleep_polati_1"]
+# sleep_bench_1, а не sleep_bench_2 — до 30.11: спящий уходил головой в пряху (разбор кадров ведущего). Какие места
+# нельзя занять разом, говорит убранство: places_exclusive в его JSON (объёмы настоящих поз пересекаются)
+const NIGHT_PEOPLE := ["spin_bench_1", "sleep_bench_2", "sleep_polati_1"]
 
 var source := ""
 var anchors := {}
@@ -31,6 +33,8 @@ var people: Array[Node3D] = []
 var cut_meshes: Array[MeshInstance3D] = []   # убранство под вырезом (без людей и огня)
 var level := 0.0
 var night := false
+var lamps_off := false   # проверка света (main.gd --light): огонь погашен, всё остальное как было
+var exclusive := {}      # место -> места, которые с ним разом не занять (places_exclusive из JSON убранства)
 var noise := FastNoiseLite.new()
 var _mats := {}
 
@@ -50,6 +54,7 @@ func build(glb_path: String) -> void:
 		if String(n.name).contains("soot"):   # копоть — оболочка 5 мм на брёвнах, тень ей не нужна (izba_interior.py)
 			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_collect()
+	_read_exclusive(glb_path.get_basename() + ".json")
 	_make_lamps()
 	print("убранство: %s; точки людей: %s; точки света из модели: %s" % [source,
 		", ".join(PackedStringArray(anchors.keys())), ", ".join(PackedStringArray(points.keys()))])
@@ -60,7 +65,41 @@ func set_open(e: float) -> void:
 	visible = e > 0.001
 
 
+## Подсадка проверки света: огонь без тени обязан пройти сквозь стены (main.gd --light).
+func set_shadows(on: bool) -> void:
+	for nm in lamps:
+		(lamps[nm] as OmniLight3D).shadow_enabled = on
+
+
+func _read_exclusive(path: String) -> void:
+	if not FileAccess.file_exists(path):
+		return
+	var d = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if typeof(d) != TYPE_DICTIONARY:
+		return
+	for pair in (d as Dictionary).get("places_exclusive", []):
+		for k in 2:
+			var a := String(pair[k])
+			var b := String(pair[1 - k])
+			if not exclusive.has(a):
+				exclusive[a] = []
+			(exclusive[a] as Array).append(b)
+
+
+## Пары мест набора, которые разом не занять: объёмы поз пересекаются (§16, правило 1). Пусто — набор годится.
+func clashes(names: Array) -> Array:
+	var out: Array = []
+	for i in names.size():
+		for j in range(i + 1, names.size()):
+			if (exclusive.get(names[i], []) as Array).has(names[j]):
+				out.append([names[i], names[j]])
+	return out
+
+
 func place_people(is_night: bool, man: PackedScene, poses: PackedScene) -> void:
+	var bad := clashes(NIGHT_PEOPLE if is_night else DAY_PEOPLE)
+	if not bad.is_empty():
+		push_error("лупа: в наборе людей места, которые разом не занять: %s" % str(bad))
 	night = is_night
 	for p in people:
 		p.queue_free()
@@ -88,7 +127,7 @@ func _process(_delta: float) -> void:
 		var k := 1.0 + 0.12 * noise.get_noise_1d(t * 6.0 + i * 37.0) + 0.06 * noise.get_noise_1d(t * 17.0 + i * 91.0)
 		var lamp: OmniLight3D = lamps[nm]
 		lamp.light_energy = float(cfg["energy"]) * on * level * k
-		lamp.visible = on > 0.0 and level > 0.001
+		lamp.visible = not lamps_off and on > 0.0 and level > 0.001
 		var f: MeshInstance3D = flames[nm]
 		f.visible = on > 0.0
 		(f.material_override as StandardMaterial3D).emission_energy_multiplier = 4.0 * k

@@ -46,7 +46,15 @@ var night := false
 var since_leave := 999.0
 var noise := FastNoiseLite.new()
 var card: MeshInstance3D
-var lamp: OmniLight3D
+# свет двери (производство §16, правило 5: свет не идёт сквозь закрытое). Прежний фонарь — точечный, в 0,9 м перед
+# дверью, радиус 3 м, без тени — освещал брёвна вокруг закрытой двери и свес (разбор кадров ведущего 30.11).
+# Теперь щели — светящиеся полоски, сами ничего не освещают; свет из-под двери — узкий прожектор вниз на крыльцо, с тенью.
+var lamp: SpotLight3D
+var strips: Array[MeshInstance3D] = []
+var door_light_off := false      # проверка света (main.gd --light): свет двери погашен
+var door_spot_off := false       # та же проверка: щели горят, свет на крыльцо и подсадка погашены — маска самосвета
+var probe_lamp: OmniLight3D      # подсадка той же проверки: прежний фонарь
+var probe_shadow_cut := false    # подсадка той же проверки: срез и в проходе тени огня — свет печи выходит в вырез
 
 
 func setup(model: Node3D, info: Dictionary, stages: Dictionary) -> void:
@@ -114,14 +122,21 @@ func _process(delta: float) -> void:
 	_push(e, smoothstep(0.0, 1.0, door_open), (6.0 if night and interior_path != "" else 0.0) * flick * (1.0 - e))
 	if interior != null:
 		interior.call("set_open", e)
+	var lit := 0.0 if door_light_off else 1.0
 	if card != null:
 		# днём — отсвет топящейся печи в открытом проёме, ночью — свет в щелях вокруг закрытой двери
-		var energy := (3.0 if night else 0.3) * flick * (1.0 - e)
+		var energy := (3.0 if night else 0.3) * flick * (1.0 - e) * lit
 		card.visible = energy > 0.01
 		card.set_instance_shader_parameter("glow_energy", energy)
+		for s in strips:
+			s.visible = energy > 0.01 and door_open < 0.5           # щели — только у закрытой двери
+			s.set_instance_shader_parameter("glow_energy", energy)
 	if lamp != null:
-		lamp.light_energy = (1.1 if night else 0.25) * flick * (1.0 - e)
+		lamp.light_energy = (0.6 if night else 0.2) * flick * (1.0 - e) * lit * (0.0 if door_spot_off else 1.0)
 		lamp.visible = lamp.light_energy > 0.005
+	if probe_lamp != null:
+		probe_lamp.light_energy = 1.1 * flick * (1.0 - e) * lit * (0.0 if door_spot_off else 1.0)
+		probe_lamp.visible = probe_lamp.light_energy > 0.005
 
 
 func _ensure_interior() -> void:
@@ -147,6 +162,8 @@ func _push(e: float, d: float, glow: float) -> void:
 		var n := Vector2(p.x - c.x, p.z - c.z)
 		n = n.normalized() if n.length() > 0.001 else Vector2(0.0, 1.0)
 		mi.set_instance_shader_parameter("lupa_open", e)
+		mi.set_instance_shader_parameter("lupa_cam", Vector4(cam_pos.x, cam_pos.y, cam_pos.z, 0.0))
+		mi.set_instance_shader_parameter("lupa_shadow_cut", 1.0 if probe_shadow_cut else 0.0)
 		mi.set_instance_shader_parameter("lupa_plane", Vector4(n.x, n.y, n.dot(Vector2(c.x, c.z)), 0.0))
 		var soot := not shell and String(mi.name).contains("soot")
 		if not shell and not soot:
@@ -189,10 +206,48 @@ func _door_glow() -> void:
 	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	card.position = door_center + Vector3(0.0, door_height * 0.5, -0.3)
 	add_child(card)
-	lamp = OmniLight3D.new()
+	# щели вокруг закрытой двери: полоски по 2 см по краям полотна, на 3 см перед ним — полотно у техарта из трёх плах
+	# внахлёст на весь проём (art/blender/izba.py), щелей в сетке нет, полоска в плоскости двери пряталась бы в плахе
+	var w := 0.02
+	var hw := door_width * 0.5
+	var zf := door_center.z + 0.03
+	var y0 := door_center.y
+	for spec in [[Vector3(door_center.x - hw + w * 0.5, y0 + door_height * 0.5, zf), Vector2(w, door_height)],
+			[Vector3(door_center.x + hw - w * 0.5, y0 + door_height * 0.5, zf), Vector2(w, door_height)],
+			[Vector3(door_center.x, y0 + door_height - w * 0.5, zf), Vector2(door_width, w)],
+			[Vector3(door_center.x, y0 + w * 0.5, zf), Vector2(door_width, w)]]:
+		var sq := QuadMesh.new()
+		sq.size = spec[1]
+		var s := MeshInstance3D.new()
+		s.mesh = sq
+		s.material_override = m
+		s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		s.position = spec[0]
+		s.visible = false
+		add_child(s)
+		strips.append(s)
+	# свет из-под двери на крыльцо: узкий прожектор наружу и вниз, с тенью; стена у двери — позади его конуса
+	lamp = SpotLight3D.new()
 	lamp.light_color = GLOW
-	lamp.omni_range = 3.0
-	lamp.omni_attenuation = 1.6
-	lamp.shadow_enabled = false
-	lamp.position = door_center + Vector3(0.0, 1.2, 0.9)
+	lamp.spot_range = 1.3
+	lamp.spot_angle = 35.0
+	lamp.spot_attenuation = 1.5
+	lamp.shadow_enabled = true
+	lamp.position = door_center + Vector3(0.0, 0.04, 0.05)
 	add_child(lamp)
+	lamp.look_at(to_global(door_center + Vector3(0.0, -0.55, 0.85)), Vector3.UP)
+
+
+## Подсадка проверки света (main.gd --light): прежний фонарь перед дверью — проверка обязана сказать «мимо».
+func set_probe_lamp(on: bool) -> void:
+	if on and probe_lamp == null:
+		probe_lamp = OmniLight3D.new()
+		probe_lamp.light_color = GLOW
+		probe_lamp.omni_range = 3.0
+		probe_lamp.omni_attenuation = 1.6
+		probe_lamp.shadow_enabled = false
+		probe_lamp.position = door_center + Vector3(0.0, 1.2, 0.9)
+		add_child(probe_lamp)
+	elif not on and probe_lamp != null:
+		probe_lamp.queue_free()
+		probe_lamp = null

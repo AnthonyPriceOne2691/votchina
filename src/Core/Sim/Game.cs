@@ -76,7 +76,7 @@ public sealed partial class Game
 
     public Resident? FindResident(int id) => Find(W.Residents, id, r => r.Id);
 
-    static T? Find<T>(List<T> sorted, int id, Func<T, int> key) where T : class
+    static T? Find<T>(IReadOnlyList<T> sorted, int id, Func<T, int> key) where T : class
     {
         int lo = 0, hi = sorted.Count - 1;
         while (lo <= hi)
@@ -145,6 +145,7 @@ public sealed partial class Game
         {
             case EvKind.Hour:
                 Ledger.CloseHour(this, Checks);
+                Trails.Decay(this);
                 if (e.Tick % Clock.DayTicks == 0) Ledger.CloseDay(this);
                 Schedule(e.Tick + Clock.HourTicks, EvKind.Hour);
                 break;

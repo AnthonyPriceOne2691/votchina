@@ -14,6 +14,8 @@ public sealed class Assumptions : Section
     public required P FieldLaborDays { get; init; }
     /// <summary>Средний путь пахаря «гумно — клин» (механика 11.5): ходьба пахаря в бумажной модели.</summary>
     public required P FieldWalkCells { get; init; }
+    /// <summary>Средний путь лесорубов «двор — дерево» (механика 12.1): ходьба с брёвнами в бумажной модели (решение судьи 30.11).</summary>
+    public required P ForestWalkCells { get; init; }
     public required P HaulBaseCells { get; init; }
     public required P HaulPerResidentCells { get; init; }
     public required P HaulOverheadHours { get; init; }

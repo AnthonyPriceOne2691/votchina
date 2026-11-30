@@ -70,7 +70,7 @@ TOWN_CHIP = 0.45                 # щепа земли города мягче (
 PHOTO_K = 1.0                    # фотофактуры CC0 земли (vtown.PHOTO; слово владельца 30.11 «ещё выше разрешением»)
 FINE_SUMMER = dict(chip=0.35, peb=0.3)
 GARDEN = [(2.0, -9.5), (12.5, -9.5), (12.5, -3.8), (2.0, -3.8)]
-BOULDER = (6.2, 11.6, 0.45)                           # на тропке в лес: тропа его огибает (ключ obstacles у vtown)
+BOULDER = (6.2, 11.6, 0.55)                           # на тропке в лес: тропа его огибает (obstacles у vtown); r — как у сетки камня
 FOREST = [[(-32.0, 20.0), (32.0, 20.0), (32.0, 25.0), (-32.0, 25.0)]]
 CAM28 = dict(target=(0.0, 2.5, 1.99), dist=28.0, yaw=-20.0)
 CAM14 = dict(target=(-3.0, 2.2, 2.5), dist=14.0, yaw=-20.0)
@@ -200,6 +200,7 @@ def main():
               ("bush", -9.6, -10.2, 1.6), ("bush", -8.6, -10.6, 1.9), ("bush", -4.4, -9.8, 1.4),
               ("birch", 16.5, -6.5, 9.0), ("bush", 13.4, -3.4, 1.5)]
     tree_mat = g.make_material("mat_vcol_tree", rough=0.95)
+    tree_mat.use_backface_culling = False        # розетки, пряди и лапы — листы: изнанку видно, как в игре (cull_disabled)
     for ti, (kind, x, y, H) in enumerate(trees):
         g.make_object("tree_%03d" % ti, vtrees.build(kind, x, y, H, A.seed * 1000 + ti, season="summer"), tree_mat)
     num["trees"] = dict(count=len(trees))
@@ -274,12 +275,15 @@ def main():
         num["seconds"]["render"] = round(time.perf_counter() - tr, 2)
     num["previews"] = out
     num["seconds"]["total"] = round(time.perf_counter() - t0, 2)
-    num["verdict"] = "в порядке" if ok else "мимо: углы кадра за краем земли"
+    ko = num["ground"].get("keep_out", {})       # физика: на ходовой полосе тропы и на дороге нет рассева
+    ko_bad = ko.get("checked") and (ko.get("tufts_on_walk") or ko.get("props_on_walk") or not ko.get("plant_caught"))
+    num["verdict"] = ("в порядке" if ok else "мимо: углы кадра за краем земли") if not ko_bad else \
+        "мимо: рассев на тропе %s" % ko
     with open(os.path.join(A.out, "village.json"), "w", encoding="utf-8") as fh:
         json.dump(num, fh, ensure_ascii=False, indent=1, default=float)
     print("VILLAGE", json.dumps({k: num[k] for k in ("verdict", "features", "seconds", "previews", "houses")},
                                 ensure_ascii=False, default=float))
-    if not ok:
+    if not ok or ko_bad:
         raise SystemExit(1)
 
 

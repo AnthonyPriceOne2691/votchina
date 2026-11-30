@@ -11,6 +11,7 @@ extends Node3D
 ##   --bench        замер времени кадра с открытой и закрытой избой (окно во весь экран, без синхронизации), выход
 ##   --frames 300   кадров на замер одного состояния
 ##   --movie 3.8    сценарий короткой записи: лупа наводится на избу и уходит (вместе с --write-movie), секунд
+##   --light        проверка «свет не идёт сквозь закрытое» (производство §16, правило 5) с подсадкой, выход
 
 const LupaCut := preload("res://code/lupa_cut.gd")
 const Clock := preload("res://code/clock.gd")
@@ -82,6 +83,216 @@ func _ready() -> void:
 		_run_bench()
 	elif args.has("movie"):
 		_run_movie(float(args.get("movie", "3.8")))
+	elif args.has("light"):
+		_run_light()
+
+
+## Свет сквозь закрытое (производство §16, правило 5: огонь в избе виден только через проёмы). Ночь, изба под лупой,
+## камера игры режет ближнюю половину. Снимок сверху: земля у дальних стен, от 0,3 до 3 м за крайним брусом,
+## при горящем и погашенном огне. Разница — свет, прошедший сквозь стену, она должна быть нулевой.
+## Подсадка — тот же замер с огнём без тени: свет обязан пройти сквозь стены, проверка обязана сказать «мимо».
+const LIGHT_MAX := 2.0        # светлее не больше чем на 2 из 255 в любой точке
+const LIGHT_STEP := 0.2       # шаг сетки точек на земле, м
+
+
+func _run_light() -> void:
+	scripted = true
+	Clock.frozen = true
+	hud.visible = false
+	var izba = cuts[0]
+	# 1. дальние стены открытой избы — снимок сверху; вырез режет ближнюю половину от камеры игры, как в игре
+	_apply(true, true, 14.0)
+	env.glow_enabled = false          # свечение экрана — свойство камеры, а не свет на земле и брёвнах
+	var top := Camera3D.new()
+	top.fov = 50.0
+	add_child(top)
+	var c: Vector3 = izba.global_position
+	top.global_position = c + Vector3(0.0, 17.0, 0.0)
+	top.look_at(c, Vector3(0.0, 0.0, -1.0))
+	top.current = true
+	var pts := _light_points(izba)
+	var far := {}
+	for mode in ["с тенью", "подсадка: огонь без тени", "подсадка: срез в тени огня"]:
+		izba.interior.call("set_shadows", mode != "подсадка: огонь без тени")
+		izba.set("probe_shadow_cut", mode == "подсадка: срез в тени огня")
+		izba.interior.set("lamps_off", false)
+		var lit_img: Image = await _shot()
+		izba.interior.set("lamps_off", true)
+		var dark_img: Image = await _shot()
+		far[mode] = _light_diff(top, pts, lit_img, dark_img)
+	izba.interior.call("set_shadows", true)
+	izba.set("probe_shadow_cut", false)
+	izba.interior.set("lamps_off", false)
+	# 2. закрытая изба: брёвна вокруг двери и свес над ней — камера игры с 10 м
+	top.current = false
+	cam.current = true
+	_apply(true, false, 10.0)
+	env.glow_enabled = false
+	var dpts := _door_points(izba)
+	var door := {}
+	for probe in [false, true]:
+		izba.call("set_probe_lamp", probe)
+		izba.set("door_light_off", false)
+		var lit_img: Image = await _shot()
+		izba.set("door_spot_off", true)           # щели светятся сами: их пиксели — не стена, в замер не идут
+		var glow_img: Image = await _shot()
+		izba.set("door_spot_off", false)
+		izba.set("door_light_off", true)
+		var dark_img: Image = await _shot()
+		door["подсадка: фонарь перед дверью" if probe else "щели и свет из-под двери"] = _light_diff(cam, dpts, lit_img,
+			dark_img, glow_img)
+		if not probe:                 # для вида, не проверка: щели светятся, крыльцо у двери освещено
+			var look := _door_look_points(izba)
+			door["вид: щели"] = _light_diff(cam, look[0], lit_img, dark_img)
+			door["вид: крыльцо"] = _light_diff(cam, look[1], lit_img, dark_img)
+	izba.call("set_probe_lamp", false)
+	izba.set("door_light_off", false)
+	# 3. места-соседи (§16, правило 1): наборы людей пробы не занимают разом мест с пересекающимися объёмами поз
+	var inter = izba.interior
+	var places := {"днём": inter.clashes(inter.DAY_PEOPLE), "ночью": inter.clashes(inter.NIGHT_PEOPLE),
+		"подсадка: пряха и sleep_bench_1": inter.clashes(["spin_bench_1", "sleep_bench_1"]),
+		"пар_в_убранстве": inter.exclusive.size() / 2}
+	var good: bool = (far["с тенью"]["в норме"] and door["щели и свет из-под двери"]["в норме"]
+		and (places["днём"] as Array).is_empty() and (places["ночью"] as Array).is_empty())
+	var fired: bool = (not far["подсадка: огонь без тени"]["в норме"] and not far["подсадка: срез в тени огня"]["в норме"]
+		and not door["подсадка: фонарь перед дверью"]["в норме"] and not (places["подсадка: пряха и sleep_bench_1"] as Array).is_empty())
+	var res := {"вокруг избы": far, "у двери": door, "места": places, "итог": "в норме" if good and fired else "мимо",
+		"что": "ночью, со светом против без него: земля вокруг открытой избы (сверху, 0,3–3 м за брусом, и у выреза); "
+			+ "брёвна и свес вокруг закрытой двери (камера игры, 10 м, от 0,12 до 0,8 м за краем проёма)"}
+	_write(_abs("../out/lupa").path_join("light.json"), {"свет": res})
+	print("места: днём %s, ночью %s, подсадка — %s" % [str(places["днём"]), str(places["ночью"]),
+		str(places["подсадка: пряха и sleep_bench_1"])])
+	print("свет: вокруг избы светлее на %.1f из 255, подсадки: без тени — на %.1f, срез в тени огня — на %.1f; у двери — на %.1f, подсадка фонаря — на %.1f; порог %.1f; %s" % [
+		far["с тенью"]["светлее_макс"], far["подсадка: огонь без тени"]["светлее_макс"], far["подсадка: срез в тени огня"]["светлее_макс"],
+		door["щели и свет из-под двери"]["светлее_макс"], door["подсадка: фонарь перед дверью"]["светлее_макс"],
+		LIGHT_MAX, res["итог"]])
+	get_tree().quit(0 if good and fired else 1)
+
+
+func _shot() -> Image:
+	await _settle()
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	img.convert(Image.FORMAT_RGB8)
+	return img
+
+
+func _glows(glow: Image, dark: Image, px: Vector2i) -> bool:
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			var q := px + Vector2i(dx, dy)
+			if q.x < 0 or q.y < 0 or q.x >= glow.get_width() or q.y >= glow.get_height():
+				continue
+			var a := glow.get_pixelv(q)
+			var b := dark.get_pixelv(q)
+			if 255.0 * ((0.2126 * a.r + 0.7152 * a.g + 0.0722 * a.b) - (0.2126 * b.r + 0.7152 * b.g + 0.0722 * b.b)) > LIGHT_MAX:
+				return true
+	return false
+
+
+## Для вида: точки на щелях двери и на крыльце перед ней (0,15–0,7 м наружу).
+func _door_look_points(izba) -> Array:
+	var xf: Transform3D = izba.global_transform
+	var c: Vector3 = izba.door_center
+	var hw: float = float(izba.door_width) * 0.5
+	var h: float = izba.door_height
+	var gaps: Array = []
+	var porch: Array = []
+	var t := 0.05
+	while t <= 0.95:
+		gaps.append(xf * Vector3(c.x - hw + 0.01, c.y + h * t, c.z + 0.03))
+		gaps.append(xf * Vector3(c.x + hw - 0.01, c.y + h * t, c.z + 0.03))
+		gaps.append(xf * Vector3(c.x - hw + 2.0 * hw * t, c.y + 0.01, c.z + 0.03))
+		t += 0.05
+	var dz := 0.15
+	while dz <= 0.7:
+		var dx := -0.4
+		while dx <= 0.4:
+			porch.append(xf * Vector3(c.x + dx, c.y - 0.03, c.z + dz))
+			dx += 0.1
+		dz += 0.05
+	return [gaps, porch]
+
+
+## Точки у закрытой двери: брёвна вокруг проёма — от 0,12 до 0,8 м за его краем, до верха стены, и край свеса над ней.
+func _door_points(izba) -> Array:
+	var xf: Transform3D = izba.global_transform
+	var c: Vector3 = izba.door_center
+	var hw: float = float(izba.door_width) * 0.5
+	var h: float = izba.door_height
+	var wt: float = izba.wall_top
+	var pts: Array = []
+	var x := c.x - hw - 0.8
+	while x <= c.x + hw + 0.8:
+		var y := c.y
+		while y <= wt + 0.35:
+			if not (absf(x - c.x) < hw + 0.12 and y < c.y + h + 0.12):
+				pts.append(xf * Vector3(x, y, c.z + 0.02))
+				if y >= wt - 0.1:
+					pts.append(xf * Vector3(x, y, c.z + 0.45))
+			y += 0.05
+		x += 0.05
+	return pts
+
+
+## Точки вокруг избы: земля за брусом на 0,3–3 м и настил крыльца перед дверью.
+func _light_points(izba) -> Array:
+	var box: AABB = izba.box
+	var xf: Transform3D = izba.global_transform
+	var pts: Array = []
+	var x := box.position.x - 3.0
+	while x <= box.end.x + 3.0:
+		var z := box.position.z - 3.0
+		while z <= box.end.z + 3.0:
+			var dx := maxf(maxf(box.position.x - x, x - box.end.x), 0.0)
+			var dz := maxf(maxf(box.position.z - z, z - box.end.z), 0.0)
+			var out := Vector2(dx, dz).length()
+			if out >= 0.3 and out <= 3.0:     # вся изба кругом: и у выреза стена есть, лупа — только вид
+				pts.append(xf * Vector3(x, 0.0, z))
+			z += LIGHT_STEP
+		x += LIGHT_STEP
+	# настил крыльца у двери: свет печи, прошедший над пеньком выреза, ложится сюда, на землю — уже не добивает
+	var c: Vector3 = izba.door_center
+	var dz := 0.7
+	while dz <= 1.05:
+		var dx := -0.5
+		while dx <= 0.5:
+			pts.append(xf * Vector3(c.x + dx, c.y - 0.03, c.z + dz))
+			dx += 0.1
+		dz += 0.05
+	return pts
+
+
+## glow — кадр, где светится только самосвет (щели); точка, чей пиксель или сосед в нём ярче тёмного, — не стена.
+func _light_diff(top: Camera3D, pts: Array, lit: Image, dark: Image, glow: Image = null) -> Dictionary:
+	var k := lit.get_width() / get_viewport().get_visible_rect().size.x   # окно в точках, кадр — в пикселях
+	var worst := 0.0
+	var where := Vector3.ZERO
+	var sum := 0.0
+	var seen := 0
+	var over := 0
+	for wp in pts:
+		if top.is_position_behind(wp):
+			continue
+		var s: Vector2 = top.unproject_position(wp) * k
+		var px := Vector2i(int(s.x), int(s.y))
+		if px.x < 0 or px.y < 0 or px.x >= lit.get_width() or px.y >= lit.get_height():
+			continue
+		if glow != null and _glows(glow, dark, px):
+			continue
+		var a := lit.get_pixelv(px)
+		var b := dark.get_pixelv(px)
+		var d := 255.0 * ((0.2126 * a.r + 0.7152 * a.g + 0.0722 * a.b) - (0.2126 * b.r + 0.7152 * b.g + 0.0722 * b.b))
+		seen += 1
+		sum += maxf(d, 0.0)
+		if d > LIGHT_MAX:
+			over += 1
+		if d > worst:
+			worst = d
+			where = wp
+	return {"точек": seen, "светлее_макс": snappedf(worst, 0.01), "светлее_среднее": snappedf(sum / maxf(seen, 1.0), 0.001),
+		"точек_светлее_порога": over, "худшая_точка": [snappedf(where.x, 0.01), snappedf(where.z, 0.01)],
+		"в норме": seen > 0 and worst <= LIGHT_MAX}
 
 
 func _parse_args() -> Dictionary:

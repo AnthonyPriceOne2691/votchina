@@ -10,13 +10,41 @@ public sealed class MapFile
     public required LandSection Land { get; init; }
     public required HonestSection Honest { get; init; }
     public required NatureSection Nature { get; init; }
+    /// <summary>Натоптанность и тропы (механика 13.10). Нет раздела — ноги ничего не протаптывают: раздел завело ядро, числа вносит геймдизайнер.</summary>
+    public TracksSection? Tracks { get; init; }
+}
+
+/// <summary>
+/// Тропы протаптываются сами (механика 13.10): вошёл в клетку — +1 проход; раз в час натоптанность × decay; не больше cap.
+/// Ступени: трава → тропа от path_from → земляная дорога от road_from; ступень уходит ниже keep × её порога.
+/// Ширина для клиента — по прямой между точками (path_from; width_path), (road_from; width_road), (cap; width_max); ширины ядро берёт в сантиметрах.
+/// </summary>
+public sealed class TracksSection : Section
+{
+    public required P Decay { get; init; }
+    public required P Cap { get; init; }
+    public required P PathFrom { get; init; }
+    public required P RoadFrom { get; init; }
+    public required P Keep { get; init; }
+    [Whole(100)]
+    public required P WidthPath { get; init; }
+    [Whole(100)]
+    public required P WidthRoad { get; init; }
+    [Whole(100)]
+    public required P WidthMax { get; init; }
+    /// <summary>Тропа к готовой постройке рождается такой натоптанности (14.6).</summary>
+    public required P NewPath { get; init; }
 }
 
 public sealed class MapSizeSection : Section
 {
+    [Whole(100)]
     public required P CellM { get; init; }
+    [Whole]
     public required P Small { get; init; }
+    [Whole]
     public required P Normal { get; init; }
+    [Whole]
     public required P War { get; init; }
 }
 
@@ -24,27 +52,37 @@ public sealed class LandSection : Section
 {
     public required PR Fertility { get; init; }
     public required P ForestDensity { get; init; }
+    [Whole]
     public required PR AshSites { get; init; }
 }
 
 /// <summary>Честность карты (механика 3.5, 3.6): всё — в радиусе radius от середины старта, по достижимой суше.</summary>
 public sealed class HonestSection : Section
 {
+    [Whole]
     public required P Radius { get; init; }
+    [Whole]
     public required P Trees { get; init; }
+    [Whole]
     public required P FarmCells { get; init; }
     public required P FarmFertility { get; init; }
     /// <summary>3.6 Поляна старта: высоких деревьев нет ближе стольких клеток от середины старта.</summary>
+    [Whole]
     public required P StartClearingCells { get; init; }
     /// <summary>Воды с рыбой не меньше.</summary>
+    [Whole]
     public required P FishWaterCells { get; init; }
     /// <summary>Мест глины или камня не меньше.</summary>
+    [Whole]
     public required P ClayStoneSpots { get; init; }
     /// <summary>Мест ягод и грибов не меньше.</summary>
+    [Whole]
     public required P ForageSpots { get; init; }
     /// <summary>Бортей не меньше.</summary>
+    [Whole]
     public required P BeeTrees { get; init; }
     /// <summary>Сплошного леса для дичи не меньше (лес у охотничьей избы).</summary>
+    [Whole]
     public required P GameForestCells { get; init; }
     /// <summary>
     /// Место под город (3.5): клеток-углов, от которых встала бы изба 2×2, не меньше. Поле необязательное:

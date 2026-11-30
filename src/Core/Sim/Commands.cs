@@ -41,7 +41,7 @@ public static class CommandText
         string[] w = line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (w.Length == 0) throw new FormatException("пустая команда");
         if (w[0] == "wait" || w[0].StartsWith('@'))
-            throw new FormatException($"«{w[0]}» — строка файла команд (wait <число>[h|d], @<тик> <команда>), а не команда игры: игре время не задают");
+            throw new FormatException($"«{w[0]}» — строка сценария (файл команд или вход play: wait <число>[h|d], @<тик> <команда>), а не команда игры: командой игре время не задают");
         return (w[0], w.Length) switch
         {
             ("build", 4) => new Command.Build(w[1], Int(w[2]), Int(w[3])),
@@ -52,7 +52,7 @@ public static class CommandText
             ("cheat", 5) when w[1] == "walk" => new Command.CheatWalk(Int(w[2]), Int(w[3]), Int(w[4])),
             ("cheat", 6) when w[1] == "walk" && w[5] == "free" => new Command.CheatWalk(Int(w[2]), Int(w[3]), Int(w[4]), Free: true),
             ("cheat", 4) when w[1] == "go" => new Command.CheatGo(Int(w[2]), Int(w[3])),
-            _ => throw new FormatException($"не понимаю команду «{line.Trim()}»: build <постройка> <x см> <y см> [угол 0–359] · cancel <номер> · cheat give|take <товар> <сколько> · cheat walk <житель> <x> <y> [free] · cheat go <житель> <постройка>; wait и @ — только в файле команд"),
+            _ => throw new FormatException($"не понимаю команду «{line.Trim()}»: build <постройка> <x см> <y см> [угол 0–359] · cancel <номер> · cheat give|take <товар> <сколько> · cheat walk <житель> <x> <y> [free] · cheat go <житель> <постройка>; wait и @ — строки сценария (файл команд, вход play), а не команды игры"),
         };
     }
 
@@ -127,7 +127,6 @@ public sealed partial class Game
         if (place is not null) return place;
         NewId();
         W.Buildings.Add(site);
-        BuildingsChanged();
         Emit(new GameEvent("site_placed", site.Id, site.Entry.X, site.Entry.Y, def.Name));
         return Outcome.Done($"заложена стройка «{def.Name}» №{site.Id}", site.Id);
     }
@@ -139,7 +138,6 @@ public sealed partial class Game
         if (bl.Settlement != c.Settlement) return Outcome.No("not_yours", $"№{c.Id} — постройка чужого поселения");
         if (bl.Built) return Outcome.No("built", $"№{c.Id} уже построена — снос появится на этапе 1");
         W.Buildings.Remove(bl);
-        BuildingsChanged();
         Emit(new GameEvent("site_cancelled", bl.Id, bl.Entry.X, bl.Entry.Y, B.BuildingOrThrow(bl.Type).Name));
         return Outcome.Done($"стройка №{c.Id} снята", bl.Id);
     }

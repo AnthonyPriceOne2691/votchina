@@ -5,6 +5,7 @@ namespace Votchina.Core.Sim;
 /// <summary>Строка файла команд и что с ней стало: тик, перед которым применена, и итог (у «wait» итога нет).</summary>
 public sealed record ScriptLine(int Line, long Tick, string Text, Outcome? Outcome);
 
+/// <summary>Итог сценария: строки, тик в конце и хэш состояния (пусто, если хэш не просили).</summary>
 public sealed record ScriptResult(IReadOnlyList<ScriptLine> Lines, long Tick, string Hash)
 {
     public int Refused => Lines.Count(l => l.Outcome is { Ok: false });
@@ -17,7 +18,11 @@ public sealed record ScriptResult(IReadOnlyList<ScriptLine> Lines, long Tick, st
 /// </summary>
 public static class CommandScript
 {
-    public static ScriptResult Run(Game g, string text)
+    /// <summary>
+    /// Прогнать сценарий. hash: false — без хэша в конце: вход play идёт строкой за строкой и хэш выбрасывает, а SHA-256
+    /// всего состояния — около 0,6 мс на строку и растёт с картой (проверка стенда 30.11).
+    /// </summary>
+    public static ScriptResult Run(Game g, string text, bool hash = true)
     {
         var lines = new List<ScriptLine>();
         string[] all = text.Split('\n');
@@ -44,7 +49,7 @@ public static class CommandScript
             }
             lines.Add(new ScriptLine(i + 1, g.W.Tick, line, g.Submit(line)));
         }
-        return new ScriptResult(lines, g.W.Tick, g.Hash());
+        return new ScriptResult(lines, g.W.Tick, hash ? g.Hash() : "");
     }
 
     /// <summary>Не больше стольких суток за один wait или «@»: иначе файл команд мог бы повесить прогон (проверки ядра и стенда 30.11).</summary>

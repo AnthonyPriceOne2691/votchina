@@ -48,9 +48,9 @@ public sealed partial class Game
     internal Outcome? CheckSite(int settlement, Building def, MapBuilding nb) =>
         CheckLine(def) ?? CheckBounds(nb) ?? CheckCells(nb) ?? CheckEntry(nb) ?? CheckNear(def, nb) ?? CheckReach(settlement, nb);
 
-    /// <summary>Кусок линии (тын) ставят ломаной — правило этапа 6; до него честный отказ, а не одиночный столб. Проверка общая для команды и старта.</summary>
+    /// <summary>Кусок линии (тын) ставят ломаной — правило этапа 5; до него честный отказ, а не одиночный столб. Проверка общая для команды и старта.</summary>
     static Outcome? CheckLine(Building def) =>
-        def.Line ? Outcome.No("line_not_ready", $"«{def.Name}» ставят ломаной линией — это правило в ядре ещё не сделано (этап 6)") : null;
+        def.Line ? Outcome.No("line_not_ready", $"«{def.Name}» ставят ломаной линией — это правило в ядре ещё не сделано (этап 5)") : null;
 
     /// <summary>Край 14.9: постройка, раздутая на свои полосы, — внутри карты, ужатой на полосу с боков.</summary>
     Outcome? CheckBounds(MapBuilding nb)
@@ -137,7 +137,7 @@ public sealed partial class Game
     Outcome? NearAny(Building def, MapBuilding nb, string code, string what, Func<int, int, bool> test)
     {
         int r = WorkRadius(def);
-        return CountAround(nb.Cx, nb.Cy, r, test) > 0 ? null : Outcome.No(code, $"«{def.Name}» ставят у {what}: в радиусе работы ({r} клеток) нет {what}");
+        return CountAround(nb.Cx, nb.Cy, r, test) > 0 ? null : Outcome.No(code, $"«{def.Name}» ставят у {what}: в радиусе работы ({r} {Ru.Plural(r, "клетка", "клетки", "клеток")}) нет {what}");
     }
 
     /// <summary>Хоть одна занятая клетка граничит стороной с клеткой, где верно test.</summary>

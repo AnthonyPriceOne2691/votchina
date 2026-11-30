@@ -1,0 +1,23 @@
+[gd_resource type="ShaderMaterial" load_steps=5 format=3]
+
+[ext_resource type="Shader" path="res://art/shaders/chr_cloth.gdshader" id="1_shader"]
+[ext_resource type="CompressedTexture2DArray" path="res://art/models/tex/cloth_layers_col.jpg" id="2_col"]
+[ext_resource type="CompressedTexture2DArray" path="res://art/models/tex/cloth_layers_nrm.jpg" id="3_nrm"]
+[ext_resource type="Texture2D" path="res://art/models/tex/faces_atlas.png" id="4_faces"]
+
+[resource]
+resource_name = "chr_cloth"
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/cloth_col = ExtResource("2_col")
+shader_parameter/cloth_nrm = ExtResource("3_nrm")
+shader_parameter/faces_tex = ExtResource("4_faces")
+shader_parameter/tile_m = 0.5
+shader_parameter/cloth_gain = 2.0
+shader_parameter/normal_depth = 1.0
+shader_parameter/rough_skin = 0.7
+shader_parameter/rough_linen = 0.85
+shader_parameter/rough_wool = 0.95
+shader_parameter/rough_leather = 0.6
+shader_parameter/rough_fur = 1.0
+shader_parameter/face_far_m = 45.0

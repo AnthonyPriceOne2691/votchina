@@ -107,7 +107,8 @@ public static class PlayCommand
             {
                 try
                 {
-                    foreach (var l in CommandScript.Run(g, text).Lines) output.WriteLine(Show(l with { Line = n }));
+                    // без хэша на каждой строке: SHA-256 состояния нужен один раз, после конца входа (просьба ядра, core/load)
+                    foreach (var l in CommandScript.Run(g, text, hash: false).Lines) output.WriteLine(Show(l with { Line = n }));
                 }
                 catch (Exception e) when (e is FormatException or OverflowException)
                 {

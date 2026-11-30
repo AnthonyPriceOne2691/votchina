@@ -57,8 +57,10 @@ def main():
     g.fresh_scene()
     wood = g.make_material_tex("mat_wood_grain", os.path.join(A.out, TEX[0]), os.path.join(A.out, TEX[1]))
     rng = random.Random(A.seed * 7919 + 3)
-    logs, info_l = vpiles.pile_logs(rng, A.seed)
-    planks, info_p = vpiles.pile_planks(rng, A.seed)
+    # кучи у стройки — в своей полосе зазора (геймдизайнер 30.11: у избы куча брёвен уходила на 7 см в полосу
+    # соседа): подкладки на 2 см за штабель, брёвна 20–23 см
+    logs, info_l = vpiles.pile_logs(rng, A.seed, skid_over=0.02, radius=(0.10, 0.115))
+    planks, info_p = vpiles.pile_planks(rng, A.seed, skid_over=0.02)
     carry, info_c = vpiles.log_carry(rng, A.seed)
     models = [("bld_pile_logs", logs, True, info_l), ("bld_pile_planks", planks, True, info_p),
               ("bld_log_carry", [carry], False, info_c)]

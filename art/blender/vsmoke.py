@@ -50,6 +50,7 @@ import bpy
 from mathutils import Vector
 
 import vgeo as g
+import vroof
 
 WIND_KEY = "wind_ms"
 
@@ -146,7 +147,7 @@ def plume_path(origin, wind, rise=1.0, height=6.0, seed=1, look="day", life=None
                sig0=SIG0, d0=D0, w0=W0, v0=(0.0, 0.0, 0.0), sway=1.0, guard=None, lee_top=None):
     """Ось струи шагами dt. Точка — dict(t, p, sig, d, age, s): время, место, толщина (сигма), плотность на оси,
     доля жизни, путь вдоль оси. v0 — начальный толчок (из окошка), гаснет за 0,4 с; sway — сила вихрей;
-    guard(p, v, dt) -> новое место — ограничения (стена, свес кровли);
+    guard(p, v, dt, age) -> новое место — ограничения (стена, свес кровли); age — доля жизни (радиус клуба);
     lee_top — высота конька, если проём на подветренной стене: там за домом на ветру дым тянет вниз (DOWN_*).
     Ветер у дыма — wind_at(z) от полевого ветра сцены; в ветер столб живёт короче (U_LIFE); утром, вечером и зимой —
     крышка инверсии (LID_*). Возвращает (точки, время жизни)."""
@@ -192,7 +193,7 @@ def plume_path(origin, wind, rise=1.0, height=6.0, seed=1, look="day", life=None
             reach = DOWN_REACH * lee_top
             if u_here >= DOWN_U and p.z < lee_top and (Vector((p.x, p.y, 0.0)) - o2).length < reach:
                 v.z -= DOWN_K * u_here
-        q = guard(p, v, dt) if guard else p + v * dt
+        q = guard(p, v, dt, min(1.0, t / T)) if guard else p + v * dt
         s += (q - p).length
         p = q
         zb += w * dt
@@ -397,9 +398,10 @@ def _box(name, mat):
     return me
 
 
-def _puffs(pts, seed, wind, look, tau0, rp, spk):
+def _puffs(pts, seed, wind, look, tau0, rp, spk, body=None, hint=None):
     """Клубы вдоль оси: шаг SP·r внахлёст; где струя толстая — до PUFF_MAX клубов поперёк вразброс; хвост
-    рвут порывы (гладкий шум вдоль пути) и редкие пропуски. Случайность — только от seed."""
+    рвут порывы (гладкий шум вдоль пути) и редкие пропуски. Случайность — только от seed. body — тело постройки
+    (vroof.Body): клуб, что после разброса вошёл в кровлю или в сруб, выталкивается наружу (hint — куда из сруба)."""
     rng = random.Random(104729 * int(seed) + 7)
     u = math.hypot(wind[0], wind[1])
     S = pts[-1]["s"]
@@ -438,13 +440,15 @@ def _puffs(pts, seed, wind, look, tau0, rp, spk):
             if gust_at(s) < TEAR_GAP * tear or drop < 0.3 * tear:
                 continue                                   # порыв вырвал кусок хвоста
             rr = r * k_r
-            out.append(dict(p=q["p"] + n1 * g1 + n2 * g2 + tg * (a_ * ds), r=rr, d=tau / (2.0 * rr) * k_d, age=age,
-                            off=off, tear=tear))
+            pos = q["p"] + n1 * g1 + n2 * g2 + tg * (a_ * ds)
+            if body is not None:
+                pos = body.push_out(pos, rr, hint)
+            out.append(dict(p=pos, r=rr, d=tau / (2.0 * rr) * k_d, age=age, off=off, tear=tear))
         s += ds
     return out
 
 
-def _build(name, pts, seed, look, wind, info, tau0=TAU0, rp=R_P, spk=SPREAD[0]):
+def _build(name, pts, seed, look, wind, info, tau0=TAU0, rp=R_P, spk=SPREAD[0], body=None, hint=None):
     """Клубы в своей коллекции; первая — пустышка name с числами струи."""
     sc = bpy.context.scene
     col = bpy.data.collections.new(name)
@@ -457,7 +461,7 @@ def _build(name, pts, seed, look, wind, info, tau0=TAU0, rp=R_P, spk=SPREAD[0]):
     u = math.hypot(wind[0], wind[1])
     yaw = math.atan2(wind[1], wind[0]) if u > 1e-6 else 0.0
     sx = 1.0 + 0.3 * min(1.0, u / 4.0)            # в ветер клуб чуть вытянут по ветру
-    for i, c in enumerate(_puffs(pts, seed, wind, look, tau0, rp, spk)):
+    for i, c in enumerate(_puffs(pts, seed, wind, look, tau0, rp, spk, body, hint)):
         ob = bpy.data.objects.new("%s_%04d" % (name, i), me)
         col.objects.link(ob)
         b = BOXR * c["r"]
@@ -492,7 +496,7 @@ WINDOW_LOOK = dict(tau0=0.6, rp=(0.15, 0.45), spk=0.25)   # струйка из 
 
 
 def window_smoke(name, origin, normal, wind=None, ceiling=None, overhang=0.6, span=None, rise=1.0, life=2.6,
-                 seed=1, look="day", full=None, lee_top=None):
+                 seed=1, look="day", full=None, lee_top=None, body=None):
     """Слабая струйка из волокового окошка: выходит из стены, жмётся к стене и под свес кровли, из-под свеса
     уходит по ветру. origin — середина окошка на наружной плоскости стены; normal — (x, y) наружу от стены;
     ceiling(x, y) -> высота низа кровли над точкой или None; overhang — вынос кровли от стены, м;
@@ -500,7 +504,11 @@ def window_smoke(name, origin, normal, wind=None, ceiling=None, overhang=0.6, sp
     rise — сила всплытия; life — сколько секунд струйку видно. Возвращает объекты, как plume.
     full — dict из SOURCE_LOOK: изба топится по-чёрному, весь дым идёт через окна и дверь — клубы и время жизни
     как у струи дымника (plume), со стеной и свесом; life тогда не нужен.
-    lee_top — высота конька, если проём на подветренной стене: до неё дым в затишье дома (plume_path)."""
+    lee_top — высота конька, если проём на подветренной стене: до неё дым в затишье дома (plume_path).
+    body — тело постройки (vroof.Body; слово владельца 30.11: «Главное избежать дефекта, где дым идет через крышу»):
+    шар клуба радиуса r не входит ни в кровлю, ни в сруб; под кровлей вверх некуда — дым ползёт наружу по нормали
+    стены, у края свеса опускается под него и встаёт только за краем (визуальный стиль §12). С body ceiling не нужен,
+    а origin — уже середина комка снаружи стены (json стадий: на vroof.R_OUT от наружной плоскости)."""
     wind = get_wind() if wind is None else (float(wind[0]), float(wind[1]))
     n = Vector((normal[0], normal[1], 0.0)).normalized()
     tw = Vector((-n.y, n.x, 0.0))
@@ -511,11 +519,30 @@ def window_smoke(name, origin, normal, wind=None, ceiling=None, overhang=0.6, sp
         d = (p - o).dot(n)
         return d < overhang + 0.05 and (span is None or span[0] - 0.1 <= a <= span[1] + 0.1), d, a
 
-    def guard(p, v, dt):
+    rp_ = R_P if full else WINDOW_LOOK["rp"]
+
+    def guard(p, v, dt, age=0.0):
         inside, d, a = near(p)
         if inside:                                   # у стены ветер слабее, к стене дым не идёт
             vh = Vector((v.x, v.y, 0.0))
             v = tw * (vh.dot(tw) * 0.55) + n * (max(vh.dot(n), 0.0) * 0.6) + Vector((0.0, 0.0, v.z))
+        if body is not None:                         # тело постройки: клуб целиком снаружи кровли и сруба
+            r = puff_radius(age, rp_)
+            vh = Vector((v.x, v.y, 0.0))
+            vn = vh.dot(n)
+            if body.under(p, r):
+                # под кровлей вверх некуда (поднимись клуб на 0,25 м — заденет кровлю): ползёт наружу по нормали
+                # стены, к краю свеса — под стрехой затишье, ветер в стену его не давит; у края торец досок
+                # отталкивает клуб вбок и вниз, и за краем он встаёт
+                v = vh - n * vn + n * max(vn, 0.5) + Vector((0.0, 0.0, min(v.z, 0.0)))
+            elif vn < 0.0 and body.boxes:
+                # ветер в стену: у наветренной стены поток поворачивает вверх и уходит над стрехой (в 1,5 м от
+                # стены — уже нет); дым из наветренного окна в слабый ветер поднимается по стене и идёт над кровлей
+                dw = min(b.outside(p.x, p.y) for b in body.boxes)
+                k = max(0.0, 1.0 - dw / 1.5)
+                v = v - n * (vn * k) + Vector((0.0, 0.0, -vn * k * 0.7))
+            return body.push_out(p + v * dt, r, hint=(n.x, n.y))
+        if inside:
             zc = ceiling(p.x, p.y) if ceiling else None
             if zc is not None and p.z > zc - 0.3:    # под свесом вверх некуда: ползёт наружу
                 v = Vector((v.x, v.y, min(v.z, 0.0))) + n * 0.5
@@ -529,19 +556,19 @@ def window_smoke(name, origin, normal, wind=None, ceiling=None, overhang=0.6, sp
                 q.z = zc - 0.15
         return q
 
-    start = o + n * 0.06
+    start = o + n * 0.06 if body is None else body.push_out(o, rp_[0], hint=(n.x, n.y))
     if full:
         fl = dict(tau0=TAU0 * full["tau_k"], rp=R_P, spk=SPREAD[0])
         pts, T = plume_path(start, wind, rise, full["height"], seed=int(seed) + 31, look=look, sig0=full["sig0"],
                             w0=full.get("w0", W0), v0=tuple(n * full["push"]), guard=guard, lee_top=lee_top)
         info = path_stats(pts, start, wind, look, **fl)
         info.update(life_s=round(T, 2), wind_ms=list(wind), rise=float(rise), seed=int(seed), look=look, full=True)
-        return _build(name, pts, int(seed) + 31, look, wind, info, **fl)
+        return _build(name, pts, int(seed) + 31, look, wind, info, **fl, body=body, hint=(n.x, n.y))
     pts, T = plume_path(start, wind, rise, seed=int(seed) + 31, look=look, life=life, sig0=0.08, d0=18.0, w0=0.6,
                         v0=tuple(n * 0.35), sway=0.5, guard=guard)
     info = path_stats(pts, start, wind, look, **WINDOW_LOOK)
     info.update(life_s=round(T, 2), wind_ms=list(wind), rise=float(rise), seed=int(seed), look=look)
-    return _build(name, pts, int(seed) + 31, look, wind, info, **WINDOW_LOOK)
+    return _build(name, pts, int(seed) + 31, look, wind, info, **WINDOW_LOOK, body=body, hint=(n.x, n.y))
 
 
 # Изба по-чёрному (слово владельца 30.11: «топили по черному, и дым выходил через окна»): дымника нет, весь дым — через
@@ -596,16 +623,15 @@ def roof_ceiling(rmin, rmax, kmin, kmax):
 
 def izba_smoke(prefix, meshes, st, seed=1, look="day", wind=None, rise=1.0):
     """Дым курной избы по её json стадий: поле smoke — волоковые окна и дверь (середина и наружу, оси Godot).
-    meshes — сетки импортированного GLB (где стоят — там и дым). Свес кровли — по кускам roof_left, roof_right и
-    ridge, стена — по брёвнам от окладного венца. Дымник (kind «дымник», если есть) — струёй plume вверх.
-    Возвращает [(kind, точка, объекты)]."""
+    meshes — сетки импортированного GLB (где стоят — там и дым). Тело постройки (vroof) — из полей roof и walls
+    json стадий, у старого json без них — по кускам сетки: клуб не входит ни в кровлю, ни в сруб. Дымник (kind
+    «дымник», если есть) — струёй plume вверх. Возвращает [(kind, точка, объекты)]."""
     mw = next(o.matrix_world for o in meshes if len(o.data.uv_layers) > 1)
-    rl, rr, kr = stage_range(st, "roof_left"), stage_range(st, "roof_right"), stage_range(st, "ridge")
-    rmin, rmax = piece_box(meshes, min(rl[0], rr[0]), max(rl[1], rr[1]))
-    kmin, kmax = piece_box(meshes, *kr)
-    courses = [x["pieces"] for x in st["stages"] if x["key"] == "base" or x["key"].startswith("course")]
-    lmin, lmax = piece_box(meshes, min(c[0] for c in courses), max(c[1] for c in courses))
-    ceiling = roof_ceiling(rmin, rmax, kmin, kmax)
+    body = vroof.from_json(st, mw) if st.get("roof") else vroof.from_meshes(meshes, st)
+    if st.get("roof") and st["roof"].get("ridge_top_m") is not None:
+        ridge_top = (mw @ Vector((0.0, 0.0, st["roof"]["ridge_top_m"]))).z
+    else:
+        ridge_top = max(p.z for f in body.faces for p in f.pts) + 0.45
     out = []
     for i, src in enumerate(st.get("smoke", [])):
         gx, gy, gz = src["center"]
@@ -620,9 +646,13 @@ def izba_smoke(prefix, meshes, st, seed=1, look="day", wind=None, rise=1.0):
         nv.normalize()
         tv = Vector((-nv.y, nv.x, 0.0))
         ph = Vector((p.x, p.y, 0.0))
-        corners = [Vector((x, y, 0.0)) for x in (lmin.x, lmax.x) for y in (lmin.y, lmax.y)]
-        span = (min((c - ph).dot(tv) for c in corners), max((c - ph).dot(tv) for c in corners))
-        overhang = max(0.0, max((Vector((x, y, 0.0)) - ph).dot(nv) for x in (rmin.x, rmax.x) for y in (rmin.y, rmax.y)))
+        box = min(body.boxes, key=lambda b: b.outside(p.x, p.y)) if body.boxes else None
+        if box is not None:
+            corners = [Vector((x, y, 0.0)) for x in (box.x0, box.x1) for y in (box.y0, box.y1)]
+            span = (min((c - ph).dot(tv) for c in corners), max((c - ph).dot(tv) for c in corners))
+        else:
+            span = None
+        overhang = max([0.0] + [(Vector((q.x, q.y, 0.0)) - ph).dot(nv) for f in body.faces for q in f.pts])
         look_k = SOURCE_LOOK.get(src["kind"], SOURCE_LOOK["волоковое окно"])
         w2 = get_wind() if wind is None else (float(wind[0]), float(wind[1]))
         wv = Vector((w2[0], w2[1], 0.0))
@@ -631,10 +661,9 @@ def izba_smoke(prefix, meshes, st, seed=1, look="day", wind=None, rise=1.0):
         if PROFILE and facing < -0.3 and u_win >= WINDWARD_U:  # наветренный проём: ветер дует внутрь, дыма нет
             out.append((src["kind"] + " (наветренный — без дыма)", p, []))
             continue
-        lee = kmax.z if facing > 0.3 else None                  # проём смотрит по ветру: за домом тянет вниз
-        objs = window_smoke("%s_%d" % (prefix, i), tuple(p), (nv.x, nv.y), wind=wind, ceiling=ceiling,
-                            overhang=overhang, span=span, rise=rise, seed=int(seed) + 7 * i, look=look, full=look_k,
-                            lee_top=lee)
+        lee = ridge_top if facing > 0.3 else None              # проём смотрит по ветру: за домом тянет вниз
+        objs = window_smoke("%s_%d" % (prefix, i), tuple(p), (nv.x, nv.y), wind=wind, overhang=overhang, span=span,
+                            rise=rise, seed=int(seed) + 7 * i, look=look, full=look_k, lee_top=lee, body=body)
         out.append((src["kind"], p, objs))
     return out
 

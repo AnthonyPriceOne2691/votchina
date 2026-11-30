@@ -11,12 +11,18 @@ public static class GlossaryTests
 {
     static string Stand(string name) => File.ReadAllText(Path.Combine(Repo.Root, "stand", name + ".json"));
 
+    /// <summary>
+    /// Слой 0 на документе-пробе: шапка словаря живая, а термины и ушедшие слова — только свои, на пустых списках
+    /// (проверка 30.11: «стоит» у «куны» в живом словаре ронял два теста).
+    /// </summary>
     static Layer0Result Docs(string[] plan, Action<JsonNode>? glossary = null) => Layer0.Run(Repo.ReadBalance,
         n =>
         {
-            if (n != "glossary" || glossary is null) return Stand(n);
+            if (n != "glossary") return Stand(n);
             var root = JsonNode.Parse(Stand(n))!;
-            glossary(root);
+            root["terms"] = new JsonArray();
+            root["obsolete"] = new JsonArray();
+            glossary?.Invoke(root);
             return root.ToJsonString();
         },
         name => name == "план.md" ? plan : []);
@@ -33,12 +39,15 @@ public static class GlossaryTests
         root["terms"]!.AsArray().Add(t);
     };
 
-    static Action<JsonNode> Gone(string word, string[]? ok = null) => root =>
+    static Action<JsonNode> Gone(string word, string[]? ok = null, string[]? also = null) => root =>
     {
         var o = new JsonObject { ["word"] = word, ["replaced_by"] = "новое слово-проба", ["since"] = "30.11.2026" };
         if (ok is not null) o["ok_phrases"] = new JsonArray([.. ok.Select(a => (JsonNode?)a)]);
+        if (also is not null) o["also"] = new JsonArray([.. also.Select(a => (JsonNode?)a)]);
         root["obsolete"]!.AsArray().Add(o);
     };
+
+    static JsonObject LastTerm(JsonNode root) => root["terms"]!.AsArray().OfType<JsonObject>().Last();
 
     static Action<JsonNode> All(params Action<JsonNode>[] acts) => root => { foreach (var a in acts) a(root); };
 
@@ -66,11 +75,13 @@ public static class GlossaryTests
         string[] line = ["- Пробный-стенд крутит движение."];
         Assert.Equal(Verdict.Info, Get(Docs(line, Term("q", "пробный-смотр", "предложен", ["пробный-стенд"])), "К3:вместо:план.md:1:пробный-стенд")?.Verdict, "«предложен» — подсказка, справочно");
         Assert.True(Instead(Docs(line, Term("q", "пробный-смотр", "открыт", ["пробный-стенд"]))).Count == 0, "«открыт» — не проверяется");
-        foreach (var (status, what) in new (JsonNode?, string)[] { ("решен", "«решен» без ё"), ("Решён", "с большой буквы"), ("решён ", "лишний пробел"), (null, "нет статуса") })
+        foreach (var (status, what) in new (JsonNode?, string)[] { ("решен", "«решен» без ё"), ("Решён", "с большой буквы"), ("решён ", "лишний пробел"), (null, "нет статуса"), (5, "числом") })
         {
             var r = Docs(line, Term("q", "пробный-смотр", status, ["пробный-стенд"]));
             Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:q:status")?.Verdict, what + ": находка К0, а не тихий выход термина из проверки");
+            Assert.False(Get(r, "К0:glossary:q:status")!.Title.Contains("«»", StringComparison.Ordinal), what + ": в находке — что записано, а не пустые «»");
         }
+        Assert.Contains("статус 5 не из списка", Get(Docs(line, Term("q", "пробный-смотр", 5, ["пробный-стенд"])), "К0:glossary:q:status")!.Title, "статус числом — сырой JSON");
         var str = Docs(line, root =>
         {
             Term("q", "пробный-смотр", "решён", [])(root);
@@ -135,5 +146,134 @@ public static class GlossaryTests
         Assert.True(Instead(r).Count == 0, "второй находки «вместо» нет");
         var explained = Docs(["- Доволище-проба убрано из игры."], both);
         Assert.False(explained.Findings.Any(f => f.Check == "К3" && f.Verdict == Verdict.Edge), "законная отметка ушедших («убрано») действует — и «вместо» молчит");
+    }
+
+    [Test("проверка 30.11: подсадки не зависят от живого словаря")]
+    public static void Probes_do_not_see_the_living_lists() =>
+        Assert.True(Instead(Docs(["- Монета звенит, монеты звенят."])).Count == 0, "«монета» — в живом «вместо» у куны, но у подсадок свои списки");
+
+    [Probe("К0")]
+    [Test("проверка 30.11: статус в шапке, которого не знает код, — К0, а не тихий выход термина")]
+    public static void Status_unknown_to_the_code_is_K0()
+    {
+        var r = Docs(["- Пробный-стенд крутит движение."], root =>
+        {
+            root["meta"]!["statuses"]!["отложен"] = "проба: статус, которого код не знает";
+            Term("q", "пробный-смотр", "отложен", ["пробный-стенд"])(root);
+        });
+        Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:meta:statuses:отложен")?.Verdict, "шапка знает статус, код — нет");
+        Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:q:status")?.Verdict, "термин с ним — К0, хотя статус и есть в шапке");
+        Assert.True(Instead(r).Count == 0, "«вместо» у него не проверяется — и это видно по К0");
+        var less = Docs([], root => root["meta"]!["statuses"]!.AsObject().Remove("предложен"));
+        Assert.Equal(Verdict.Miss, Get(less, "К0:glossary:meta:statuses:предложен")?.Verdict, "в шапке нет статуса, который знает код, — тоже К0");
+        Assert.False(Docs([]).Findings.Any(f => f.Key.StartsWith("К0:glossary", StringComparison.Ordinal)), "живая шапка — ровно статусы кода");
+    }
+
+    [Probe("К0")]
+    [Test("проверка 30.11: use_instead_of = null, элемент не строка, запись не объект — К0, а не тихий выход")]
+    public static void Unreadable_glossary_records_are_K0()
+    {
+        var r = Docs(["- Проба-кривая стоит."], root =>
+        {
+            Term("n", "проба-нуль", "решён", [])(root);
+            LastTerm(root)["use_instead_of"] = null;
+            Term("e", "проба-элемент", "решён", ["проба-кривая"])(root);
+            LastTerm(root)["use_instead_of"]!.AsArray().Add(5);
+            root["terms"]!.AsArray().Add("строка вместо записи");
+            root["obsolete"]!.AsArray().Add(7);
+            Gone("старьё-проба")(root);
+            root["obsolete"]!.AsArray().OfType<JsonObject>().Last()["also"] = new JsonArray(1);
+        });
+        Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:n:use_instead_of")?.Verdict, "use_instead_of: null");
+        Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:e:use_instead_of")?.Verdict, "элемент не строка");
+        Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:terms:3")?.Verdict, "запись terms — не объект");
+        Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:obsolete:1")?.Verdict, "запись obsolete — не объект");
+        Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:старьё-проба:also")?.Verdict, "also ушедшего — не строки");
+        Assert.Equal(Verdict.Edge, Get(r, "К3:вместо:план.md:1:проба-кривая")?.Verdict, "строки из испорченного списка всё равно проверяются");
+    }
+
+    [Test("проверка 30.11: «вместо» с ушедшей формой внутри — одна находка, и отметка ушедших действует")]
+    public static void Instead_of_phrase_over_an_obsolete_form_does_not_double()
+    {
+        var both = All(Gone("доволище", also: ["доволища"]), Term("u", "условия-проба", "решён", ["шкала доволища"]));
+        var grows = Docs(["- Шкала доволища растёт."], both);
+        Assert.Equal("К3:план.md:1:доволище", string.Join(", ", grows.Findings.Where(f => f.Check == "К3" && f.Verdict != Verdict.Info).Select(f => f.Key)),
+            "одна находка — ушедшего слова; «вместо» место не судит");
+        Assert.False(Docs(["- Шкала доволища убрана."], both).Findings.Any(f => f.Check == "К3" && f.Verdict != Verdict.Info),
+            "«убрана» — отметка ушедших: место законно, и «вместо» не обходит её");
+    }
+
+    [Test("проверка 30.11: у ушедших слов оборот прощает только своё место; замена рядом — не отметка (шапка)")]
+    public static void Obsolete_ok_phrases_spare_only_their_place()
+    {
+        var r = Docs(["- Чадушко в «ВиМ» играет, а чадушко у нас бегает.", "- Чадушко бегает, и новое слово-проба тоже."], Gone("чадушко", ["чадушко в «ВиМ»"]));
+        Assert.Equal("К3:план.md:1:чадушко, К3:план.md:2:чадушко", string.Join(", ", r.Findings.Where(f => f.Key.StartsWith("К3:план", StringComparison.Ordinal)).Select(f => f.Key)),
+            "строка 1: место в обороте прощено, второе — нет; строка 2: замена «новое слово-проба» в строке не прощает");
+    }
+
+    [Test("проверка 30.11: вложенные слова одного термина — одна находка, длинное слово берёт место")]
+    public static void Nested_words_take_one_place()
+    {
+        var r = Docs(["- Водяная мельница-проба стоит."], Term("w", "мукомольня-проба", "решён", ["мельница-проба", "водяная мельница-проба"]));
+        Assert.Equal("К3:вместо:план.md:1:водяная мельница-проба", string.Join(", ", Instead(r).Select(f => f.Key)), "одно место — одна находка, у длинного слова");
+        var two = Docs(["- Водяная мельница-проба и мельница-проба."], Term("w", "мукомольня-проба", "решён", ["мельница-проба", "водяная мельница-проба"]));
+        Assert.Equal(2, Instead(two).Count, "другое место короткого слова — своя находка");
+    }
+
+    [Test("проверка 30.11: граница слова — буква или цифра; неразрывный пробел и стык строк — как пробел")]
+    public static void Word_boundaries_underscore_nbsp_and_line_joins()
+    {
+        var r = Docs(["- В разметке _деньга-проба_ курсивом.", "- Деньги\u00A0на-проба счёт.", "- Шкала", "довольства-проба растёт.", "- Деньга-проба2 — не слово.", "- _Старина-проба_ вернулась."],
+            All(Term("k", "куна-проба", "решён", ["деньга-проба", "деньги на-проба", "шкала довольства-проба"]), Gone("старина-проба")));
+        Assert.Equal("К3:вместо:план.md:1:деньга-проба, К3:вместо:план.md:2:деньги на-проба, К3:вместо:план.md:3:шкала довольства-проба",
+            string.Join(", ", Instead(r).Select(f => f.Key)), "подчёркивание — граница; неразрывный пробел — пробел; оборот на стыке — на первой строке; цифра — часть слова");
+        Assert.Contains("«Шкала довольства-проба»", Get(r, "К3:вместо:план.md:3:шкала довольства-проба")!.Title, "в находке — оборот, как в документе, через пробел");
+        Assert.Equal(Verdict.Edge, Get(r, "К3:план.md:6:старина-проба")?.Verdict, "ушедшее слово курсивом — находка");
+        var nbsp = Docs(["- Шкала уровня-проба растёт."], Term("n", "мера-проба", "решён", ["шкала\u00A0уровня-проба"]));
+        Assert.Equal(Verdict.Edge, Get(nbsp, "К3:вместо:план.md:1:шкала\u00A0уровня-проба")?.Verdict, "неразрывный пробел в самом словаре — тоже пробел");
+    }
+
+    [Test("проверка 30.11: отметка ушедших — в своей строке; стык строк не приносит её из следующего пункта")]
+    public static void Markers_do_not_leak_from_the_next_line() =>
+        Assert.Equal(Verdict.Edge, Get(Docs(["- Старина-проба", "- нет, это другое."], Gone("старина-проба")), "К3:план.md:1:старина-проба")?.Verdict,
+            "«нет» следующего пункта — не отметка слова в конце строки");
+
+    [Test("проверка 30.11: строгое слово внутри длинной подсказки — строгая находка, а не только подсказка")]
+    public static void Strict_word_is_not_hidden_inside_a_hint()
+    {
+        var r = Docs(["- Стенд-проба анимаций крутится."], All(Term("h", "смотр-проба", "предложен", ["стенд-проба анимаций"]), Term("s", "стан-проба", "решён", ["стенд-проба"])));
+        Assert.Equal("К3:вместо:план.md:1:стенд-проба", string.Join(", ", Instead(r).Select(f => f.Key)), "место берёт строгое слово, подсказка с ним не дублируется");
+        Assert.Equal(Verdict.Edge, Get(r, "К3:вместо:план.md:1:стенд-проба")?.Verdict, "и это находка уровня К3, а не «справочно»");
+    }
+
+    [Test("проверка 30.11: ушедшее слово целиком в следующей строке — находка там, а не на этой")]
+    public static void Obsolete_word_on_the_next_line_belongs_there() =>
+        Assert.Equal("К3:план.md:2:старина-проба", string.Join(", ", Docs(["- Обычная строка.", "- Старина-проба тут."], Gone("старина-проба")).Findings
+            .Where(f => f.Key.StartsWith("К3:план", StringComparison.Ordinal)).Select(f => f.Key)), "стык строк ищет только обороты, начатые на этой строке");
+
+    [Test("проверка 30.11: порчи, что выжили, — строгость у двух терминов, оборот дважды, места по сведённой строке")]
+    public static void Strict_twice_and_folded_places()
+    {
+        var mixed = Docs(["- Пробный-счёт ведут."], All(Term("s1", "строгий-проба", "решён", ["пробный-счёт"]), Term("s2", "мягкий-проба", "предложен", ["пробный-счёт"])));
+        Assert.Equal(Verdict.Edge, Get(mixed, "К3:вместо:план.md:1:пробный-счёт")?.Verdict, "строго хоть у одного термина — строго, и порядок терминов не важен");
+        var twice = Docs(["- Кривец-проба в «ВиМ» и снова кривец-проба в «ВиМ»."], Term("f", "пахарище-проба", "решён", ["кривец-проба"], ["кривец-проба в «ВиМ»"]));
+        Assert.True(Instead(twice).Count == 0, "оборот дважды — прощены оба места: " + string.Join(", ", Instead(twice).Select(f => f.Key)));
+        var yo = Docs(["- Пробный ёж в «ВиМ» бегает."], Term("e", "ёж-проба", "решён", ["пробный ёж"], ["пробный еж в «ВиМ»"]));
+        Assert.True(Instead(yo).Count == 0, "оборот с «е» прощает место с «ё»: места — по сведённой строке");
+    }
+
+    [Test("судья 30.11: отметки ушедших в шапке словаря — те же, что в коде, и каждая действует")]
+    public static void Legit_markers_match_the_header()
+    {
+        var m = JsonNode.Parse(Stand("glossary"))!["meta"]!["matching"]!["legit_markers"]!;
+        Assert.Equal(string.Join(" | ", GlossaryChecks.Before), string.Join(" | ", m["before"]!.AsArray().Select(x => (string?)x)), "перед словом — как в шапке");
+        Assert.Equal(string.Join(" | ", GlossaryChecks.After), string.Join(" | ", m["after"]!.AsArray().Select(x => (string?)x)), "после слова — как в шапке");
+        foreach (string b in GlossaryChecks.Before)
+            Assert.False(Docs([$"- Ещё {b} старина-проба осталась."], Gone("старина-проба")).Findings.Any(f => f.Key.StartsWith("К3:план", StringComparison.Ordinal)), $"«{b}» перед словом — отметка");
+        foreach (string a in GlossaryChecks.After)
+        {
+            string form = a.Replace("…", "о", StringComparison.Ordinal);
+            Assert.False(Docs([$"- Старина-проба {form}."], Gone("старина-проба")).Findings.Any(f => f.Key.StartsWith("К3:план", StringComparison.Ordinal)), $"«{form}» после слова — отметка «{a}»");
+        }
     }
 }
