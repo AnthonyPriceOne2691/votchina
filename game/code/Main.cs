@@ -1,5 +1,4 @@
 using Godot;
-using Votchina.Core.Sim;
 
 namespace Votchina.Game;
 
@@ -11,9 +10,6 @@ public partial class Main : Node3D
 {
     /// <summary>Свет и окружение: сначала профиль техарта, иначе временный свой.</summary>
     static readonly string[] Looks = ["res://art/look/summer.tscn", "res://scenes/look_temp.tscn"];
-
-    /// <summary>Избы — импорт техарта (game/art/models), по очереди на избы старта; стройку по кускам открывает его шейдер.</summary>
-    static readonly string[] Izbas = ["res://art/models/bld_izba_s1.glb", "res://art/models/bld_izba_s2.glb"];
 
     Launch launch = new();
     Wind? wind;
@@ -103,7 +99,7 @@ public partial class Main : Node3D
         ShowNotice(CoreGame.Notice(scene.Party));
         var w = scene.Party.Game.W;
         GD.Print($"Вотчина: окно готово; карта {w.Map.Size}×{w.Map.Size} клеток, зерно {w.Settings.Seed}; " +
-            $"свет — {scene.LookPath}, изб старта {scene.Houses.Count}, модель — {(scene.IzbaPath.Length > 0 ? scene.IzbaPath : "нет")}");
+            $"свет — {scene.LookPath}, построек старта {w.Buildings.Count}, изб {scene.Houses.Count}, модель избы — {(scene.IzbaPath.Length > 0 ? scene.IzbaPath : "нет")}");
     }
 
     /// <summary>Мир сцены: партия ядра по зерну, земля по её карте, свет, избы старта и (для замеров) деревня.</summary>
@@ -118,15 +114,16 @@ public partial class Main : Node3D
         var look = GD.Load<PackedScene>(lookPath).Instantiate<Node3D>();
         AddChild(look);
 
-        string izbaPath = ResourceLoader.Exists(Izbas[0]) ? Izbas[0] : "";
-        var houses = PlaceHouses(game, ground);
+        var placed = StartBuildings.Place(this, game, ground.HeightAt);
+        var houses = placed.Where(p => p.Type == "house").Select(p => p.At).ToList();
+        string izbaPath = placed.FirstOrDefault(p => p.Type == "house" && p.Model.Length > 0)?.Model ?? "";
         var map = game.W.Map;
         Vector3 site = houses.Count > 0 ? houses[0]
             : new Vector3((map.StartX + 0.5f) * Ground.Cell, 0f, (map.StartY + 0.5f) * Ground.Cell);
         site.Y = ground.HeightAt(site.X, site.Z);
 
         int village = TestVillage.Build(this, site, launch.Village, ground.HeightAt,
-            (x, z) => ground.HeightAt(x, z) > 0.2f && houses.TrueForAll(h => new Vector2(h.X - x, h.Z - z).Length() > 9f));
+            (x, z) => ground.HeightAt(x, z) > 0.2f && placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f));
         return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village);
     }
 
@@ -176,34 +173,6 @@ public partial class Main : Node3D
             AddChild(new CameraSelfTest { Name = "CameraSelfTest", Rig = rig, Controller = input, Home = scene.Site });
         else if (launch.CheckFrames <= 0)
             DisplayServer.WindowSetMode(DisplayServer.WindowMode.Maximized);
-    }
-
-    /// <summary>
-    /// Избы старта — с карты ядра (механика 14.5): середина постройки Cx, Cy — в сантиметрах от угла карты, угол Angle —
-    /// градусы по часовой, при 0° перед смотрит на юг. Дверь модели — +Z (юг); Godot крутит против часовой, если смотреть
-    /// сверху, поэтому поворот — −Angle. Амбар старта не показан — модели амбара у техарта пока нет. Ответ — середины изб.
-    /// </summary>
-    List<Vector3> PlaceHouses(Votchina.Core.Sim.Game game, Ground ground)
-    {
-        var sites = new List<Vector3>();
-        var scenes = Izbas.Where(p => ResourceLoader.Exists(p)).Select(p => GD.Load<PackedScene>(p)).ToList();
-        foreach (var b in game.W.Buildings)
-        {
-            if (!game.B.BuildingOrThrow(b.Type).Effects.Contains(Effects.Housing))
-                continue;
-            float x = b.Cx / 100f, z = b.Cy / 100f;
-            var at = new Vector3(x, ground.HeightAt(x, z), z);
-            if (scenes.Count > 0)
-            {
-                var izba = scenes[sites.Count % scenes.Count].Instantiate<Node3D>();
-                izba.Name = $"Izba{sites.Count + 1}";
-                izba.Position = at;
-                izba.RotationDegrees = new Vector3(0f, -b.Angle, 0f);
-                AddChild(izba);
-            }
-            sites.Add(at);
-        }
-        return sites;
     }
 
     /// <summary>
