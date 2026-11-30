@@ -5,10 +5,10 @@ namespace Votchina.Game;
 
 /// <summary>
 /// Рельеф и цвет земли по карте ядра — в любой точке, м. Клетка 3 м, x — восток, y карты — юг (+Z), высота клетки — её середина.
-/// Высота суши — кубический B-сплайн по серединам клеток: склоны и бровка холма плавные, ровное (площадка старта,
-/// вершина холма) остаётся ровным; от высоты клетки ядра отходит на доли метра только на изломах.
+/// Высота суши — сплайн Катмулла — Рома по серединам клеток с ограничением перехлёста: в середине клетки — ровно высота
+/// ядра, склоны и бровка холма плавные, ровное (площадка старта, вершина холма) остаётся ровным.
 /// Берег — где размытая доля воды вокруг ровно половина: у прямого берега это граница клеток, углы скруглены,
-/// край чуть изогнут шумом (меньше полклетки) — без ступенек по клеткам.
+/// край чуть изогнут шумом — без ступенек по клеткам; ближе 0,9 м к середине клетки — её собственный вид.
 /// За краем карты — кайма: высота края, а дальше пологие холмы; у воды холмов нет — река уходит за край.
 /// Цвет по виду земли — временно, до шейдера земли техарта (палитра §4 и art/blender/vground.py).
 /// </summary>
@@ -122,24 +122,29 @@ public sealed class GroundShape
         return Mathf.Lerp(top, bottom, fv);
     }
 
-    /// <summary>Кубический B-сплайн по серединам клеток (4 × 4 соседних): гладко, без перехлёстов выше и ниже клеток.</summary>
+    /// <summary>
+    /// Сплайн Катмулла — Рома по серединам клеток (4 × 4 соседних): проходит ровно через высоты клеток ядра, между ними —
+    /// гладко; перехлёст ограничен — значение не выходит за высоты четырёх ближних середин (ровное остаётся ровным).
+    /// </summary>
     float Cubic(float x, float z, float[] layer)
     {
         float u = x / Cell - 0.5f, v = z / Cell - 0.5f;
         int i = (int)MathF.Floor(u), j = (int)MathF.Floor(v);
-        var wu = Basis(u - i);
-        var wv = Basis(v - j);
+        var wu = CatmullRom(u - i);
+        var wv = CatmullRom(v - j);
         float sum = 0f;
         for (int b = 0; b < 4; b++)
             for (int a = 0; a < 4; a++)
                 sum += wu[a] * wv[b] * layer[Index(i - 1 + a, j - 1 + b)];
-        return sum;
+        float c00 = layer[Index(i, j)], c10 = layer[Index(i + 1, j)], c01 = layer[Index(i, j + 1)], c11 = layer[Index(i + 1, j + 1)];
+        float lo = MathF.Min(MathF.Min(c00, c10), MathF.Min(c01, c11)), hi = MathF.Max(MathF.Max(c00, c10), MathF.Max(c01, c11));
+        return Math.Clamp(sum, lo, hi);
     }
 
-    static float[] Basis(float t)
+    static float[] CatmullRom(float t)
     {
-        float t2 = t * t, t3 = t2 * t, s = 1f - t;
-        return [s * s * s / 6f, (3f * t3 - 6f * t2 + 4f) / 6f, (-3f * t3 + 3f * t2 + 3f * t + 1f) / 6f, t3 / 6f];
+        float t2 = t * t, t3 = t2 * t;
+        return [(-t3 + 2f * t2 - t) / 2f, (3f * t3 - 5f * t2 + 2f) / 2f, (-3f * t3 + 4f * t2 + t) / 2f, (t3 - t2) / 2f];
     }
 
     Color DualColor(float x, float z)
@@ -161,11 +166,25 @@ public sealed class GroundShape
     /// </summary>
     public float MapHeight(float x, float z)
     {
-        var w = Warp(x, z, ShoreWarp);
-        float water = Dual(x + w.X, z + w.Y, wet);
+        float water = WaterShare(x, z);
         if (water < 0.5f)
             return Cubic(x, z, landHeight) * Mathf.SmoothStep(0.5f, 0.3f, water);
         return Dual(x, z, waterHeight) * Mathf.SmoothStep(0.5f, 0.75f, water);
+    }
+
+    /// <summary>
+    /// Доля воды в точке: у границы клеток — размытая маска с изгибом шумом (плавный берег), ближе 0,9 м к середине клетки —
+    /// ровно вид самой клетки (1 — вода, 0 — суша). Так середина клетки воды всегда под водой, суши — на своей высоте,
+    /// и на диагональных стыках изгиб не уводит клетку на чужую сторону.
+    /// </summary>
+    float WaterShare(float x, float z)
+    {
+        var w = Warp(x, z, ShoreWarp);
+        float soft = Dual(x + w.X, z + w.Y, wet);
+        int i = Math.Clamp((int)(x / Cell), 0, n - 1), j = Math.Clamp((int)(z / Cell), 0, n - 1);
+        float own = IsWater(i, j) ? 1f : 0f;
+        float r = MathF.Max(MathF.Abs(x - (i + 0.5f) * Cell), MathF.Abs(z - (j + 0.5f) * Cell));
+        return Mathf.Lerp(own, soft, Mathf.SmoothStep(0.9f, 1.4f, r));
     }
 
     /// <summary>Кайма: высота края карты (edge — её сетка), а дальше от края — холмы; у воды холмов нет.</summary>
