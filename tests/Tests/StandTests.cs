@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using Votchina.Core.Balance;
 using Votchina.Tools.Stand;
 
 namespace Votchina.Tests;
@@ -25,6 +26,10 @@ public static class StandTests
 
     static Finding? Get(Layer0Result r, string key) => r.Findings.FirstOrDefault(f => f.Key == key);
 
+    /// <summary>Находка А1 по файлу: ключ — файл и путь в нём («А1:people.json:$.…»).</summary>
+    static string A1(Layer0Result r, string file) =>
+        r.Findings.FirstOrDefault(f => f.Check == "А1" && f.Key.StartsWith($"А1:{file}:", StringComparison.Ordinal))?.Key ?? $"А1:{file}: — нет";
+
     static void Red(Layer0Result r, string key, string what)
     {
         var f = Get(r, key);
@@ -40,10 +45,12 @@ public static class StandTests
     [Test]
     public static void Real_tables_run_fast_and_owner_decisions_hold()
     {
-        var sw = Stopwatch.StartNew();
+        // Время процессора, а не настенные часы: под нагрузкой студии (сборки других сессий) часы гейта плавали,
+        // а предел — про счёт слоя 0, а не про очередь к процессору.
+        var cpu = Process.GetCurrentProcess().TotalProcessorTime;
         var r = Run();
-        sw.Stop();
-        Assert.True(sw.Elapsed.TotalSeconds < 1, $"слой 0 быстрее секунды (вышло {sw.Elapsed.TotalSeconds:0.00} с)");
+        double spent = (Process.GetCurrentProcess().TotalProcessorTime - cpu).TotalSeconds;
+        Assert.True(spent < 1, $"слой 0 быстрее секунды процессора (вышло {spent:0.00} с)");
         Assert.False(r.DataBroken, "таблицы целы: " + string.Join("; ", r.Findings.Where(x => x.Check is "А1" or "А2" or "А3" or "А4" && x.Verdict == Verdict.Miss).Select(x => x.Text)));
         // Решения владельца 29.11 по находкам слоя 0 не откатываются молча.
         Assert.True(Get(r, "Б2:log") is null, "лесорубы: правило «как в „Войне и мире“ + подсказка» на месте");
@@ -62,8 +69,13 @@ public static class StandTests
 
     [Probe("А1")]
     [Test]
-    public static void A1_unknown_field() =>
-        Red(RunText("people", t => t.Replace("\"loss_awake\":", "\"loss_awak\":", StringComparison.Ordinal)), "А1:people.json", "опечатка в поле");
+    public static void A1_unknown_field()
+    {
+        var r = RunText("people", t => t.Replace("\"loss_awake\":", "\"loss_awak\":", StringComparison.Ordinal));
+        Red(r, A1(r, "people.json"), "опечатка в поле");
+        Assert.True(A1(r, "people.json").StartsWith("А1:people.json:$.", StringComparison.Ordinal) && A1(r, "people.json").EndsWith("loss_awak", StringComparison.Ordinal),
+            "в ключе — путь до поля: " + A1(r, "people.json"));
+    }
 
     [Probe("А2")]
     [Test]
@@ -94,7 +106,14 @@ public static class StandTests
     [Test]
     public static void A5_building_before_its_worker()
     {
-        var r = Run("buildings", root => { Building(root, "bakery")["stage"] = "1"; return root; });
+        var r = Run("buildings", root =>
+        {
+            // без родителя: в дереве построек у хлебни родитель этапа 2, и правило этапов отказало бы раньше А5 (А1)
+            var bk = Building(root, "bakery");
+            bk["stage"] = "1";
+            bk.AsObject().Remove("unlocked_by");
+            return root;
+        });
         Red(r, "А5:role:bakery:baker", "хлебня на этапе 1, а хлебник — на 2");
     }
 
@@ -346,12 +365,15 @@ public static class StandTests
 
     [Probe("А1")]
     [Test("свежая проверка 29.11: повтор поля")]
-    public static void A1_duplicate_key_is_an_error() =>
-        Red(RunText("time", t =>
+    public static void A1_duplicate_key_is_an_error()
+    {
+        var r = RunText("time", t =>
         {
             int at = t.IndexOf("\"summer\":", StringComparison.Ordinal);
             return t[..at] + "\"summer\": 1, " + t[at..];
-        }), "А1:time.json", "поле записано дважды — ошибка таблицы, а не тихая подмена");
+        });
+        Red(r, A1(r, "time.json"), "поле записано дважды — ошибка таблицы, а не тихая подмена");
+    }
 
     [Probe("К0")]
     [Test("свежая проверка 29.11: повтор поля в реестре")]
@@ -389,6 +411,32 @@ public static class StandTests
                      (12, "12 товаров"), (14, "14 товаров"), (21, "21 товар"), (22, "22 товара"), (25, "25 товаров"), (101, "101 товар"), (111, "111 товаров"),
                  })
             Assert.Equal(want, RuWords.Count(n, "товар", "товара", "товаров"), $"{n}");
+    }
+
+    [Test("проверка ведущего 29.11: число со словом в местах вызова — А1 и оба А2")]
+    public static void Count_words_at_call_sites()
+    {
+        string a1 = Get(Run(), "А1")?.Text ?? "";
+        Assert.Equal(Layer0.TablesText(BalanceLoader.Files.Length, BalanceLoader.Load(Repo.ReadBalance).Data!.Entries.Count), a1, "А1 в сводке — этим текстом");
+        foreach (var (n, want) in new[] { (1, "1 файл, чисел 7"), (2, "2 файла, чисел 7"), (5, "5 файлов, чисел 7"), (21, "21 файл, чисел 7") })
+            Assert.Equal(want, Layer0.TablesText(n, 7), $"А1 на {n} файлах");
+        foreach (var (n, want) in new[] { (2, "2 раза"), (5, "5 раз"), (21, "21 раз") })
+        {
+            var acc = Run(standFile: "accepted", standPatch: root =>
+            {
+                for (int i = 0; i < n; i++)
+                    root["accepted"]!.AsArray().Add(JsonNode.Parse("""{ "key": "С1", "date": "29.11.2026", "why": "проба" }"""));
+                return root;
+            });
+            Assert.Equal($"stand/accepted.json: ключ С1 записан {want}", Get(acc, "А2:accepted-dup:С1")?.Title, $"А2, ключ в accepted.json {n} раз");
+            var dup = Run("goods", root =>
+            {
+                var goods = root["goods"]!.AsArray();
+                for (int i = 1; i < n; i++) goods.Add(goods[0]!.DeepClone());
+                return root;
+            });
+            Assert.Equal($"id «log» встречается {want}", Get(dup, "А2:dup:товара:log")?.Text, $"А2, id в таблице {n} раз");
+        }
     }
 
     [Probe("А4")]

@@ -26,9 +26,13 @@ public sealed partial class Game
         return new MapBuilding { Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Entry = entry };
     }
 
-    /// <summary>Годится ли место: края и зазоры, клетки, перепад высот, вход, «у воды», «у леса», достижимость от амбара.</summary>
+    /// <summary>Годится ли место: кусок линии, края и зазоры, клетки, перепад высот, вход, место постройки, достижимость от амбара.</summary>
     internal Outcome? CheckSite(int settlement, Building def, MapBuilding nb) =>
-        CheckBounds(nb) ?? CheckCells(nb) ?? CheckEntry(nb) ?? CheckNear(def, nb) ?? CheckReach(settlement, nb);
+        CheckLine(def) ?? CheckBounds(nb) ?? CheckCells(nb) ?? CheckEntry(nb) ?? CheckNear(def, nb) ?? CheckReach(settlement, nb);
+
+    /// <summary>Кусок линии (тын) ставят ломаной — правило этапа 6; до него честный отказ, а не одиночный столб. Проверка общая для команды и старта.</summary>
+    static Outcome? CheckLine(Building def) =>
+        def.Line ? Outcome.No("line_not_ready", $"«{def.Name}» ставят ломаной линией — это правило в ядре ещё не сделано (этап 6)") : null;
 
     Outcome? CheckBounds(MapBuilding nb)
     {
@@ -75,34 +79,59 @@ public sealed partial class Game
         return null;
     }
 
-    /// <summary>«У воды» — хоть одна занятая клетка граничит стороной с водой, где есть рыба; «у леса» — деревья в радиусе работы от середины.</summary>
+    /// <summary>
+    /// Место постройки (заявки «край и карта», «дерево построек»): «у воды», «у болота» — по занятым клеткам; «у леса», «у камня»,
+    /// «у глины» — в радиусе работы от середины. «На берегу» и «на тыне» — правила этапов 4 и 6: пока отказ, а не молчаливое «можно».
+    /// </summary>
     Outcome? CheckNear(Building def, MapBuilding nb)
     {
-        if (def.Place == Building.PlaceWater && !NearFishWater(nb))
-            return Outcome.No("not_near_water", $"«{def.Name}» ставят у воды: хоть одна клетка постройки должна граничить с водой, где есть рыба");
-        if (def.Place == Building.PlaceForest)
+        var map = W.Map;
+        return def.Place switch
         {
-            int need = B.Buildings.Construction.ForestPlaceTrees.Value.Whole32;
-            int have = TreesAround(nb.Cx, nb.Cy, def.Radius?.Whole32 ?? 0);
-            if (have < need) return Outcome.No("not_near_forest", $"«{def.Name}» ставят у леса: в радиусе работы деревьев {have}, нужно {need}");
-        }
-        return null;
+            null => null,
+            Building.PlaceWater => Touches(nb, (x, y) => map.WaterAt(x, y) is { Fish.Raw: > 0 }) ? null
+                : Outcome.No("not_near_water", $"«{def.Name}» ставят у воды: хоть одна клетка постройки должна граничить с водой, где есть рыба"),
+            Building.PlaceBog => Touches(nb, (x, y) => map.LandAt(x, y) == Land.Bog) ? null
+                : Outcome.No("not_near_bog", $"«{def.Name}» ставят у болота: хоть одна клетка постройки должна граничить с болотом"),
+            Building.PlaceForest => NearForest(def, nb),
+            Building.PlaceStone => NearAny(def, nb, "not_near_stone", "камня", (x, y) => map.LandAt(x, y) == Land.Stone || map.ItemAt(x, y) == Item.StoneDeposit),
+            Building.PlaceClay => NearAny(def, nb, "not_near_clay", "глины", (x, y) => map.ItemAt(x, y) == Item.Clay),
+            _ => Outcome.No("place_not_ready", $"«{def.Name}» ставят «{def.Place}» — это правило в ядре ещё не сделано"),
+        };
     }
 
-    bool NearFishWater(MapBuilding nb)
+    /// <summary>Радиус работы в клетках — только у мест из <see cref="Building.RadiusPlaces"/>: там загрузка ручается, что он целый, от 1 до <see cref="Building.RadiusMax"/>.</summary>
+    static int WorkRadius(Building def) => def.Radius?.Whole32 ?? 0;
+
+    Outcome? NearForest(Building def, MapBuilding nb)
+    {
+        int need = B.Buildings.Construction.ForestPlaceTrees.Value.Whole32;
+        int have = CountAround(nb.Cx, nb.Cy, WorkRadius(def), W.Map.HasTree);
+        return have >= need ? null : Outcome.No("not_near_forest", $"«{def.Name}» ставят у леса: в радиусе работы деревьев {have}, нужно {need}");
+    }
+
+    /// <summary>«У камня», «у глины»: в радиусе работы хоть одна клетка, где верно test; what — чего ищем («камня»).</summary>
+    Outcome? NearAny(Building def, MapBuilding nb, string code, string what, Func<int, int, bool> test)
+    {
+        int r = WorkRadius(def);
+        return CountAround(nb.Cx, nb.Cy, r, test) > 0 ? null : Outcome.No(code, $"«{def.Name}» ставят у {what}: в радиусе работы ({r} клеток) нет {what}");
+    }
+
+    /// <summary>Хоть одна занятая клетка граничит стороной с клеткой, где верно test.</summary>
+    bool Touches(MapBuilding nb, Func<int, int, bool> test)
     {
         var map = W.Map;
         foreach (int i in nb.Cells)
         {
             int x = i % map.Size, y = i / map.Size;
-            if (Fish(x + 1, y) || Fish(x - 1, y) || Fish(x, y + 1) || Fish(x, y - 1)) return true;
+            if (Is(x + 1, y) || Is(x - 1, y) || Is(x, y + 1) || Is(x, y - 1)) return true;
         }
         return false;
-        bool Fish(int x, int y) => map.In(x, y) && map.WaterAt(x, y) is { Fish.Raw: > 0 };
+        bool Is(int x, int y) => map.In(x, y) && test(x, y);
     }
 
-    /// <summary>Деревья, чьи клетки серединой в радиусе r клеток от точки (cx, cy) в см.</summary>
-    int TreesAround(int cx, int cy, int r)
+    /// <summary>Клетки, где верно test, — серединой в радиусе r клеток от точки (cx, cy) в см.</summary>
+    int CountAround(int cx, int cy, int r, Func<int, int, bool> test)
     {
         var map = W.Map;
         int cell = CellCm, n = 0;
@@ -113,52 +142,34 @@ public sealed partial class Game
             for (int x = x0; x <= x1; x++)
             {
                 long dx = (long)x * cell + cell / 2 - cx, dy = (long)y * cell + cell / 2 - cy;
-                if (map.HasTree(x, y) && dx * dx + dy * dy <= r2) n++;
+                if (dx * dx + dy * dy <= r2 && test(x, y)) n++;
             }
         return n;
     }
 
     /// <summary>
     /// До входа новой постройки можно дойти по суше от амбара, и закладка не отрезает вход ни одной другой (14.5).
-    /// Заливка от входа амбара — с новой постройкой на месте. Амбара нет (первая постройка старта, амбар сгорел) —
-    /// от середины старта (решение судьи 30.11). «По суше» — как у пути (13.7): на зимней карте и по льду.
+    /// Заливка — от входа амбара, с новой постройкой на месте. Амбара нет (сгорел) — от входа самой старой готовой
+    /// постройки поселения, то есть с меньшим номером (выбор геймдизайнера 30.11, механика 14.5; заявка судье «лёд и старт»).
+    /// Готовых построек нет (первая постройка старта) — проверять нечего. «По суше» — как у пути (13.7): зимой и по льду.
     /// </summary>
     Outcome? CheckReach(int settlement, MapBuilding nb)
     {
-        bool ice = IceWalkable;
-        var barn = W.Buildings.Find(o => o.Settlement == settlement && o.Built && o.Stock is not null);
-        string from = barn is null ? "от середины старта" : "от амбара";
-        var seen = Reach.From(W.Map, W.Buildings, barn?.Entry ?? StartSeed(nb.Cells, ice), nb.Cells, ice);
+        var from = W.Buildings.Find(o => o.Settlement == settlement && o.Built && o.Stock is not null)
+            ?? W.Buildings.Find(o => o.Settlement == settlement && o.Built);
+        if (from is null) return null;
+        string name = from.Stock is not null ? "от амбара" : $"от «{B.BuildingOrThrow(from.Type).Name}» №{from.Id}";
+        var seen = Reach.From(W.Map, W.Buildings, from.Entry, nb.Cells, IceWalkable);
         if (!Reach.Has(W.Map, seen, nb.Entry))
-            return Outcome.No("unreachable", $"до входа не дойти по суше {from}");
+            return Outcome.No("unreachable", $"до входа не дойти по суше {name}");
         foreach (var o in W.Buildings)
             if (o.Settlement == settlement && !Reach.Has(W.Map, seen, o.Entry))
-                return Outcome.No("locks_entry", $"закладка отрезала бы «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: к его входу не дойти {from}");
+                return Outcome.No("locks_entry", $"закладка отрезала бы «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: к его входу не дойти {name}");
         return null;
     }
 
     /// <summary>Лёд проходим, если по льду в сезоне партии ходят (seasons.roads.river_ice больше нуля; сезон в партии не меняется).</summary>
     bool IceWalkable => B.Seasons.Roads.RiverIce[W.Settings.Season].Raw > 0;
-
-    /// <summary>
-    /// Откуда считать путь без амбара: середина старта, а если её заняла постройка или сама закладка — ближайшая к ней
-    /// проходимая свободная клетка (по расстоянию, при равных — по номеру клетки). Такой нет — (−1, −1), не дойти никуда.
-    /// </summary>
-    (int X, int Y) StartSeed(int[] extra, bool ice)
-    {
-        var map = W.Map;
-        var blocked = Reach.Blocked(map, W.Buildings, extra);
-        int best = -1;
-        long bestD = long.MaxValue;
-        for (int i = 0; i < map.Cells; i++)
-        {
-            int x = i % map.Size, y = i / map.Size;
-            if (blocked[i] || !Reach.Passable(map, x, y, ice)) continue;
-            long d = MapData.Dist2(x, y, map.StartX, map.StartY);
-            if (d < bestD) (best, bestD) = (i, d);
-        }
-        return best < 0 ? (-1, -1) : (best % map.Size, best / map.Size);
-    }
 
     static string LandCode(Land l) => l switch { Land.Water => "water", Land.Bog => "bog", Land.Stone => "stone", _ => "land" };
 

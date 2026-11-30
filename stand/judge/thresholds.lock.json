@@ -1,6 +1,6 @@
 {
-  "date": "30.11.2026 20:14",
-  "decision": "stand/judge/decisions/2026-11-30-вход-по-суше-лёд-и-старт.md",
+  "date": "30.11.2026 20:30",
+  "decision": "stand/judge/decisions/2026-11-30-закон-дерево-построек.md",
   "files": {
     "stand/targets.json": "1ea69965",
     "stand/claims.json": "e8b01c84",
@@ -8,7 +8,7 @@
     "stand/accepted.json": "5352caf3",
     "stand/checks.json": "9c544937",
     "stand/code_form.json": "2a3206cf",
-    "stand/laws.json": "ec20ec40",
+    "stand/laws.json": "c3b4b6a5",
     "CodeMetricsConfig.txt": "b2070df1",
     ".editorconfig": "4a9dbb86"
   }

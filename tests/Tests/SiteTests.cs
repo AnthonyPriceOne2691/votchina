@@ -39,6 +39,8 @@ public static class SiteTests
             ("build house 4500 600", true, "север, 300 см"), ("build house 4500 599", false, "север, 299 см"),
             ($"build house 4500 {far - 600}", true, "юг, 300 см"), ($"build house 4500 {far - 599}", false, "юг, 299 см"),
             ("build barn 600 3900 90", true, "амбар под 90°: к западу узкой стороной, 300 см"), ("build barn 599 3900 90", false, "амбар под 90°, 299 см"),
+            // под 45°: раздутая на 1,5 м изба касается карты, ужатой на 1,5 м, при x = 787; раздутая на все 3 м — только с 849
+            ("build house 787 4800 45", true, "изба под 45°, 787"), ("build house 786 4800 45", false, "изба под 45°, 786"),
         })
         {
             var g = Fresh(m);
@@ -99,6 +101,11 @@ public static class SiteTests
                 }
         Assert.True(farther * 20 > places, $"точку дальше 2 м уводили на {farther} местах из {places} — перебор ловит углы 29–61°");
         Assert.True(Fresh().Submit("build house 3290 3070 28").Ok, "пример проверяющего: изба под 28° на пустом лугу");
+        // под 26° точка в 2 м — в своей клетке; шаг 1 м уводит её в (9, 12), а шаг в 2 м увёл бы в (8, 12)
+        var g26 = Fresh();
+        var o26 = g26.Submit("build house 3000 3150 26");
+        Assert.True(o26.Ok, o26.Text);
+        Assert.Equal((9, 12), g26.FindBuilding(o26.Id)!.Entry, "шаг двери — door_step, 1 м");
     }
 
     [Probe("закладка: вход")]
@@ -222,8 +229,8 @@ public static class SiteTests
         }
     }
 
-    /// <summary>Тестовая карта с карманом луга x 4–7, y 12–16 в сплошном кольце воды (x 3–8, y 11–17).</summary>
-    static MapData Pocket()
+    /// <summary>Тестовая карта с карманом луга x 4–7, y 12–16 в сплошном кольце воды или болота (x 3–8, y 11–17).</summary>
+    static MapData Pocket(Land ringLand = Land.Water)
     {
         var m = TestWorld.Map();
         for (int y = 11; y <= 17; y++)
@@ -231,26 +238,27 @@ public static class SiteTests
             {
                 bool ring = x == 3 || x == 8 || y == 11 || y == 17;
                 int i = m.Index(x, y);
-                m.LandLayer[i] = (byte)(ring ? Land.Water : Land.Meadow);
-                m.WaterLayer[i] = (byte)(ring ? 1 : 0);
-                m.Height[i] = (short)(ring ? -150 : 100);
+                bool wet = ring && ringLand == Land.Water;
+                m.LandLayer[i] = (byte)(ring ? ringLand : Land.Meadow);
+                m.WaterLayer[i] = (byte)(wet ? 1 : 0);
+                m.Height[i] = (short)(wet ? -150 : 100);
             }
         return m;
     }
 
     [Probe("закладка: путь без амбара и по льду")]
     [Test("14.5")]
-    public static void Without_a_barn_the_way_is_counted_from_the_start_centre()
+    public static void Without_a_barn_the_way_is_counted_from_the_oldest_building()
     {
         var g = Fresh(Pocket());
-        g.W.Buildings.RemoveAll(b => b.Stock is not null); // амбар сгорел
+        g.W.Buildings.RemoveAll(b => b.Stock is not null); // амбар сгорел; самая старая готовая — изба старта №2
         var shut = g.Submit(TestWorld.Build("house", 5, 12));
-        Assert.Equal("unreachable", shut.Code, "без амбара считают от середины старта: до кармана за водой не дойти — " + shut.Text);
-        Assert.Contains("середины старта", shut.Text, "отказ говорит, откуда считали");
-        // середина старта (16, 16) под новой избой — считают от ближней к ней свободной клетки
-        var centre = g.Submit(TestWorld.Build("house", 16, 15));
-        Assert.True(centre.Ok, "изба на середине старта: " + centre.Text);
-        Assert.True(g.Submit(TestWorld.Build("house", 10, 10)).Ok, "и следующая изба на лугу");
+        Assert.Equal("unreachable", shut.Code, "без амбара считают от входа самой старой постройки: до кармана за водой не дойти — " + shut.Text);
+        Assert.Contains("№2", shut.Text, "отказ называет, от чего считали: от старейшей, а не от новейшей №3");
+        Assert.True(g.Submit(TestWorld.Build("house", 10, 10)).Ok, "на лугу — можно");
+        g.W.Buildings.Clear();
+        Assert.True(g.Submit(TestWorld.Build("house", 10, 4)).Ok, "стройка на лугу");
+        Assert.True(g.Submit(TestWorld.Build("house", 5, 12)).Ok, "готовых построек нет — проверять нечего, даже в кармане: стройка не в счёт");
     }
 
     [Probe("закладка: путь без амбара и по льду")]
@@ -263,5 +271,7 @@ public static class SiteTests
         Assert.True(o.Ok, "зимой кольцо — лёд, по нему ходят (13.7): " + o.Text);
         Assert.Equal("water", w.Submit(TestWorld.Build("house", 2, 12)).Code, "избу на лёд не ставят и зимой");
         Assert.Equal("entry_blocked", w.Submit(TestWorld.Build("house", 4, 15)).Code, "и клетку входа на лёд — тоже: вход (5, 17) в кольце");
+        Assert.Equal("unreachable", Fresh(Pocket(Land.Bog), Season.Winter).Submit(TestWorld.Build("house", 5, 12)).Code,
+            "болото зимой не замерзает (механика 3.11): за кольцом болота не дойти и по снегу");
     }
 }

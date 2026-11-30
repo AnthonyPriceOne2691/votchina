@@ -35,6 +35,10 @@ public sealed class WalkSection : Section
     public required P Speed { get; init; }
     public required P RoadMult { get; init; }
     public required P ForestMult { get; init; }
+    /// <summary>По тропе (механика 13.4, ×1,2). Нет строки — тропа не быстрее травы: поле завело ядро, число вносит геймдизайнер.</summary>
+    public P? PathMult { get; init; }
+    /// <summary>Шаг вне сети троп при выборе пути (механика 13.7, ×4). Нет строки — ×1: сеть пока не предпочитается.</summary>
+    public P? OffnetCost { get; init; }
 }
 
 // ---------- seasons.json ----------
@@ -394,16 +398,46 @@ public sealed class Building
     public Dictionary<string, Fx> Upkeep { get; init; } = new();
     /// <summary>Ведёт клинья (farming.json) и даёт зерно.</summary>
     public bool Field { get; init; }
-    /// <summary>Где ставится: <see cref="PlaceWater"/> или <see cref="PlaceForest"/>; нет — где угодно.</summary>
+    /// <summary>Где ставится: одно из <see cref="KnownPlaces"/>; нет — где угодно.</summary>
     public string? Place { get; init; }
     /// <summary>«У воды»: хоть одна клетка постройки граничит с водой, где есть рыба.</summary>
     public const string PlaceWater = "у воды";
     /// <summary>«У леса»: в радиусе работы не меньше construction.forest_place_trees деревьев.</summary>
     public const string PlaceForest = "у леса";
+    /// <summary>«У болота»: хоть одна занятая клетка граничит с болотом (рудокопы).</summary>
+    public const string PlaceBog = "у болота";
+    /// <summary>«У камня»: в радиусе работы есть клетка «камень» или предмет «камень для ломки» (каменоломня).</summary>
+    public const string PlaceStone = "у камня";
+    /// <summary>«У глины»: в радиусе работы есть предмет «глина» (плинфотворня).</summary>
+    public const string PlaceClay = "у глины";
+    /// <summary>«На берегу»: задом к воде, связанной с краем карты (пристань, механика 15.2) — правило с этапа 4.</summary>
+    public const string PlaceShore = "на берегу";
+    /// <summary>«На тыне»: в линии тына, вместо её куска (ворота, вежа) — правило с этапа 6.</summary>
+    public const string PlaceWall = "на тыне";
+    /// <summary>Все места, что знает ядро; другое в buildings.json — ошибка загрузки.</summary>
+    public static readonly System.Collections.Immutable.ImmutableArray<string> KnownPlaces =
+        [PlaceWater, PlaceForest, PlaceBog, PlaceStone, PlaceClay, PlaceShore, PlaceWall];
+    /// <summary>Места, что ищут в радиусе работы от середины: у такой постройки <see cref="Radius"/> — целое число клеток от 1 до <see cref="RadiusMax"/>.</summary>
+    public static readonly System.Collections.Immutable.ImmutableArray<string> RadiusPlaces = [PlaceForest, PlaceStone, PlaceClay];
+    /// <summary>Радиус работы больше стороны самой большой карты ничего не добавит.</summary>
+    public const int RadiusMax = Maps.MapGen.MaxSize;
+    /// <summary>
+    /// Кто открывает постройку (дерево построек, docs/постройки.md): ключ постройки-родителя, этапом не позже её самой.
+    /// Открывает первая готовая постройка-родитель, открытое не закрывается (как в «ВиМ»). Нет поля — родителя не ждут:
+    /// открыта со старта, а с <see cref="NeedHouses"/> — как только изб хватит. Правило — с меню стройки, этап 1.
+    /// </summary>
+    public string? UnlockedBy { get; init; }
+    /// <summary>Кусок линии (тын): постройка 1×1, ставится ломаной, кусок — 3 м (заявка «дерево построек»). Правило ломаной — этап 6, до него стройка — отказ line_not_ready.</summary>
+    public bool Line { get; init; }
     public Fx? Places { get; init; }
     public Fx? Storage { get; init; }
     public Fx? Herd { get; init; }
+    /// <summary>Радиус работы или действия, клеток от середины; у мест из <see cref="RadiusPlaces"/> — обязателен.</summary>
     public Fx? Radius { get; init; }
+    /// <summary>
+    /// Ступени торга: строить можно от стольких готовых изб. С <see cref="UnlockedBy"/> постройка открыта, когда готов родитель
+    /// и изб не меньше (заявка «дерево построек»: «открывается ещё и по числу изб»).
+    /// </summary>
     public Fx? NeedHouses { get; init; }
     public string? UpgradeOf { get; init; }
     public required string Stage { get; init; }

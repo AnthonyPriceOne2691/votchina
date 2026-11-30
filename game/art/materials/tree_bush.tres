@@ -1,0 +1,24 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://art/shaders/tree_wind.gdshader" id="1_shader"]
+
+[resource]
+resource_name = "tree_bush"
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/bend = 0.020
+shader_parameter/sway_hz = 0.80
+shader_parameter/sway_share = 0.45
+shader_parameter/branch_m = 0.040
+shader_parameter/branch_hz = 1.3
+shader_parameter/flutter_m = 0.010
+shader_parameter/flutter_hz = 4.0
+shader_parameter/shimmer = 0.05
+shader_parameter/backlight = 0.30
+shader_parameter/shimmer_far_m = 50.0
+shader_parameter/gust_size_m = 36.0
+shader_parameter/gust_share = 0.6
+shader_parameter/roughness_leaf = 0.82
+shader_parameter/roughness_bark = 0.92
+shader_parameter/specular_val = 0.35
+shader_parameter/snow = 0.0
