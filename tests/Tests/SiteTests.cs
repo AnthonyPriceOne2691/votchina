@@ -257,7 +257,8 @@ public static class SiteTests
         Assert.Contains("№2", shut.Text, "отказ называет, от чего считали: от старейшей, а не от новейшей №3");
         Assert.True(g.Submit(TestWorld.Build("house", 10, 10)).Ok, "на лугу — можно");
         g.W.Buildings.Clear();
-        Assert.True(g.Submit(TestWorld.Build("house", 5, 12)).Ok, "готовых построек нет — проверять нечего, даже в кармане");
+        Assert.True(g.Submit(TestWorld.Build("house", 10, 4)).Ok, "стройка на лугу");
+        Assert.True(g.Submit(TestWorld.Build("house", 5, 12)).Ok, "готовых построек нет — проверять нечего, даже в кармане: стройка не в счёт");
     }
 
     [Probe("закладка: путь без амбара и по льду")]
