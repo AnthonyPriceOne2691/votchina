@@ -105,6 +105,32 @@ public static class MapHonestyTests
 
     static string Repair(MapData m) => string.Join("; ", MapRepair.Repair(m, Data, MapTests.North, 1));
 
+    /// <summary>Таблицы с другими нормами честности: map.json → honest.ключ (null — поля нет). Файлы не трогаем.</summary>
+    internal static BalanceData Norms(params (string Key, int? V)[] norms)
+    {
+        var r = BalanceLoader.Load(n =>
+        {
+            string text = Repo.ReadBalance(n);
+            if (n != "map") return text;
+            var root = JsonNode.Parse(text)!;
+            var honest = root["honest"]!.AsObject();
+            foreach (var (key, v) in norms)
+            {
+                if (v is null) honest.Remove(key);
+                else if (honest[key] is JsonObject field) field["v"] = v;
+                else honest[key] = new JsonObject { ["name"] = key, ["v"] = v, ["unit"] = "клетка", ["st"] = "прикидка" };
+            }
+            return root.ToJsonString();
+        });
+        Assert.True(r.Ok, "таблицы с другими нормами грузятся: " + string.Join("; ", r.Errors));
+        return r.Data!;
+    }
+
+    /// <summary>Строки отчёта «попытка N не честна: …» — номера N по порядку.</summary>
+    internal static string Tries(MapReport report) => string.Join(",", report.Repairs
+        .Where(x => x.StartsWith("попытка ", StringComparison.Ordinal))
+        .Select(x => x.Split(' ')[1]));
+
     [Probe("карта: починка")]
     [Test("3.4")]
     public static void Repair_plants_no_trees_on_farmland_that_is_only_at_the_norm()
@@ -335,10 +361,11 @@ public static class MapHonestyTests
                 for (int i = 0; i < m.Cells; i++)
                 {
                     if (m.Height[i] == was[i]) continue;
-                    if (was[i] == top && m.LandLayer[i] != (byte)Land.Water) cut++;
+                    // холм с плечом: суша не ниже вершины − 3 м (там встанут стены детинца)
+                    if (was[i] >= top - 300 && m.LandLayer[i] != (byte)Land.Water) cut++;
                     if (MapData.Dist2(i % size, i / size, m.StartX, m.StartY) <= 25) pad++;
                 }
-                if (cut + pad > 0) misses.Add($"карта {size}, зерно {seed}: срезано клеток вершины {cut}, площадки {pad}");
+                if (cut + pad > 0) misses.Add($"карта {size}, зерно {seed}: срезано клеток холма {cut}, площадки {pad}");
             }
         Assert.True(misses.Count == 0, "пруд срезал холм или площадку: " + string.Join("; ", misses));
         Assert.True(dug * 2 >= maps, $"пруд выкопан на {dug} картах из {maps} — проверке есть что проверять");
@@ -350,18 +377,12 @@ public static class MapHonestyTests
     {
         var s = new Settings(1, 32, Season.Summer);
         Assert.True(Game.New(Data, s).W.Map.Size == 32, "на честной карте партия начинается");
-        var greedy = BalanceLoader.Load(n =>
-        {
-            string text = Repo.ReadBalance(n);
-            if (n != "map") return text;
-            var root = JsonNode.Parse(text)!;
-            root["honest"]!["trees"]!["v"] = 99_999; // в круге радиусом 20 клеток столько деревьев не встанет
-            return root.ToJsonString();
-        });
-        Assert.True(greedy.Ok, "таблицы с жадной нормой грузятся");
-        var e = Assert.Throws<DishonestMapException>(() => Game.New(greedy.Data!, s), "ни одна попытка не честна");
+        var greedy = Norms(("trees", 99_999)); // в круге радиусом 20 клеток столько деревьев не встанет
+        var e = Assert.Throws<DishonestMapException>(() => Game.New(greedy, s), "ни одна попытка не честна");
         Assert.False(e.Report.Honest, "отчёт знает, что карта нечестна");
-        Assert.Equal(MapGen.MaxAttempts, e.Report.Attempts, "перебраны все попытки");
+        // разведка 04, шаг 8: «не больше восьми» — число из правила, а не та же константа
+        Assert.Equal(8, e.Report.Attempts, "перебраны все восемь попыток");
+        Assert.Equal("1,2,3,4,5,6,7,8", Tries(e.Report), "по строке «попытка N не честна» на каждую попытку");
         Assert.Contains("зерну 1", e.Message, "в ошибке — зерно");
         Assert.Contains(Honesty.Trees, e.Message, "и строка, что не сошлась");
     }
@@ -409,5 +430,89 @@ public static class MapHonestyTests
                 if (!h.Ok) misses.Add($"карта {size}, зерно {seed}: {h.Misses}");
             }
         Assert.True(misses.Count == 0, "после починки нечестны: " + string.Join("; ", misses));
+    }
+    [Test("3.4")]
+    public static void Map_honest_only_on_the_fifth_attempt_still_starts_a_game()
+    {
+        // лес для дичи 700 клеток: у зерна 3 на карте 128 честна только пятая попытка (замер 30.11)
+        var b = Norms(("game_forest_cells", 700));
+        var (map, report) = MapGen.Generate(b, 3, 128, MapTests.North);
+        string at = "карта 128, зерно 3: " + string.Join("; ", report.Repairs);
+        Assert.Equal(5, report.Attempts, at + " — попыток");
+        Assert.True(report.Honest && Honesty.Check(map, b).Ok, at + " — пятая попытка честна");
+        Assert.Equal("1,2,3,4", Tries(report), at + " — до неё четыре нечестных");
+        var g = Game.New(b, new Settings(3, 128, Season.Summer));
+        Assert.Equal("", MapTests.Diff(map, g.W.Map), "партия — на той же карте, что дал генератор");
+        Assert.True(g.W.Buildings.Count > 0, "партия начата: на старте стоят постройки");
+    }
+
+    [Probe("партия: нечестная карта")]
+    [Test("3.4")]
+    public static void Dishonest_map_is_the_attempt_with_the_fewest_misses()
+    {
+        // деревьев не хватит ни разу; лес для дичи 700 — только в пятой попытке (зерно 3, карта 128)
+        var b = Norms(("trees", 99_999), ("game_forest_cells", 700));
+        var (map, report) = MapGen.Generate(b, 3, 128, MapTests.North);
+        Assert.False(report.Honest, "ни одна попытка не честна");
+        Assert.True(map is { Size: 128 }, "лучшая из нечестных карт отдана, а не пусто");
+        var tries = report.Repairs.Where(x => x.StartsWith("попытка ", StringComparison.Ordinal))
+            .Select(x => x[(x.IndexOf(": ", StringComparison.Ordinal) + 2)..]).ToList();
+        int fewest = tries.Min(t => t.Split("; ").Length);
+        Assert.True(tries.Any(t => t.Split("; ").Length > fewest), "попытки разные по числу промахов: " + string.Join(" | ", tries));
+        Assert.Equal(tries.First(t => t.Split("; ").Length == fewest), Honesty.Check(map, b).Misses, "отдана первая попытка с наименьшим числом промахов");
+    }
+
+    [Probe("карта: починка")]
+    [Test("3.4")]
+    public static void Pond_spares_the_hill_shoulder_from_top_minus_3_m()
+    {
+        // вершина 10 м — в углу карты; клетка у первого места пруда (верх кольца) на «вершина − 3 м» цела, на сантиметр ниже — опущена
+        foreach (var (cm, kept) in new[] { (700, true), (699, false) })
+        {
+            var m = AtNorm().Map;
+            m.Height[m.Index(0, 0)] = 1000;
+            int shoulder = m.Index(S + 3, S - 17);
+            m.Height[shoulder] = (short)cm;
+            m.Waters[0].Fish = Fx.Zero;
+            string notes = Repair(m);
+            Assert.Contains("выкопан пруд", notes, "рыбы нет — пруд");
+            Assert.Equal(kept, m.Height[shoulder] == cm, $"клетка на {cm} см при вершине 1000 см: {(kept ? "цела" : "опущена берегом")} · {notes}");
+        }
+    }
+
+    [Probe("карта: починка")]
+    [Test("3.4")]
+    public static void Pond_spares_the_start_pad_to_root_25_and_not_root_26()
+    {
+        // середина старта высокая — вершины выше площадки нет, бережёт одна площадка: до √25 от старта цела, на √26 — опущена
+        foreach (var (dx, kept) in new[] { (0, true), (1, false) })
+        {
+            var m = AtNorm().Map;
+            int start = m.Index(S, S), cell = m.Index(S + dx, S - 5);
+            m.Height[start] = 1000;
+            m.Height[cell] = 1000;
+            m.Waters[0].Fish = Fx.Zero;
+            string notes = Repair(m);
+            Assert.Contains("выкопан пруд", notes, "рыбы нет — пруд");
+            Assert.Equal(1000, (int)m.Height[start], "середина старта цела");
+            Assert.Equal(kept, m.Height[cell] == 1000, $"клетка на √{dx * dx + 25} от старта: {(kept ? "цела" : "опущена берегом")} · {notes}");
+        }
+    }
+
+    [Probe("карта: починка")]
+    [Test("3.4")]
+    public static void Game_forest_does_not_grow_over_an_ash_site()
+    {
+        var p = AtNorm();
+        var m = p.Map;
+        m.LandLayer[p.Wood[^1]] = (byte)Land.Meadow;   // сплошного леса на клетку меньше, дерево цело
+        int ash = m.Index(S + 8, S - 6);              // луг вплотную к лесу для дичи
+        Assert.Equal(Land.Forest, (Land)m.LandLayer[m.Index(S + 9, S - 6)], "пепелище — у самого леса");
+        m.ItemLayer[ash] = (byte)Item.AshSite;
+        string notes = Repair(m);
+        Assert.True(Line(m, Honesty.GameForest).Ok, "лес для дичи дорос · " + notes);
+        Assert.Equal(Land.Meadow, (Land)m.LandLayer[ash], "пепелище осталось лугом · " + notes);
+        Assert.Equal(Item.AshSite, (Item)m.ItemLayer[ash], "и пепелищем");
+        Assert.Equal(0, (int)m.TreeLayer[ash], "дерево на пепелище не посажено");
     }
 }

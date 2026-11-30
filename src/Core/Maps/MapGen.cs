@@ -39,26 +39,23 @@ public static class MapGen
             throw new ArgumentOutOfRangeException(nameof(size), size, $"карта от {MinSize} до {MaxSize} клеток");
         var reg = b.RegionOrThrow(region);
         var failed = new List<string>();
-        MapData? best = null;
-        List<string> bestNotes = [];
-        int bestMisses = int.MaxValue;
+        (MapData Map, List<string> Notes, int Misses)? best = null;
+        int attempts = 0;
         for (int attempt = 0; attempt < MaxAttempts; attempt++)
         {
+            attempts++;
             var builder = new MapBuilder(b, reg, AttemptSeed(seed, attempt), size);
             var notes = builder.Build();
             var honesty = Honesty.Check(builder.Map, b);
-            if (honesty.Ok) return (builder.Map, new MapReport(attempt + 1, [.. failed, .. notes], Honest: true));
-            failed.Add($"попытка {attempt + 1} не честна: {honesty.Misses}");
+            if (honesty.Ok) return (builder.Map, new MapReport(attempts, [.. failed, .. notes], Honest: true));
+            failed.Add($"попытка {attempts} не честна: {honesty.Misses}");
             int misses = honesty.Lines.Count(l => !l.Ok);
-            if (misses < bestMisses)
-            {
-                best = builder.Map;
-                bestNotes = notes;
-                bestMisses = misses;
-            }
+            // первая попытка — лучшая, пока не нашлась с меньшим числом промахов
+            if (best is null || misses < best.Value.Misses) best = (builder.Map, notes, misses);
         }
+        var (bestMap, bestNotes, _) = best!.Value;
         failed.AddRange(bestNotes);
-        return (best!, new MapReport(MaxAttempts, failed, Honest: false));
+        return (bestMap, new MapReport(attempts, failed, Honest: false));
     }
 
     /// <summary>
