@@ -5,7 +5,9 @@ using Party = Votchina.Core.Sim.Game;
 namespace Votchina.Game;
 
 /// <summary>Постройка старта на сцене: тип из buildings.json, середина на земле, модель (пусто — модели нет), источники дыма.</summary>
-public sealed record Placed(string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke, Node3D? Node);
+public sealed record Placed(
+    string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke, Node3D? Node, LupaCut? Lupa, int StakeMeshes = 0, RoofBody? Roof = null,
+    IReadOnlyList<Rect2>? Plan = null, float Cut = 0f, bool Steep = false);
 
 /// <summary>
 /// Постройки старта из ядра — моделями техарта (механика 14.5). Начало модели — середина участка, она же середина постройки
@@ -13,7 +15,7 @@ public sealed record Placed(string Type, Vector3 At, string Model, IReadOnlyList
 /// против часовой, если смотреть сверху: поворот −Angle. Избы — s1 и s2 по очереди; амбар — двойня, у готового —
 /// кули и кадь у входа (props_glb из json стадий). Нет модели для типа — постройка не показана, но в списке есть.
 /// Из json стадий модели (рядом с GLB): stakes_until — каждой постройке своё (instance uniform шейдера стройки техарта),
-/// smoke — точки дыма в осях модели (дымник и волоковые окна).
+/// smoke — точки дыма в осях модели (дымник и волоковые окна). Тело кровли — из кусков модели (RoofBody): о него бьётся дым.
 /// </summary>
 public static class StartBuildings
 {
@@ -28,8 +30,14 @@ public static class StartBuildings
         ["barn"] = "res://art/models/bld_barn_s1_props.glb",
     };
 
-    /// <summary>Подсадка для самопроверки «окно = ядро»: angle — знак угла наоборот, transpose — Cx и Cy местами.</summary>
+    /// <summary>
+    /// Подсадка для самопроверки «окно = ядро»: angle — знак угла наоборот, transpose — Cx и Cy местами; footing — постройка
+    /// по высоте земли в середине и без площадки, как до правила опоры; level — площадка без предела подсыпки.
+    /// </summary>
     public static string Fault { get; set; } = "";
+
+    /// <summary>Насколько земля под площадкой может отойти от природной (construction.level_max; под подсадкой level — без предела).</summary>
+    public static float Level => Fault == "level" ? 1000f : CoreGame.LevelMax();
 
     /// <summary>Место постройки в окне: середина (Cx, Cy — см от угла карты) на высоте height, поворот −Angle вокруг +Y.</summary>
     public static Transform3D Placement(int cx, int cy, int angle, float height)
@@ -41,6 +49,10 @@ public static class StartBuildings
         return new Transform3D(new Basis(Vector3.Up, Mathf.DegToRad(turn)), new Vector3(x, height, z));
     }
 
+    /// <summary>
+    /// Постройки ядра — на сцену. heightAt — природная земля (без площадок): основание — по высшей точке земли под контуром
+    /// модели (Footing), площадки под ними потом ровняет земля (Pads, Ground.Level).
+    /// </summary>
     public static List<Placed> Place(Node3D parent, Party game, Func<float, float, float> heightAt)
     {
         ArgumentNullException.ThrowIfNull(parent);
@@ -56,34 +68,63 @@ public static class StartBuildings
             string model = Pick(b.Type, used);
             var smoke = new List<SmokeSource>();
             Node3D? node = null;
+            LupaCut? lupa = null;
+            int meshes = 0;
+            RoofBody? roof = null;
+            float cut = Level;
+            bool steep = false;
             if (model.Length > 0)
             {
                 node = Res.Load<PackedScene>(model).Instantiate<Node3D>();
                 node.Name = $"{b.Type}_{b.Id}";
+                var stages = Stages(model);
+                roof = RoofBody.Of(model, node, stages);
+                if (roof is { Plan.Count: > 0 } && Fault != "footing")
+                {
+                    (float height, cut, steep) = Footing.Solve(place, roof.Plan, roof.Supports, heightAt, Level);
+                    place.Origin = place.Origin with { Y = height };
+                }
+                at = place.Origin;
                 node.Transform = place;
                 if (b.Built && Props.TryGetValue(b.Type, out var props) && ResourceLoader.Exists(props))
                     node.AddChild(Res.Load<PackedScene>(props).Instantiate<Node3D>());
                 parent.AddChild(node);
-                var stages = Stages(model);
                 float stakes = stages?["stakes_until"] is { } su ? (float)su.GetValue<double>() : float.NaN;
-                int meshes = float.IsNaN(stakes) ? 0 : SetInstance(node, "stakes_until", stakes);
-                smoke.AddRange(SmokeOf(stages, node.Transform));
-                GD.Print($"постройка {b.Type} {b.Id}: колышки до куска {stakes} (сеток {meshes}), точек дыма {smoke.Count}");
+                meshes = float.IsNaN(stakes) ? 0 : SetInstance(node, "stakes_until", stakes);
+                lupa = new LupaCut { Name = "lupa" };
+                node.AddChild(lupa);
+                string interior = model.Replace("/bld_", "/int_", StringComparison.Ordinal);
+                lupa.Setup(node, stages, Json(model.Replace(".glb", ".json", StringComparison.Ordinal)),
+                    ResourceLoader.Exists(interior) ? interior : "", Json(interior.Replace(".glb", ".json", StringComparison.Ordinal)));
+                smoke.AddRange(SmokeOf(stages, node.Transform, lupa.Box.End.Y, roof));   // конёк — верх рамки модели
+                GD.Print($"постройка {b.Type} {b.Id}: колышки до куска {stakes} (сеток {meshes}), точек дыма {smoke.Count}, " +
+                    $"тело кровли — коробок {roof?.BoxCount ?? 0}, треугольников охраны {roof?.TriangleCount ?? 0}");
             }
-            placed.Add(new Placed(b.Type, at, model, smoke, node));
+            placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes, roof, roof?.Plan, cut, steep));
         }
         return placed;
     }
 
     /// <summary>Точки дыма модели (из её json стадий) для постройки на месте t — и для изб деревни замеров.</summary>
-    public static IEnumerable<SmokeSource> SmokeOfModel(string model, Transform3D t) => SmokeOf(Stages(model), t);
+    public static IEnumerable<SmokeSource> SmokeOfModel(string model, Transform3D t, RoofBody? roof) => SmokeOf(Stages(model), t, 5.2f, roof);
+
+    /// <summary>Тело кровли модели (по её кускам и json стадий) — и для изб деревни замеров.</summary>
+    public static RoofBody? RoofOf(string model, Node3D node) => RoofBody.Of(model, node, Stages(model));
+
+    /// <summary>Площадки под постройками старта (под подсадкой footing — нет: земля как до правила опоры).</summary>
+    public static List<Pad> Pads(IEnumerable<Placed> placed) => Fault == "footing" ? []
+        : placed.Where(p => p.Node is not null && p.Plan is { Count: > 0 }).Select(p => new Pad(p.Node!.Transform, p.Plan!, p.At.Y, Level, p.Cut)).ToList();
+
+    /// <summary>Тела кровли построек старта на их местах — дыму (столкновение) и охране.</summary>
+    public static List<RoofPlace> RoofPlaces(IEnumerable<Placed> placed) =>
+        placed.Where(p => p.Roof is not null && p.Node is not null).Select(p => new RoofPlace(p.Roof!, p.Node!.Transform)).ToList();
 
     /// <summary>Json стадий модели (bld_X.glb → bld_X_stages.json); нет — null.</summary>
-    static JsonNode? Stages(string model)
-    {
-        string path = model.Replace(".glb", "_stages.json", StringComparison.Ordinal);
-        return Godot.FileAccess.FileExists(path) ? JsonNode.Parse(Godot.FileAccess.GetFileAsString(path)) : null;
-    }
+    static JsonNode? Stages(string model) => Json(model.Replace(".glb", "_stages.json", StringComparison.Ordinal));
+
+    /// <summary>Json по пути res://; нет файла — null.</summary>
+    static JsonNode? Json(string path) =>
+        Godot.FileAccess.FileExists(path) ? JsonNode.Parse(Godot.FileAccess.GetFileAsString(path)) : null;
 
     /// <summary>Параметр экземпляра — только сеткам, чей шейдер его объявил (шейдер стройки техарта); ответ — скольким.</summary>
     static int SetInstance(Node node, string name, float value)
@@ -99,8 +140,13 @@ public static class StartBuildings
         return set;
     }
 
-    static bool Declares(GeometryInstance3D g, string name)
+    /// <summary>
+    /// Шейдер сетки объявил параметр экземпляра name — ставить его можно. Объявление ищется и во включаемых файлах
+    /// (#include …gdshaderinc): техарт держит тело шейдера стройки и вырез лупы там, и без этого параметры молча не ставились.
+    /// </summary>
+    public static bool Declares(GeometryInstance3D g, string name)
     {
+        ArgumentNullException.ThrowIfNull(g);
         // обёртки сеток, материалов и шейдеров — живыми (Res): иначе их финализатор гоняется с главным потоком
         var materials = new List<Material?> { Res.Keep(g.MaterialOverride) };
         if (g is MeshInstance3D { Mesh: { } mesh })
@@ -109,11 +155,38 @@ public static class StartBuildings
             for (int i = 0; i < mesh.GetSurfaceCount(); i++)
                 materials.Add(Res.Keep(mesh.SurfaceGetMaterial(i)));
         }
-        return materials.OfType<ShaderMaterial>().Any(m => Res.Keep(m.Shader)?.Code.Contains($"instance uniform float {name}", StringComparison.Ordinal) == true);
+        string want = $"instance uniform float {name}", wantVec = $"instance uniform vec4 {name}";
+        return materials.OfType<ShaderMaterial>().Any(m => Res.Keep(m.Shader) is { } sh && Text(sh) is var t
+            && (t.Contains(want, StringComparison.Ordinal) || t.Contains(wantVec, StringComparison.Ordinal)));
     }
 
-    /// <summary>Точки дыма из json стадий (оси модели, перед — +Z) — в мир; у дымника дым идёт вверх, из проёма — по нормали.</summary>
-    static IEnumerable<SmokeSource> SmokeOf(JsonNode? stages, Transform3D model)
+    static readonly Dictionary<string, string> Texts = new(StringComparer.Ordinal);
+
+    /// <summary>Текст шейдера вместе с включаемыми файлами (вложенные — тоже); по пути ресурса — один раз.</summary>
+    static string Text(Shader shader)
+    {
+        string key = shader.ResourcePath.Length > 0 ? shader.ResourcePath : shader.GetInstanceId().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (!Texts.TryGetValue(key, out string? text))
+            Texts[key] = text = WithIncludes(shader.Code, 0);
+        return text;
+    }
+
+    static string WithIncludes(string code, int depth)
+    {
+        if (depth > 4)
+            return code;
+        var all = new System.Text.StringBuilder(code);
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(code, "#include\\s+\"([^\"]+)\""))
+            if (ResourceLoader.Exists(m.Groups[1].Value) && Res.Load<ShaderInclude>(m.Groups[1].Value) is { } inc)
+                all.Append('\n').Append(WithIncludes(inc.Code, depth + 1));
+        return all.ToString();
+    }
+
+    /// <summary>
+    /// Точки дыма из json стадий (оси модели, перед — +Z) — в мир; у дымника дым идёт вверх, из проёма — по нормали.
+    /// По телу кровли — вынос свеса перед проёмом, где кончается стена и насколько точка уже снаружи стены.
+    /// </summary>
+    static IEnumerable<SmokeSource> SmokeOf(JsonNode? stages, Transform3D model, float ridge, RoofBody? roof)
     {
         foreach (var point in stages?["smoke"]?.AsArray() ?? [])
         {
@@ -126,7 +199,8 @@ public static class StartBuildings
             var normal = Vector3.Up;
             if (point["normal"] is JsonArray nv && nv.Count == 3)
                 normal = new Vector3((float)nv[0]!.GetValue<double>(), (float)nv[1]!.GetValue<double>(), (float)nv[2]!.GetValue<double>());
-            yield return new SmokeSource(model * local, (model.Basis * normal).Normalized(), code);
+            var (reach, lo, hi, wall) = roof?.Opening(local, normal) ?? (0f, -1000f, 1000f, 0f);
+            yield return new SmokeSource(model * local, (model.Basis * normal).Normalized(), code, model.Origin.Y, ridge, reach, lo, hi, wall);
         }
     }
 

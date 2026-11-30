@@ -1,0 +1,258 @@
+using System.Text.Json.Nodes;
+using Godot;
+
+namespace Votchina.Game;
+
+/// <summary>
+/// Лупа у одной постройки (механика 6.8; проба аниматора art/anim/lupa, перенос lupa_cut.gd). Узел — ребёнок модели
+/// постройки (начало — середина основания, перед +Z, Y вверх). Навели — за 0,4 с дизерингом уходят кровля и ближняя к
+/// камере половина сруба (пенёк 0,5 м и крыльцо остаются), внутри — убранство и свет печи и лучины; увели — закрывается,
+/// на миг соскочили с края — не мигает (0,15 с). Числа выреза — у каждого экземпляра свои (instance uniform шейдера
+/// выреза техарта); пока шейдер их не объявил — окно их не ставит. Данные — из json стадий и описания модели.
+/// </summary>
+public partial class LupaCut : Node3D
+{
+    const float OpenSeconds = 0.4f;
+    const float CloseDelay = 0.15f;
+    const float DoorSeconds = 1.2f;
+    const float Stub = 0.5f;           // пенёк ближней стены, м
+    const float CeilInside = 0.25f;    // убранство выше «верх стен − 0,25 м» срезано целиком
+    const float NoStub = 99f;
+    static readonly Color Glow = Color.FromHtml("#FFC870");   // свет лучины в окне (визуальный стиль §4)
+    const string WoodPath = "res://art/materials/wood_izba.tres";
+    const string WoodLupaPath = "res://art/materials/wood_izba_lupa.tres";     // изнанка среза (cull_disabled) — только у открытой
+    const string GlowCardPath = "res://art/materials/lupa_glow_card.tres";
+
+    public bool Hovered { get; set; }
+    public bool Night { get; set; }
+
+    /// <summary>Часы огня — часы ветра (wind_time): на снимке стоят, и кадр повторяется (проба аниматора — так же).</summary>
+    public Func<float> Time { get; set; } = () => 0f;
+
+    /// <summary>Снимок и проверка: люди в избе стоят в позах.</summary>
+    public bool Frozen { get; set; }
+
+    /// <summary>Сколько сеток постройки знают вырез (шейдер объявил lupa_open) — для самопроверки: у избы не ноль.</summary>
+    public int CutMeshCount => shellCut.Count;
+
+    /// <summary>Рамка постройки в её осях — по ней лупа ловит луч через курсор.</summary>
+    public Aabb Box { get; private set; }
+
+    readonly List<MeshInstance3D> meshes = [];
+    List<MeshInstance3D> shellCut = [];                    // сетки постройки, чей шейдер знает вырез, — один раз при Setup
+    List<MeshInstance3D> insideCut = [];                   // то же у убранства — один раз при загрузке
+    (float E, float Door, Vector3 Eye, int Inside) sent = (-1f, -1f, Vector3.Zero, -1);   // что уже ушло в шейдеры
+    string interiorPath = "";
+    JsonNode? interiorInfo;
+    LupaInterior? interior;
+    float wallTop = 2.4f, top = 5f, doorWidth;
+    Vector3 doorCenter;
+    Vector2 doorPieces = new(-10f, -10f), windowPieces = new(-10f, -10f);
+    float open, doorOpen, doorGoal = 1f, sinceLeave = 999f;
+    double clock;
+    readonly FastNoiseLite noise = new() { Frequency = 1f };
+    OmniLight3D? lamp;
+    MeshInstance3D? card;
+    float doorHeight = 1.5f;
+    bool inside;
+    Material? woodLupa;
+
+    /// <summary>Модель и её данные: stages — json стадий, info — описание модели (params), interior — убранство (пусто — нет).</summary>
+    public void Setup(Node3D model, JsonNode? stages, JsonNode? info, string interior, JsonNode? interiorJson)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        foreach (var mi in model.FindChildren("*", "MeshInstance3D", true, false).OfType<MeshInstance3D>())
+            meshes.Add(mi);
+        var inv = model.GlobalTransform.AffineInverse();
+        Box = meshes.Count == 0 ? new Aabb(Vector3.Zero, Vector3.One)
+            : meshes.Skip(1).Aggregate((inv * meshes[0].GlobalTransform) * meshes[0].GetAabb(), (b, m) => b.Merge((inv * m.GlobalTransform) * m.GetAabb()));
+        top = Box.End.Y;
+        shellCut = meshes.Where(m => StartBuildings.Declares(m, "lupa_open")).ToList();
+        ReadSizes(info?["params"] ?? stages?["params"]);
+        ReadDoor(stages);
+        interiorPath = interior;
+        interiorInfo = interiorJson;
+        noise.Seed = (int)(GD.Hash(model.Name) & 0x7fffffff);
+        if (interiorPath.Length > 0)
+            AddDoorLamp();
+        Push(0f, 1f);
+    }
+
+    /// <summary>Верх стен и высота двери — из params описания модели (нет — 0,45 высоты рамки); материал изнанки.</summary>
+    void ReadSizes(JsonNode? p)
+    {
+        wallTop = p?["height"] is { } h ? (float)h.GetValue<double>() : Box.Size.Y * 0.45f;
+        if (p?["door_courses"] is { } dc && p["courses"] is { } cs)
+            doorHeight = (float)dc.GetValue<double>() * wallTop / (float)cs.GetValue<double>();
+        woodLupa = ResourceLoader.Exists(WoodLupaPath) ? Res.Load<Material>(WoodLupaPath) : null;
+    }
+
+    /// <summary>Дверь (середина, ширина) и куски двери и окошка (по UV2.x) — из json стадий.</summary>
+    void ReadDoor(JsonNode? stages)
+    {
+        if (stages?["door"]?["center"] is JsonArray c && c.Count == 3)
+        {
+            doorCenter = new Vector3((float)c[0]!.GetValue<double>(), (float)c[1]!.GetValue<double>(), (float)c[2]!.GetValue<double>());
+            doorWidth = stages["door"]?["width_m"] is { } w ? (float)w.GetValue<double>() : 1f;
+        }
+        foreach (var st in stages?["stages"]?.AsArray() ?? [])
+            if (st?["pieces"] is JsonArray pc && pc.Count == 2)
+            {
+                var span = new Vector2((float)pc[0]!.GetValue<double>(), (float)pc[1]!.GetValue<double>());
+                if ((string?)st["key"] == "door") doorPieces = span;
+                if ((string?)st["key"] == "window") windowPieces = span;
+            }
+    }
+
+    /// <summary>Снимок и замер: сразу открыта или закрыта, без растворения; дверь — как велит время суток.</summary>
+    public void Force(float value)
+    {
+        open = value;
+        sinceLeave = value > 0f ? 0f : 999f;
+        doorOpen = doorGoal;
+        if (value > 0f)
+            EnsureInterior();
+    }
+
+    public override void _Process(double delta)
+    {
+        float dt = (float)delta;
+        clock = Time();
+        doorGoal = Night ? 0f : 1f;
+        sinceLeave = Hovered ? 0f : sinceLeave + dt;
+        float goal = sinceLeave < CloseDelay ? 1f : 0f;
+        if (goal > 0f)
+            EnsureInterior();
+        open = Mathf.MoveToward(open, goal, dt / OpenSeconds);
+        doorOpen = Mathf.MoveToward(doorOpen, doorGoal, dt / DoorSeconds);
+        float e = Mathf.SmoothStep(0f, 1f, open);
+        Inside(e > 0f);
+        Push(e, Mathf.SmoothStep(0f, 1f, doorOpen));
+        interior?.SetOpen(e, Night, clock);
+        float flick = 1f + 0.12f * noise.GetNoise1D((float)clock * 7f) + 0.06f * noise.GetNoise1D((float)clock * 19f + 40f);
+        if (lamp is not null)
+        {
+            lamp.LightEnergy = (Night ? 1.1f : 0.25f) * flick * (1f - e);
+            lamp.Visible = lamp.LightEnergy > 0.005f;
+        }
+        if (card is not null)
+        {
+            float energy = (Night ? 3f : 0.3f) * flick * (1f - e);   // днём — отсвет печи в проёме, ночью — щели у двери
+            card.Visible = energy > 0.01f;
+            card.SetInstanceShaderParameter("glow_energy", energy);
+        }
+    }
+
+    /// <summary>Изнанка среза — материалом техарта только у открытой постройки; закрылась — снова обычный материал.</summary>
+    void Inside(bool on)
+    {
+        if (on == inside || woodLupa is null)
+            return;
+        inside = on;
+        foreach (var mi in meshes)
+            if (on && Uses(mi, WoodPath))
+                mi.MaterialOverride = woodLupa;
+            else if (!on && mi.MaterialOverride == woodLupa)
+                mi.MaterialOverride = null;
+    }
+
+    static bool Uses(MeshInstance3D mi, string path)
+    {
+        if (Res.Keep(mi.Mesh) is not { } mesh)
+            return false;
+        for (int i = 0; i < mesh.GetSurfaceCount(); i++)   // обёртки — живыми (Res): гонка финализатора
+            if (Res.Keep(mesh.SurfaceGetMaterial(i))?.ResourcePath == path || Res.Keep(mi.GetSurfaceOverrideMaterial(i))?.ResourcePath == path)
+                return true;
+        return false;
+    }
+
+    /// <summary>Убранство — при первом наведении и только у этой постройки.</summary>
+    void EnsureInterior()
+    {
+        if (interior is not null || interiorPath.Length == 0)
+            return;
+        interior = new LupaInterior { Name = "interior", Frozen = Frozen };
+        AddChild(interior);
+        interior.Build(interiorPath, interiorInfo);
+        insideCut = interior.CutMeshes.Where(m => StartBuildings.Declares(m, "lupa_open")).ToList();
+    }
+
+    /// <summary>Числа выреза в каждую сетку: плоскость — к камере по (x, z), высоты — верх стен, пенёк, верх постройки.</summary>
+    void Push(float e, float door)
+    {
+        // слать только перемены: закрытая постройка и стоящая камера — ни одного вызова (проверка кода 30.11, п. 7)
+        var camera = GetViewport()?.GetCamera3D()?.GlobalPosition ?? Vector3.Zero;
+        var key = (e, door, e > 0f ? camera : Vector3.Zero, insideCut.Count);
+        if (key == sent)
+            return;
+        sent = key;
+        var eye = GetViewport()?.GetCamera3D()?.GlobalPosition ?? GlobalPosition + new Vector3(0f, 10f, 10f);
+        float glow = (Night && interiorPath.Length > 0 ? 6f : 0f) * (1f - e);
+        foreach (var (mi, shell) in shellCut.Select(m => (m, true)).Concat(insideCut.Select(m => (m, false))))
+        {
+            var inv = mi.GlobalTransform.AffineInverse();
+            Vector3 c = inv * GlobalPosition, eyeLocal = inv * eye;
+            var n = new Vector2(eyeLocal.X - c.X, eyeLocal.Z - c.Z);
+            n = n.Length() > 0.001f ? n.Normalized() : new Vector2(0f, 1f);
+            mi.SetInstanceShaderParameter("lupa_open", e);
+            mi.SetInstanceShaderParameter("lupa_plane", new Vector4(n.X, n.Y, n.Dot(new Vector2(c.X, c.Z)), 0f));
+            bool soot = !shell && mi.Name.ToString().Contains("soot", StringComparison.Ordinal);
+            if (!shell && !soot)
+            {
+                mi.SetInstanceShaderParameter("lupa_heights", new Vector4(c.Y + wallTop - CeilInside, c.Y + NoStub, c.Y + top, 0f));
+                continue;
+            }
+            mi.SetInstanceShaderParameter("lupa_heights", new Vector4(c.Y + wallTop, c.Y + Stub, c.Y + top, 0f));
+            if (soot)
+                continue;
+            mi.SetInstanceShaderParameter("lupa_door", new Vector4(doorCenter.X - doorWidth * 0.5f, doorCenter.Z, doorPieces.X, doorPieces.Y));
+            mi.SetInstanceShaderParameter("lupa_door_open", door);
+            mi.SetInstanceShaderParameter("lupa_glow", new Vector4(windowPieces.X, windowPieces.Y, glow, 0f));
+        }
+    }
+
+    /// <summary>Свет у двери: днём — отсвет топящейся печи в открытом проёме, ночью — в щелях у закрытой двери.</summary>
+    void AddDoorLamp()
+    {
+        if (doorWidth <= 0f)
+            return;
+        lamp = new OmniLight3D
+        {
+            LightColor = Glow, OmniRange = 3f, OmniAttenuation = 1.6f, ShadowEnabled = false,
+            Position = doorCenter + new Vector3(0f, 1.2f, 0.9f),
+        };
+        AddChild(lamp);
+        if (!ResourceLoader.Exists(GlowCardPath))
+            return;
+        card = new MeshInstance3D
+        {
+            Mesh = new QuadMesh { Size = new Vector2(doorWidth + 0.12f, doorHeight) },
+            MaterialOverride = Res.Load<Material>(GlowCardPath),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Position = doorCenter + new Vector3(0f, doorHeight * 0.5f, -0.3f),
+        };
+        AddChild(card);
+    }
+
+    /// <summary>Луч (в мировых осях) попадает в рамку постройки: расстояние до входа, иначе бесконечность.</summary>
+    public float Hit(Vector3 origin, Vector3 dir)
+    {
+        var inv = GetParent<Node3D>().GlobalTransform.AffineInverse();
+        Vector3 o = inv * origin, d = inv.Basis * dir;
+        float near = 0f, far = float.MaxValue;
+        for (int a = 0; a < 3; a++)
+        {
+            float lo = Box.Position[a], hi = Box.End[a];
+            if (MathF.Abs(d[a]) < 1e-6f)
+            {
+                if (o[a] < lo || o[a] > hi)
+                    return float.PositiveInfinity;
+                continue;
+            }
+            float t1 = (lo - o[a]) / d[a], t2 = (hi - o[a]) / d[a];
+            near = MathF.Max(near, MathF.Min(t1, t2));
+            far = MathF.Min(far, MathF.Max(t1, t2));
+        }
+        return near <= far ? near : float.PositiveInfinity;
+    }
+}

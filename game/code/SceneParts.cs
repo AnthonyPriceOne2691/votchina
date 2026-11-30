@@ -53,6 +53,10 @@ public static class SceneParts
             {
                 Name = "Smoke", Wind = w, Clock = clock, Frozen = launch.Snap is not null || launch.CheckFrames > 0,
                 FaultUpwind = launch.Fault == "upwind",
+                Roofs = new Roofs(scene.Roofs),
+                Ground = scene.Ground.HeightAt,
+                FaultNoRoof = launch.Fault == "roof",
+                FaultSink = launch.Fault == "sink",
             };
             foreach (var source in scene.Smoke)
                 puffs.Add(source);
@@ -66,6 +70,42 @@ public static class SceneParts
             parent.AddChild(fog);
         }
         return puffs;
+    }
+
+    /// <summary>Живое в сцене: ветер, дым, лупа, сглаживание и панель вида — одним вызовом из Main (связность Build).</summary>
+    internal static (Wind Wind, Smoke? Smoke) AddLife(Node3D parent, Launch launch, Scenery scene, SunClock clock, CameraRig rig)
+    {
+        var wind = AddWind(parent, launch);
+        var smoke = AddSmoke(parent, launch, scene, wind, clock, rig);
+        AddLupa(parent, launch, scene, clock, wind);
+        RenderModes.Apply(parent.GetViewport(), launch.Aa);
+        parent.AddChild(new ViewPanel
+        {
+            Name = "ViewPanel",
+            AaMode = launch.Aa,
+            Clock = clock,
+            Wind = wind,
+            World = scene.Look.GetChildren().OfType<WorldEnvironment>().First(),
+            StartOpen = launch.Panel,
+        });
+        return (wind, smoke);
+    }
+
+    /// <summary>Лупа: кнопка и клавиша L; у каждой постройки с моделью — свой вырез; --lupa-open — первая изба открыта.</summary>
+    internal static Lupa AddLupa(Node parent, Launch launch, Scenery scene, SunClock clock, Wind wind)
+    {
+        var lupa = new Lupa { Name = "Lupa", Clock = clock };
+        bool frozen = launch.Snap is not null || launch.CheckFrames > 0;
+        foreach (var cut in scene.Placed.Select(p => p.Lupa).OfType<LupaCut>())
+        {
+            cut.Time = () => wind.Clock;
+            cut.Frozen = frozen;
+            lupa.Add(cut);
+        }
+        if (launch.LupaOpen)
+            lupa.Pinned = scene.Placed.FirstOrDefault(p => p.Type == "house" && p.Lupa is not null)?.Lupa;
+        parent.AddChild(lupa);
+        return lupa;
     }
 
     /// <summary>Самопроверка «окно = ядро» на картах зёрен 1…N: земля, старт и стройки под углами — во временном узле.</summary>
@@ -82,8 +122,10 @@ public static class SceneParts
             var holder = new Node3D { Name = "Sweep" };
             parent.AddChild(holder);
             var ground = new Ground { Name = "Ground", Map = party.Game.W.Map, Seed = (int)seed, Fault = launch.Fault ?? "" };
+            ground.Prepare();
+            var placed = StartBuildings.Place(holder, party.Game, ground.FootAt);
+            ground.Level(StartBuildings.Pads(placed));
             holder.AddChild(ground);
-            var placed = StartBuildings.Place(holder, party.Game, ground.HeightAt);
             var bad = SceneCheck.Run(party.Game, ground, placed, missing);
             if (bad.Count > 0)
             {

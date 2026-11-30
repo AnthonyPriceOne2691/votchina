@@ -11,6 +11,9 @@ public partial class CameraRig : Node3D
 {
     public const float FovDegrees = 30f;
     public const float MinDistance = 14f;
+
+    /// <summary>Ближе всего в этом окне: в игре — 14 м (визуальный стиль §2); снимок вида near — 10 м (лупа вблизи).</summary>
+    public float Nearest { get; set; } = MinDistance;
     public const float MaxDistance = 420f;
     const float PitchNear = 42f;   // градусы при MinDistance
     const float PitchFar = 70f;    // градусы при MaxDistance
@@ -40,6 +43,11 @@ public partial class CameraRig : Node3D
 
     /// <summary>Наклон камеры от горизонта при данном расстоянии, градусы.</summary>
     public static float PitchFor(float distance) => Mathf.Lerp(PitchNear, PitchFar, Zoom(distance));
+
+    /// <summary>Только снимок (вид eave — у стрехи сбоку): свой наклон, градусы; нет — по расстоянию, как в игре.</summary>
+    public float? Pitch { get; set; }
+
+    float PitchNow(float distance) => Pitch ?? PitchFor(distance);
 
     /// <summary>Где масштаб между ближним (0) и дальним (1) — по логарифму расстояния.</summary>
     static float Zoom(float distance) =>
@@ -103,7 +111,7 @@ public partial class CameraRig : Node3D
 
     void ClampGoal()
     {
-        GoalDistance = Mathf.Clamp(GoalDistance, MinDistance, MaxDistance);
+        GoalDistance = Mathf.Clamp(GoalDistance, Nearest, MaxDistance);
         GoalTarget = new Vector3(
             Mathf.Clamp(GoalTarget.X, Bounds.Position.X, Bounds.End.X),
             0f,
@@ -113,9 +121,9 @@ public partial class CameraRig : Node3D
     Vector3 Grounded(Vector3 p) => new(p.X, GroundY(p.X, p.Z) + Lift(GoalDistance), p.Z);
 
     /// <summary>Положение камеры для точки взгляда, поворота и расстояния.</summary>
-    static Transform3D Placement(Vector3 target, float yaw, float distance)
+    Transform3D Placement(Vector3 target, float yaw, float distance)
     {
-        float pitch = Mathf.DegToRad(PitchFor(distance));
+        float pitch = Mathf.DegToRad(PitchNow(distance));
         var back = new Vector3(Mathf.Sin(yaw), 0f, Mathf.Cos(yaw));
         Vector3 at = target + back * (distance * Mathf.Cos(pitch)) + Vector3.Up * (distance * Mathf.Sin(pitch));
         return new Transform3D(Basis.LookingAt(target - at, Vector3.Up), at);
@@ -124,7 +132,7 @@ public partial class CameraRig : Node3D
     void Place()
     {
         Camera.GlobalTransform = Placement(Target, Yaw, Distance);
-        float height = Distance * Mathf.Sin(Mathf.DegToRad(PitchFor(Distance)));
+        float height = Distance * Mathf.Sin(Mathf.DegToRad(PitchNow(Distance)));
         // Ближняя плоскость — как можно дальше, но не срезать деревья и кровли до 30 м высотой.
         Camera.Near = Mathf.Clamp(0.5f * (height - 30f), 0.3f, 0.5f * Distance);
         Camera.Far = 2.2f * Distance + 60f;
