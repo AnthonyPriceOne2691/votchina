@@ -58,12 +58,9 @@ public static class Honesty
             new HonestyLine(Clearing, t.Clearing, 0, t.Clearing == 0),
         ];
         // поле необязательное: пока геймдизайнер не внёс его в map.json, строки нет
-        if (h.BuildCells is { } town) lines.Add(AtLeast(Town, TownCells(map, reach, r * r, SlopeCm(b)), town));
+        if (h.BuildCells is { } town) lines.Add(AtLeast(Town, TownCells(map, reach, r * r, BuildGround.SlopeCm(b)), town));
         return new HonestyReport(lines);
     }
-
-    /// <summary>Перепад под постройкой не больше (buildings.json, construction.slope_max; механика 14.9), в сантиметрах.</summary>
-    internal static int SlopeCm(BalanceData b) => (b.Buildings.Construction.SlopeMax.Value * 100L).Whole32;
 
     /// <summary>
     /// Место под город (3.5): клетки-углы в радиусе, от которых встала бы изба 2×2 — угол и клетки справа и снизу.
@@ -79,19 +76,17 @@ public static class Honesty
         return count;
     }
 
-    /// <summary>Изба 2×2 с углом в клетке i (угол в столбце не у правого края и не в нижней строке): суша под стройку, ровно.</summary>
+    /// <summary>
+    /// Изба 2×2 с углом в клетке i (угол в столбце не у правого края и не в нижней строке): достижимая суша под стройку и ровно —
+    /// то же правило места, что у стройки (<see cref="BuildGround"/>).
+    /// </summary>
     internal static bool HouseFits(MapData map, bool[] reach, int i, int slopeCm)
     {
-        int n = map.Size, lo = int.MaxValue, hi = int.MinValue;
+        int n = map.Size;
         ReadOnlySpan<int> house = [i, i + 1, i + n, i + n + 1];
         foreach (int j in house)
-        {
-            // достижимая клетка — уже не вода и не болото (Reach)
-            if (!reach[j] || map.LandLayer[j] == (byte)Land.Stone) return false;
-            lo = Math.Min(lo, map.Height[j]);
-            hi = Math.Max(hi, map.Height[j]);
-        }
-        return hi - lo <= slopeCm;
+            if (!reach[j] || !BuildGround.Buildable((Land)map.LandLayer[j])) return false;
+        return BuildGround.Spread(map, house) <= slopeCm;
     }
 
     static HonestyLine AtLeast(string what, long have, P need)

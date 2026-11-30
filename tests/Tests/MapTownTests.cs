@@ -95,6 +95,27 @@ public static class MapTownTests
         Assert.False(above.Ok, "на угол меньше нормы проходит");
     }
 
+    [Probe("карта: честность")]
+    [Test("3.5")]
+    public static void Town_corners_reach_the_map_edge_but_not_the_last_row_or_column()
+    {
+        // карта 32, круг честности вылезает за края: у правого и нижнего — угол избы не в последнем столбце и не в последней
+        // строке (изба идёт вправо и вниз), у левого и верхнего — с нулевой клетки
+        const int n = 32;
+        var b = MapHonestyTests.Norms(("build_cells", Norm));
+        int r = R;
+        foreach (var (sx, sy) in new[] { (n - 4, n - 4), (3, 3) })
+        {
+            var m = new MapData(n) { StartX = sx, StartY = sy };
+            Array.Fill(m.Height, (short)100);
+            long want = 0;
+            for (int y = 0; y <= n - 2; y++)
+                for (int x = 0; x <= n - 2; x++)
+                    if (MapData.Dist2(x, y, sx, sy) <= r * r) want++;
+            Assert.Equal(want, Town(m, b), $"ровный луг {n}×{n}, старт ({sx}, {sy}): углов избы");
+        }
+    }
+
     [Test("3.5")]
     public static void No_town_line_without_the_field()
     {
