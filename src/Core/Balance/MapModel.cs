@@ -32,7 +32,16 @@ public sealed class HonestSection : Section
 {
     public required P Radius { get; init; }
     public required P Trees { get; init; }
-    public required P FarmCells { get; init; }
+    /// <summary>
+    /// Клеток пашни с плодородием от farm_fertility не меньше — прежняя строка пашни. Когда есть <see cref="FarmPlots"/>,
+    /// её место занимает строка клиньев, и это поле можно убрать; нет ни одного из двух — таблицы не грузятся.
+    /// </summary>
+    public P? FarmCells { get; init; }
+    /// <summary>
+    /// Мест под клин (3.5, 11.1) не меньше: квадратов 4×4 целиком на пашне со средним плодородием от farm_fertility.
+    /// Поле необязательное: пока его нет в map.json, честность считает пашню клетками (<see cref="FarmCells"/>).
+    /// </summary>
+    public P? FarmPlots { get; init; }
     public required P FarmFertility { get; init; }
     /// <summary>3.6 Поляна старта: высоких деревьев нет ближе стольких клеток от середины старта.</summary>
     public required P StartClearingCells { get; init; }

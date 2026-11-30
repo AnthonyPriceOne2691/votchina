@@ -18,9 +18,12 @@ public static class MapTownTests
     internal const int DesignerNorm = 700;
 
     static readonly Lazy<BalanceData> withTown = new(() =>
-        MapTests.Data.Map.Honest.BuildCells is null ? MapHonestyTests.Norms(("build_cells", DesignerNorm)) : MapTests.Data);
+        MapHonestyTests.Norms(("build_cells", MapTests.Data.Map.Honest.BuildCells?.Value.Whole32 ?? DesignerNorm)));
 
-    /// <summary>Таблицы со строкой «место под город»: как в map.json, а нет там поля — с порогом геймдизайнера.</summary>
+    /// <summary>
+    /// Таблицы со строкой «место под город»: норма как в map.json, а нет там поля — порог геймдизайнера; пашня — клетками
+    /// (<see cref="MapHonestyTests.Norms"/>).
+    /// </summary>
     internal static BalanceData WithTown => withTown.Value;
 
     static BalanceData Data => MapTests.Data;

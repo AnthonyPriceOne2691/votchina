@@ -13,8 +13,13 @@ namespace Votchina.Tests;
 public static class MapHonestyTests
 {
     const int Size = 64, S = 32, LandCm = 100;
+    /// <summary>Прежняя норма пашни клетками (30.11, «это 10 клиньев») — если в map.json её уже нет.</summary>
+    const int FarmCells = 160;
 
-    static BalanceData Data => MapTests.Data;
+    static readonly Lazy<BalanceData> cells = new(() => Norms());
+
+    /// <summary>Таблицы как в map.json, пашня — клетками (<see cref="Norms"/>): тесты этого файла — про строку «пашня от нормы плодородия».</summary>
+    static BalanceData Data => cells.Value;
     static long Good => Data.Map.Honest.FarmFertility.Value.Raw;
 
     /// <summary>Карта на норме и где что лежит: лес для дичи, пашня, озеро, глина, ягоды, борти.</summary>
@@ -33,7 +38,7 @@ public static class MapHonestyTests
         Array.Fill(m.Height, (short)LandCm);
         var wood = Fill(m, S + 9, S - 6, 12, game, i => Tree(m, i));
         var copse = Fill(m, S - 18, S - 5, 10, trees - game, i => Tree(m, i));
-        var farm = Fill(m, S - 8, S - 18, 10, h.FarmCells.Value.Whole32, i => Field(m, i, Good));
+        var farm = Fill(m, S - 8, S - 18, 10, h.FarmCells!.Value.Whole32, i => Field(m, i, Good));
         var lake = Fill(m, S - 2, S + 10, 4, h.FishWaterCells.Value.Whole32, i => Wet(m, i));
         m.Waters.Add(new WaterBody { Id = 1, River = false, Cells = lake.Count, Fish = Data.Map.Nature.FishStock.Value });
         var clayAt = Fill(m, S - 6, S + 16, 1, clay, i => m.ItemLayer[i] = (byte)Item.Clay);
@@ -105,7 +110,11 @@ public static class MapHonestyTests
 
     static string Repair(MapData m) => string.Join("; ", MapRepair.Repair(m, Data, MapTests.North, 1));
 
-    /// <summary>Таблицы с другими нормами честности: map.json → honest.ключ (null — поля нет). Файлы не трогаем.</summary>
+    /// <summary>
+    /// Таблицы с другими нормами честности: map.json → honest.ключ (null — поля нет). Файлы не трогаем.
+    /// Пашня — клетками (farm_cells), если вызов сам не назвал farm_plots: здесь тесты своих строк, и строка пашни у них одна,
+    /// что бы ни лежало в map.json; места под клин проверяет MapPlotTests.
+    /// </summary>
     internal static BalanceData Norms(params (string Key, int? V)[] norms)
     {
         var r = BalanceLoader.Load(n =>
@@ -114,6 +123,11 @@ public static class MapHonestyTests
             if (n != "map") return text;
             var root = JsonNode.Parse(text)!;
             var honest = root["honest"]!.AsObject();
+            if (!norms.Any(x => x.Key == "farm_plots"))
+            {
+                honest.Remove("farm_plots");
+                if (honest["farm_cells"] is null) honest["farm_cells"] = new JsonObject { ["name"] = "farm_cells", ["v"] = FarmCells, ["unit"] = "клетка", ["st"] = "прикидка" };
+            }
             foreach (var (key, v) in norms)
             {
                 if (v is null) honest.Remove(key);

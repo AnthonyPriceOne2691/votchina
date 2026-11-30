@@ -66,9 +66,15 @@ public static class MapTests
     {
         // Эталон 30.11: без необязательных полей честности (honest.build_cells, honest.farm_plots) карты побайтно прежние.
         // Ловит и правку генератора, которую не видят другие тесты (порча NearAlong + 1 меняла 798 карт из 1200 при зелёных
-        // тестах). Эталон меняется только намеренно — правкой генератора, с записью в журнал баланса: что поменялось и на
-        // скольких картах.
-        var b = MapHonestyTests.Norms(("build_cells", null), ("farm_plots", null));
+        // тестах). Таблицы карты и края — замороженные копии 30.11 (Fixtures/reference-*.json): числа геймдизайнера эталон
+        // не роняют, его роняет только код генератора. Эталон меняется только намеренно — правкой генератора, с записью
+        // в журнал баланса: что поменялось и на скольких картах.
+        var r = BalanceLoader.Load(n => n is "map" or "regions"
+            ? File.ReadAllText(Path.Combine(Repo.Root, "tests", "Tests", "Fixtures", $"reference-{n}.json"))
+            : Repo.ReadBalance(n));
+        Assert.True(r.Ok, "замороженные таблицы эталона грузятся: " + string.Join("; ", r.Errors));
+        var b = r.Data!;
+        Assert.True(b.Map.Honest.BuildCells is null && b.Map.Honest.FarmPlots is null, "в таблицах эталона необязательных полей нет");
         (int Size, ulong Seed, string Hash)[] reference =
         [
             (64, 1, "CDE7C737973BD910"), (64, 2, "2DA5591A3EFEC897"),
@@ -475,7 +481,7 @@ public static class MapTests
         var m = HonestMap();
         long lo = Data.Map.Land.Fertility.LoValue.Raw;
         InRadius(m, i => { if (m.LandLayer[i] == (byte)Land.Arable) m.Fertility[i] = (short)lo; });
-        ExpectMiss(m, Honesty.Farm);
+        ExpectMiss(m, Honesty.FarmLine(Data));
     }
 
     [Probe("карта: честность")]
