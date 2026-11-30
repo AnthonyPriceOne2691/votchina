@@ -169,7 +169,7 @@ public static class Layer0
         : $"таблиц {BalanceLoader.Files.Length}, чисел {d.Entries.Count}, товаров {d.Goods.Goods.Length}, ролей {d.Roles.Roles.Length}, построек {d.Buildings.Buildings.Length}" +
           (sd is null ? "" : $"; ориентиров {sd.Targets.Targets.Length}, выводов документов {sd.Claims.Claims.Length}") +
           (paper is null ? "" : $"; метрик {paper.Metrics.Count}") +
-          Info(findings, "К3", "слова в документах") + Info(findings, "К4", "таблицы в документах") + Info(findings, "З", "законы");
+          Info(findings, "К3", "слова в документах") + Info(findings, "К5", "анахронизмы") + Info(findings, "К4", "таблицы в документах") + Info(findings, "З", "законы");
 
     /// <summary>Таблицы сломаны так, что считать по ним нельзя: схема и ссылки (А1–А4), неизвестный этап, сбой проверок А и Б.</summary>
     static bool Structural(List<Finding> findings) => findings.Any(x => x.Verdict == Verdict.Miss &&

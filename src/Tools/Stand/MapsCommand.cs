@@ -39,6 +39,7 @@ public static class MapsCommand
             return 2;
         }
         if (CoreArgs.Tables(root, error) is not { } b) return 2;
+        if (RetryLevel(root, error) is not { } retryLevel) return 2;
         var regions = b.Regions.Regions.Select(r => r.Id).ToList();
         if (regions.Count == 0)
         {
@@ -50,30 +51,51 @@ public static class MapsCommand
         sb.Append(Runs.Header(Runs.Maps, b.Fingerprint))
           .Append(CultureInfo.InvariantCulture, $"{RuWords.Count(seeds, "зерно", "зерна", "зёрен")} на размер, {(many ? "края" : "край")} {string.Join(", ", regions)}\n");
         var misses = new List<string>();
+        var retries = new List<string>();
         int done = 0;
         bool full = true;
         foreach (string region in regions)
             foreach (var (name, cells) in CoreArgs.Sizes(b))
             {
                 string where = (many ? region + ", " : "") + $"{name} {cells}×{cells}";
-                var (honest, attempts) = Size(b, generate, region, cells, seeds, where, misses);
+                var (honest, attempts) = Size(b, generate, region, cells, seeds, where, misses, retries);
                 done += attempts.Count;
                 full &= honest == seeds;
                 sb.Append(CultureInfo.InvariantCulture, $"  {where}: честных {honest} из {seeds}; {Attempts(attempts)}\n");
             }
-        foreach (string m in misses.Take(ShowMisses)) sb.Append("  мимо: ").Append(m).Append('\n');
-        if (misses.Count > ShowMisses) sb.Append(CultureInfo.InvariantCulture, $"  мимо: и ещё {misses.Count - ShowMisses}\n");
-        // каждое зерно каждого края и размера — честная карта: нечестная, пропущенная или ни одной — «мимо»
-        bool ok = full && done > 0 && done == regions.Count * CoreArgs.Sizes(b).Count * seeds;
-        string verdict = !ok ? "мимо" : seeds < Promise ? $"в норме (проба, не {Promise} зёрен)" : "в норме";
-        sb.Append(CultureInfo.InvariantCulture, $"итог: карт {done}, нечестных {misses.Count} — {verdict}\n");
+        List("мимо", misses, sb);
+        List("не с первой", retries, sb);
+        // каждое зерно каждого края и размера — честная карта: нечестная, пропущенная или ни одной — «мимо»;
+        // честная не с первой попытки — уровень maps:retry из stand/checks.json
+        bool honestAll = full && done > 0 && done == regions.Count * CoreArgs.Sizes(b).Count * seeds;
+        var v = !honestAll ? Verdict.Miss : retries.Count == 0 ? Verdict.Ok : retryLevel;
+        string verdict = v switch { Verdict.Miss => "мимо", Verdict.Edge => "на грани", _ => "в норме" }
+            + (v != Verdict.Miss && seeds < Promise ? $" (проба, не {Promise} зёрен)" : "");
+        sb.Append(CultureInfo.InvariantCulture, $"итог: карт {done}, нечестных {misses.Count}, не с первой {retries.Count} — {verdict}\n");
         output.Write(sb);
         if (reportDir is not null) Runs.Write(reportDir, Runs.Maps, sb.ToString());
-        return ok ? 0 : 1;
+        return v == Verdict.Miss ? 1 : 0;
+    }
+
+    /// <summary>Строки списка — не больше <see cref="ShowMisses"/>, остальные числом.</summary>
+    static void List(string title, List<string> items, StringBuilder sb)
+    {
+        foreach (string m in items.Take(ShowMisses)) sb.Append("  ").Append(title).Append(": ").Append(m).Append('\n');
+        if (items.Count > ShowMisses) sb.Append(CultureInfo.InvariantCulture, $"  {title}: и ещё {items.Count - ShowMisses}\n");
+    }
+
+    /// <summary>Уровень «не с первой попытки» (maps:retry) из stand/checks.json; файла или ключа нет — причина в error и null.</summary>
+    static Verdict? RetryLevel(string root, TextWriter error)
+    {
+        var (checks, errors) = StandDataLoader.LoadChecks(n => File.ReadAllText(Path.Combine(root, "stand", n + ".json")));
+        if (checks is not null) return checks.Levels.MapsRetry.ToVerdict();
+        error.WriteLine("stand/checks.json не прочитан — нет уровня «не с первой попытки» (maps:retry): "
+            + string.Join("; ", errors.Select(e => $"{e.File} {e.Path} {e.Text}".Trim())));
+        return null;
     }
 
     /// <summary>Один край и размер: каждое зерно 1…seeds — карта генератора и её суд. Честных — и попытки генератора по каждой карте.</summary>
-    static (int Honest, List<int> Attempts) Size(BalanceData b, Generator generate, string region, int cells, int seeds, string where, List<string> misses)
+    static (int Honest, List<int> Attempts) Size(BalanceData b, Generator generate, string region, int cells, int seeds, string where, List<string> misses, List<string> retries)
     {
         int honest = 0;
         var attempts = new List<int>(seeds);
@@ -83,9 +105,20 @@ public static class MapsCommand
             attempts.Add(report.Attempts);
             string? why = map.Size != cells ? $"карта {map.Size}×{map.Size}, а заказан размер {cells}×{cells}" : Judge(map, report, b);
             if (why is not null) misses.Add($"зерно {seed}, {where}: {why}");
-            else honest++;
+            else
+            {
+                honest++;
+                if (report.Attempts > 1) retries.Add($"зерно {seed}, {where}: честна с {report.Attempts}-й попытки; первая: {First(report)}");
+            }
         }
         return (honest, attempts);
+    }
+
+    /// <summary>Что не сошлось в первой попытке — из отчёта генератора («попытка 1 не честна: …»).</summary>
+    static string First(MapReport report)
+    {
+        const string Head = "попытка 1 не честна: ";
+        return report.Repairs.FirstOrDefault(r => r.StartsWith(Head, StringComparison.Ordinal)) is { } r ? r[Head.Length..] : "отчёт генератора не говорит";
     }
 
     /// <summary>Попытки генератора на размере: среднее, худшее и сколько карт вышло не с первой.</summary>

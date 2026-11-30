@@ -111,7 +111,7 @@ public static class RunsTests
         string tables = Layer0.Hash(Repo.ReadBalance);
         Assert.Equal(0, MapsCommand.Run(Repo.Root, ["1"], TextWriter.Null, TextWriter.Null, dir, MapsCommandTests.Recording([])), "maps");
         Assert.Contains("честность карт: прогон ", Runs.Line(Runs.Read(dir, Runs.Maps), tables, Runs.Code()), "maps: шапка разобрана");
-        Assert.Contains($"таблицы и код те же; итог: карт {CoreArgs.Sizes(TestWorld.B).Count}, нечестных 0 — в норме (проба", Runs.Line(Runs.Read(dir, Runs.Maps), tables, Runs.Code()), "maps: итог");
+        Assert.Contains($"таблицы и код те же; итог: карт {CoreArgs.Sizes(TestWorld.B).Count}, нечестных 0, не с первой 0 — в норме (проба", Runs.Line(Runs.Read(dir, Runs.Maps), tables, Runs.Code()), "maps: итог");
         Assert.Equal(0, SpeedCommand.Run(Repo.Root, ["1", "1", "1"], TextWriter.Null, TextWriter.Null, dir,
             (b, cells, maps, days, _) => new SpeedCommand.Sample(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 10)), "speed");
         string speed = Runs.Line(Runs.Read(dir, Runs.Speed), tables, Runs.Code());

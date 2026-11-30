@@ -135,6 +135,13 @@ public static class StandDataLoader
         return (new StandData(assumptions!, targets!, claims!, accepted!, checks!, laws!), checks, errors);
     }
 
+    /// <summary>Только stand/checks.json — для команд, которым нужен уровень, а не весь стенд (maps:retry).</summary>
+    public static (ChecksFile? Checks, List<LoadError> Errors) LoadChecks(Func<string, string> read)
+    {
+        var errors = new List<LoadError>();
+        return (ReadChecks(read, errors), errors);
+    }
+
     static ChecksFile? ReadChecks(Func<string, string> read, List<LoadError> errors)
     {
         var checks = BalanceLoader.ReadFile<ChecksFile>("checks", read, errors);

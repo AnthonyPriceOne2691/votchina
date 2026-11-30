@@ -15,13 +15,20 @@ public static class GlossaryTests
     /// Слой 0 на документе-пробе: шапка словаря живая, а термины и ушедшие слова — только свои, на пустых списках
     /// (проверка 30.11: «стоит» у «куны» в живом словаре ронял два теста).
     /// </summary>
-    static Layer0Result Docs(string[] plan, Action<JsonNode>? glossary = null) => Layer0.Run(Repo.ReadBalance,
+    static Layer0Result Docs(string[] plan, Action<JsonNode>? glossary = null, Action<JsonNode>? checks = null) => Layer0.Run(Repo.ReadBalance,
         n =>
         {
+            if (n == "checks" && checks is not null)
+            {
+                var c = JsonNode.Parse(Stand(n))!;
+                checks(c);
+                return c.ToJsonString();
+            }
             if (n != "glossary") return Stand(n);
             var root = JsonNode.Parse(Stand(n))!;
             root["terms"] = new JsonArray();
             root["obsolete"] = new JsonArray();
+            root["anachronisms"] = new JsonArray();
             glossary?.Invoke(root);
             return root.ToJsonString();
         },
@@ -275,5 +282,51 @@ public static class GlossaryTests
             string form = a.Replace("…", "о", StringComparison.Ordinal);
             Assert.False(Docs([$"- Старина-проба {form}."], Gone("старина-проба")).Findings.Any(f => f.Key.StartsWith("К3:план", StringComparison.Ordinal)), $"«{form}» после слова — отметка «{a}»");
         }
+    }
+
+    static Action<JsonNode> Anachron(string word, string[]? also = null, string[]? ok = null, string level = "не было") => root =>
+    {
+        var o = new JsonObject { ["word"] = word, ["level"] = level, ["why"] = "в эпоху не было — проба", ["ref"] = "проба" };
+        if (also is not null) o["also"] = new JsonArray([.. also.Select(a => (JsonNode?)a)]);
+        if (ok is not null) o["ok_phrases"] = new JsonArray([.. ok.Select(a => (JsonNode?)a)]);
+        root["anachronisms"]!.AsArray().Add(o);
+    };
+
+    [Probe("К5")]
+    [Test("судья 30.11: анахронизм в живом документе — находка К5, уровень из stand/checks.json")]
+    public static void Anachronism_in_a_living_doc_is_a_finding()
+    {
+        foreach (var (level, want) in new[] { ("мимо", Verdict.Miss), ("на грани", Verdict.Edge), ("справочно", Verdict.Info) })
+        {
+            var r = Docs(["- Картошка-проба на огороде."], Anachron("картофель-проба", also: ["картошка-проба"]), c => c["levels"]!["К5"] = level);
+            var f = Get(r, "К5:план.md:1:картофель-проба");
+            Assert.Equal(want, f?.Verdict, $"уровень «{level}» в файле — «{level}» в находке");
+            Assert.Contains("«Картошка-проба»", f!.Title, "в находке — слово, как в документе");
+            Assert.Contains("не было: в эпоху не было — проба", f.Text, "уровень записи и почему");
+        }
+        var info = Docs(["- Картошка-проба на огороде."], Anachron("картофель-проба", also: ["картошка-проба"]), c => c["levels"]!["К5"] = "на грани");
+        Assert.Contains("слов 1, мест 1", info.Findings.First(f => f.Key == "К5").Text, "счёт — в «проверено»");
+    }
+
+    [Test("судья 30.11: анахронизм с отметкой рядом или в законном обороте — не находка, как у ушедших слов")]
+    public static void Anachronism_explained_is_quiet()
+    {
+        var both = All(Anachron("полиция-проба", also: ["полиции-пробы"]), Anachron("томат-проба", ok: ["томат-проба в «ВиМ»"]));
+        var r = Docs(["- Вместо полиции-пробы — сотские.", "- Полиции-пробы нет: порядок держат десятские.", "- Томат-проба в «ВиМ» растёт.", "- Полиция-проба пришла.", "- Томат-проба растёт."], both,
+            c => c["levels"]!["К5"] = "мимо");
+        Assert.Equal("К5:план.md:4:полиция-проба, К5:план.md:5:томат-проба", string.Join(", ", r.Findings.Where(f => f.Check == "К5" && f.Key != "К5").Select(f => f.Key)),
+            "«вместо» перед и «нет» после — законно; оборот без отметки — законно только на своём месте; просто слово — находка");
+    }
+
+    [Test("судья 30.11: запись анахронизма без слова или не объект — К0, а не тихий выход")]
+    public static void Unreadable_anachronism_is_K0()
+    {
+        var r = Docs([], root =>
+        {
+            root["anachronisms"]!.AsArray().Add(new JsonObject { ["level"] = "не было" });
+            root["anachronisms"]!.AsArray().Add(3);
+        }, c => c["levels"]!["К5"] = "мимо");
+        Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:anachronisms:1")?.Verdict, "без word");
+        Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:anachronisms:2")?.Verdict, "не объект");
     }
 }
