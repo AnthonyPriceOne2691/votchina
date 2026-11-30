@@ -131,7 +131,8 @@ public partial class LupaInterior : Node3D
     {
         var who = man.Instantiate<Node3D>();
         var player = who.FindChildren("*", "AnimationPlayer", true, false).OfType<AnimationPlayer>().FirstOrDefault();
-        string clip = player?.GetAnimationList().FirstOrDefault(a => a.Contains(pose, StringComparison.OrdinalIgnoreCase)) ?? "";
+        // клипы поз дома — anm_<поза>_<место> (Godot снимает «-loop» и ставит клип по кругу)
+        string clip = player?.GetAnimationList().FirstOrDefault(a => a.StartsWith($"anm_{pose}_", StringComparison.Ordinal)) ?? "";
         if (player is null || clip.Length == 0)
         {
             who.Free();
