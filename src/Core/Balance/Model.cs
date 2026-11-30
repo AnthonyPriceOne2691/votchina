@@ -371,12 +371,16 @@ public sealed class ConstructionSection : Section
     public required P DemolishReturn { get; init; }
     /// <summary>«У леса»: деревьев в радиусе работы постройки не меньше (заявка «край и карта», 29.11).</summary>
     public required P ForestPlaceTrees { get; init; }
-    /// <summary>14.5 Точка входа — столько метров перед серединой передней стороны.</summary>
+    /// <summary>14.5 Точка входа — столько метров перед дверью (серединой передней стороны, если дверь не сдвинута, — <see cref="Building.DoorOffset"/>).</summary>
     public required P DoorAhead { get; init; }
     /// <summary>14.5 Клетку входа заняла сама постройка — точку ещё на столько метров дальше.</summary>
     public required P DoorStep { get; init; }
-    /// <summary>14.9 От стены до стены и до края карты не меньше, метров.</summary>
-    public required P Gap { get; init; }
+    /// <summary>14.9 Прежний зазор: от стены до стены и до края карты не меньше, метров, — полоса gap / 2 со всех сторон. Не нужен, если есть <see cref="SideMargin"/>.</summary>
+    public P? Gap { get; init; }
+    /// <summary>14.9 Полоса перед дверью, метров; нет — как с боков (заявка «сдвиг двери», 30.11).</summary>
+    public P? FrontMargin { get; init; }
+    /// <summary>14.9 Полоса с боков и сзади, метров; нет — половина <see cref="Gap"/>. Нет ни её, ни gap — ошибка загрузки.</summary>
+    public P? SideMargin { get; init; }
     /// <summary>14.9 Перепад высот по занятым клеткам не больше, метров.</summary>
     public required P SlopeMax { get; init; }
 }
@@ -398,6 +402,8 @@ public sealed class Building
     public Dictionary<string, Fx> Upkeep { get; init; } = new();
     /// <summary>Ведёт клинья (farming.json) и даёт зерно.</summary>
     public bool Field { get; init; }
+    /// <summary>14.5 Дверь сдвинута от середины передней стены, м, в целых сантиметрах: плюс — вправо, если смотреть на дверь снаружи (при 0° — на восток); нет — посередине.</summary>
+    public Fx? DoorOffset { get; init; }
     /// <summary>Где ставится: одно из <see cref="KnownPlaces"/>; нет — где угодно.</summary>
     public string? Place { get; init; }
     /// <summary>«У воды»: хоть одна клетка постройки граничит с водой, где есть рыба.</summary>
