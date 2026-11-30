@@ -44,7 +44,7 @@ public partial class LupaInterior : Node3D
     public void Build(string glbPath, JsonNode? info)
     {
         if (ResourceLoader.Exists(glbPath))
-            AddChild(GD.Load<PackedScene>(glbPath).Instantiate());
+            AddChild(Res.Load<PackedScene>(glbPath).Instantiate());
         foreach (var mi in FindChildren("*", "MeshInstance3D", true, false).OfType<MeshInstance3D>())
         {
             cut.Add(mi);
@@ -110,7 +110,7 @@ public partial class LupaInterior : Node3D
         people.Clear();
         if (!ResourceLoader.Exists(ManPath))
             return;
-        var man = GD.Load<PackedScene>(ManPath);
+        var man = Res.Load<PackedScene>(ManPath);
         foreach (string spot in night ? NightPeople : DayPeople)
         {
             var node = FindChild(spot, true, false) as Node3D;

@@ -84,7 +84,7 @@ public partial class LupaCut : Node3D
         wallTop = p?["height"] is { } h ? (float)h.GetValue<double>() : Box.Size.Y * 0.45f;
         if (p?["door_courses"] is { } dc && p["courses"] is { } cs)
             doorHeight = (float)dc.GetValue<double>() * wallTop / (float)cs.GetValue<double>();
-        woodLupa = ResourceLoader.Exists(WoodLupaPath) ? GD.Load<Material>(WoodLupaPath) : null;
+        woodLupa = ResourceLoader.Exists(WoodLupaPath) ? Res.Load<Material>(WoodLupaPath) : null;
     }
 
     /// <summary>Дверь (середина, ширина) и куски двери и окошка (по UV2.x) — из json стадий.</summary>
@@ -158,10 +158,10 @@ public partial class LupaCut : Node3D
 
     static bool Uses(MeshInstance3D mi, string path)
     {
-        if (mi.Mesh is null)
+        if (Res.Keep(mi.Mesh) is not { } mesh)
             return false;
-        for (int i = 0; i < mi.Mesh.GetSurfaceCount(); i++)
-            if (mi.Mesh.SurfaceGetMaterial(i)?.ResourcePath == path || mi.GetSurfaceOverrideMaterial(i)?.ResourcePath == path)
+        for (int i = 0; i < mesh.GetSurfaceCount(); i++)   // обёртки — живыми (Res): гонка финализатора
+            if (Res.Keep(mesh.SurfaceGetMaterial(i))?.ResourcePath == path || Res.Keep(mi.GetSurfaceOverrideMaterial(i))?.ResourcePath == path)
                 return true;
         return false;
     }
@@ -227,7 +227,7 @@ public partial class LupaCut : Node3D
         card = new MeshInstance3D
         {
             Mesh = new QuadMesh { Size = new Vector2(doorWidth + 0.12f, doorHeight) },
-            MaterialOverride = GD.Load<Material>(GlowCardPath),
+            MaterialOverride = Res.Load<Material>(GlowCardPath),
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Position = doorCenter + new Vector3(0f, doorHeight * 0.5f, -0.3f),
         };

@@ -301,7 +301,7 @@ public sealed class RoofBody
         var pieces = new Dictionary<int, (List<Vector3> Points, List<Vector3> Tris)>();
         foreach (var mi in model.FindChildren("*", "MeshInstance3D", true, false).OfType<MeshInstance3D>())
         {
-            if (mi.Mesh is not { } mesh)
+            if (Res.Keep(mi.Mesh) is not { } mesh)   // обёртку сетки — живой (Res): гонка финализатора
                 continue;
             var place = Rel(model, mi);
             for (int s = 0; s < mesh.GetSurfaceCount(); s++)
