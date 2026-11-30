@@ -35,6 +35,7 @@
   .shot .close { position: absolute; right: 8px; bottom: 6px; background: rgba(43, 30, 20, 0.7); color: var(--end);
                  font-size: 13px; border-radius: 5px; padding: 1px 7px; text-decoration: none; }
   .src { font-size: 14px; color: var(--muted); }
+  .facts { font-size: 13px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
   .src b { color: var(--ink); font-weight: 600; }
   .choose { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 12px; }
   .choose label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; padding: 4px 10px;
@@ -74,6 +75,8 @@
 (function () {
   "use strict";
   var DATA = window.BUILDINGS || { items: [] };
+  var READY = window.BUILDING_VARIANTS || {};
+  DATA.items.forEach(function (b) { if (!b.sample && READY[b.id]) b.variants = READY[b.id]; });
   var KEY = "votchina-buildings-choice-v1";
   var state = {};
   try { state = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { state = {}; }
@@ -113,7 +116,9 @@
         col.appendChild(shot(v, i + 1));
         var src = el("div", "src"); if (v.title) { src.appendChild(el("b", null, v.title + ". ")); }
         src.appendChild(document.createTextNode(v.src || "источник — будет"));
-        col.appendChild(src); grid.appendChild(col);
+        col.appendChild(src);
+        if (v.facts) col.appendChild(el("div", "facts", v.facts));
+        grid.appendChild(col);
       });
       card.appendChild(grid);
       var row = el("div", "choose");
