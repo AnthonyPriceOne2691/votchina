@@ -63,13 +63,13 @@ public static class SaveTests
     public static void Save_load_gives_the_same_hash_and_the_same_future()
     {
         var a = TestWorld.New();
-        CommandScript.Run(a, "build house 10 10\ncheat give log 5\nwait 3h\nbuild fishery 6 2\nwait 1d");
+        CommandScript.Run(a, "build house 3300 3300\ncheat give log 5\nwait 3h\nbuild fishery 2100 900 15\nwait 1d");
         string json = a.Save();
         var b = Game.Load(TestWorld.B, json);
         Assert.Equal(a.Hash(), b.Hash(), "сохранил и загрузил — тот же хэш");
         Assert.Equal(json, b.Save(), "и тот же файл, вместе с учётом для книги");
         foreach (var g in new[] { a, b })
-            CommandScript.Run(g, "build house 14 24\nwait 7h\ncheat take bread 2\nwait 2d");
+            CommandScript.Run(g, "build house 4500 7500 200\nwait 7h\ncheat take bread 2\nwait 2d");
         Assert.Equal(a.Hash(), b.Hash(), "и дальше идёт так же (закон 5)");
     }
 
@@ -79,7 +79,10 @@ public static class SaveTests
     {
         var root = JsonNode.Parse(TestWorld.New().Save())!;
         root["state"]!["settlements"]![0]!["kuna"] = 500;
-        var e = Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), "казну поправили руками");
+        Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), "казну поправили руками — ловит сверка учёта");
+        root = JsonNode.Parse(TestWorld.New().Save())!;
+        root["state"]!["residents"]![0]!["role"] = "carrier";
+        var e = Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), "строителя сделали носильщиком");
         Assert.Contains("хэш", e.Message);
         root = JsonNode.Parse(TestWorld.New().Save())!;
         root["state"]!["events"] = new JsonArray();

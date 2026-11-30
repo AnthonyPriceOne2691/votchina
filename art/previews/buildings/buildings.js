@@ -21,10 +21,12 @@ window.BUILDINGS = {
     { id: "healer", name: "изба лечца", what: "лечит, собирает травы", size: "2×2 клетки, 6×6 м" }
   ]
 };
-// Три варианта на постройку: картинки по имени, пока без источника.
+// Три варианта на постройку. Готовые — в data/<id>.js (пишет art/blender/buildings.py: название, источник,
+// размеры, картинки); страница подхватывает их сама. Нет файла — три пустых места «превью ещё нет».
 window.BUILDINGS.items.forEach(function (b) {
   if (b.sample || b.variants) return;
   b.variants = [1, 2, 3].map(function (i) {
     return { img: b.id + "_v" + i + ".png", close: b.id + "_v" + i + "_close.png", title: "", src: "" };
   });
+  document.write('<script src="data/' + b.id + '.js"><\/script>');
 });

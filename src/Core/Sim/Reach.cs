@@ -3,20 +3,21 @@ using Votchina.Core.Maps;
 namespace Votchina.Core.Sim;
 
 /// <summary>
-/// Достижимость по суше: заливка от клетки по клеткам, где можно пройти (не вода, не болото — <see cref="MapData.Walkable"/>)
-/// и где нет постройки; деревья не мешают (лес замедляет, а не запирает). Четыре соседа, очередь по порядку —
-/// одна карта и одни постройки дают один результат.
+/// Достижимость по суше: заливка от клетки по клеткам, где можно пройти (не вода, не болото — <see cref="MapData.Walkable"/>;
+/// на зимней карте и лёд — механика 13.7, 14.5) и где нет постройки; деревья не мешают (лес замедляет, а не запирает).
+/// Четыре соседа, очередь по порядку — одна карта и одни постройки дают один результат.
 /// </summary>
 internal static class Reach
 {
-    /// <summary>Какие клетки достижимы от start; extra — постройка, которую только собираются заложить.</summary>
-    public static bool[] From(MapData map, List<MapBuilding> buildings, (int X, int Y) start, (int X, int Y, int W, int H)? extra = null)
+    /// <summary>
+    /// Какие клетки достижимы от start; extra — занятые клетки постройки, которую только собираются заложить;
+    /// ice — лёд проходим (зимняя карта).
+    /// </summary>
+    public static bool[] From(MapData map, List<MapBuilding> buildings, (int X, int Y) start, int[]? extra = null, bool ice = false)
     {
-        var blocked = new bool[map.Cells];
-        foreach (var b in buildings) Mark(map, blocked, b.X, b.Y, b.W, b.H);
-        if (extra is { } e) Mark(map, blocked, e.X, e.Y, e.W, e.H);
+        var blocked = Blocked(map, buildings, extra);
         var seen = new bool[map.Cells];
-        if (!Open(map, blocked, start.X, start.Y)) return seen;
+        if (!Open(map, blocked, start.X, start.Y, ice)) return seen;
         var queue = new int[map.Cells];
         int head = 0, tail = 0;
         seen[map.Index(start.X, start.Y)] = true;
@@ -24,31 +25,40 @@ internal static class Reach
         while (head < tail)
         {
             int i = queue[head++], x = i % map.Size, y = i / map.Size;
-            Visit(map, blocked, seen, queue, ref tail, x + 1, y);
-            Visit(map, blocked, seen, queue, ref tail, x - 1, y);
-            Visit(map, blocked, seen, queue, ref tail, x, y + 1);
-            Visit(map, blocked, seen, queue, ref tail, x, y - 1);
+            Visit(map, blocked, seen, queue, ref tail, x + 1, y, ice);
+            Visit(map, blocked, seen, queue, ref tail, x - 1, y, ice);
+            Visit(map, blocked, seen, queue, ref tail, x, y + 1, ice);
+            Visit(map, blocked, seen, queue, ref tail, x, y - 1, ice);
         }
         return seen;
     }
 
     public static bool Has(MapData map, bool[] seen, (int X, int Y) c) => map.In(c.X, c.Y) && seen[map.Index(c.X, c.Y)];
 
-    static void Visit(MapData map, bool[] blocked, bool[] seen, int[] queue, ref int tail, int x, int y)
+    /// <summary>Клетки под постройками и под закладкой extra.</summary>
+    public static bool[] Blocked(MapData map, List<MapBuilding> buildings, int[]? extra)
     {
-        if (!Open(map, blocked, x, y)) return;
+        var blocked = new bool[map.Cells];
+        foreach (var b in buildings)
+            foreach (int i in b.Cells) blocked[i] = true;
+        if (extra is not null)
+            foreach (int i in extra) blocked[i] = true;
+        return blocked;
+    }
+
+    /// <summary>По клетке можно пройти: суша без болота, а при ice — и лёд (вода зимней карты).</summary>
+    public static bool Passable(MapData map, int x, int y, bool ice) =>
+        map.In(x, y) && (map.Walkable(x, y) || (ice && map.LandAt(x, y) == Land.Water));
+
+    static void Visit(MapData map, bool[] blocked, bool[] seen, int[] queue, ref int tail, int x, int y, bool ice)
+    {
+        if (!Open(map, blocked, x, y, ice)) return;
         int i = map.Index(x, y);
         if (seen[i]) return;
         seen[i] = true;
         queue[tail++] = i;
     }
 
-    static bool Open(MapData map, bool[] blocked, int x, int y) => map.In(x, y) && map.Walkable(x, y) && !blocked[map.Index(x, y)];
+    static bool Open(MapData map, bool[] blocked, int x, int y, bool ice) => Passable(map, x, y, ice) && !blocked[map.Index(x, y)];
 
-    static void Mark(MapData map, bool[] blocked, int x0, int y0, int w, int h)
-    {
-        for (int y = y0; y < y0 + h; y++)
-            for (int x = x0; x < x0 + w; x++)
-                if (map.In(x, y)) blocked[map.Index(x, y)] = true;
-    }
 }

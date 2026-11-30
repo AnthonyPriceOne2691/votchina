@@ -81,8 +81,18 @@ internal static partial class SaveIO
         catch (JsonException e) { throw new SaveException($"сохранение испорчено: {BalanceLoader.Translate(e.Message)} (путь {e.Path})"); }
         if (file.Head.Tables != b.Fingerprint && !otherTables)
             throw new SaveException($"сохранение сделано на других таблицах баланса ({file.Head.Tables}, сейчас {b.Fingerprint})");
-        var g = FromDto(b, file.State);
-        StatsFromDto(g, file.Stats);
+        Game g;
+        try
+        {
+            g = FromDto(b, file.State);
+            StatsFromDto(g, file.Stats);
+        }
+        catch (Exception e) when (e is ArgumentException or KeyNotFoundException or IndexOutOfRangeException or OverflowException
+                                      or InvalidOperationException or FormatException)
+        {
+            // порча файла — отказ с текстом, а не падение кода (проверка ядра 30.11)
+            throw new SaveException($"сохранение испорчено: {e.Message}");
+        }
         string hash = Hash(g);
         if (hash != file.Head.Hash)
             throw new SaveException($"после загрузки хэш {hash}, а в шапке {file.Head.Hash}: сохранение испорчено или схема разошлась");
@@ -116,7 +126,7 @@ internal static partial class SaveIO
         Settlements = [.. g.W.Settlements.Select(s => new SettlementDto { Id = s.Id, Kuna = s.Kuna })],
         Buildings = [.. g.W.Buildings.Select(x => new BuildingDto
         {
-            Id = x.Id, Settlement = x.Settlement, Type = x.Type, X = x.X, Y = x.Y, W = x.W, H = x.H, Rot = x.Rot, Built = x.Built,
+            Id = x.Id, Settlement = x.Settlement, Type = x.Type, Cx = x.Cx, Cy = x.Cy, Angle = x.Angle, Built = x.Built,
             Stock = x.Stock is { } inv ? StockToDto(g, inv) : null,
         })],
         Residents = [.. g.W.Residents.Select(r => new ResidentDto
@@ -216,15 +226,62 @@ internal static partial class SaveIO
         foreach (var x in list) into[RowOf(g, x.Good), (int)x.Why] = x.Amount.Raw;
     }
 
+    /// <summary>
+    /// Учёт для книги в хэш не входит, поэтому сверяется здесь: закон 1 на начало загрузки — начало часа плюс движения часа
+    /// равно запасу, по каждому товару и по кунам; причина и знак движения сходятся. Иначе — порча файла.
+    /// </summary>
     static void StatsFromDto(Game g, StatsDto s)
     {
+        var seen = new HashSet<int>();
         foreach (var f in s.Settlements)
         {
+            if (f.Settlement < 1 || f.Settlement > g.W.Settlements.Count)
+                throw new SaveException($"учёт поселения {f.Settlement}: такого поселения нет");
+            if (!seen.Add(f.Settlement)) throw new SaveException($"учёт поселения {f.Settlement} записан дважды");
             var flows = g.Settlement(f.Settlement).Flows;
             foreach (var (name, v) in f.HourStart) flows.HourStart[RowOf(g, name)] = v.Raw;
             FlowsFromDto(g, f.Hour, flows.Hour);
             FlowsFromDto(g, f.Day, flows.Day);
             FlowsFromDto(g, f.Yesterday, flows.Yesterday);
+            CheckHour(g, g.Settlement(f.Settlement));
         }
+        if (seen.Count != g.W.Settlements.Count) throw new SaveException("учёт есть не у всех поселений");
+    }
+
+    static void CheckHour(Game g, Settlement st)
+    {
+        var f = st.Flows;
+        CheckSigns(g, st, f.Day, "за сутки");
+        CheckSigns(g, st, f.Yesterday, "за вчера");
+        for (int row = 0; row <= f.Goods; row++)
+        {
+            long net = 0;
+            for (int w = 1; w <= Whys.Count; w++)
+            {
+                long v = f.Hour[row, w];
+                if (!SignFits(w, v))
+                    throw new SaveException($"учёт поселения {st.Id}, {RowName(g, row)}: «{((Why)w).Ru()}» с обратным знаком");
+                net = checked(net + v);
+            }
+            long now = row < f.Goods ? Ledger.Total(g, st.Id, row) : st.Kuna.Raw;
+            if (checked(f.HourStart[row] + net) != now)
+                throw new SaveException($"учёт поселения {st.Id}, {RowName(g, row)}: начало часа {new Fx(f.HourStart[row])} и движения {new Fx(net)} не дают запас {new Fx(now)}");
+        }
+    }
+
+    /// <summary>Движение с причиной знака sign (приход +, расход −) не бывает с обратным знаком; у причин без знака — любое.</summary>
+    static bool SignFits(int why, long v)
+    {
+        int sign = ((Why)why).Sign();
+        return v == 0 || sign == 0 || Math.Sign(v) == sign;
+    }
+
+    /// <summary>Знаки в таблицах за сутки и за вчера — по тому же правилу, что за час: учёт для показа тоже не врёт.</summary>
+    static void CheckSigns(Game g, Settlement st, long[,] table, string when)
+    {
+        for (int row = 0; row < table.GetLength(0); row++)
+            for (int w = 1; w <= Whys.Count; w++)
+                if (!SignFits(w, table[row, w]))
+                    throw new SaveException($"учёт поселения {st.Id} {when}, {RowName(g, row)}: «{((Why)w).Ru()}» с обратным знаком");
     }
 }

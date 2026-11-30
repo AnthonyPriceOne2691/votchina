@@ -15,7 +15,7 @@ public static class Thresholds
     public static readonly string[] Files =
     [
         "stand/targets.json", "stand/claims.json", "stand/assumptions.json", "stand/accepted.json", "stand/checks.json",
-        "stand/code_form.json", "CodeMetricsConfig.txt", ".editorconfig",
+        "stand/code_form.json", "stand/laws.json", "CodeMetricsConfig.txt", ".editorconfig",
     ];
 
     const string LockPath = "stand/judge/thresholds.lock.json";

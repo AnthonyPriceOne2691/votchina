@@ -18,7 +18,7 @@ uniform float specular_val : hint_range(0.0, 1.0) = 0.27;
 uniform float normal_depth : hint_range(0.0, 2.0) = 1.0;
 uniform float anisotropy_val : hint_range(-1.0, 1.0) = -0.5;  // минус — блик поперёк волокна, как у дерева; плюс — нитка вдоль бревна
 uniform float drop_m = 0.6;
-uniform float stakes_until = 59.0;  // последний кусок брёвен (json стадий: stakes_until), как забор в «ВиМ»
+instance uniform float stakes_until = 59.0;  // последний кусок брёвен — у каждой постройки свой (json стадий: stakes_until; изба 59, амбар 113), как забор в «ВиМ»
 instance uniform float pieces_open = 100000.0;
 
 varying flat float v_piece;

@@ -14,12 +14,13 @@ namespace Votchina.Core.Sim;
 public static class SaveFormat
 {
     /// <summary>Номер формата сейчас.</summary>
-    public const int Number = 1;
+    public const int Number = 2;
 
     /// <summary>История: номер → отпечаток схемы. Новая схема — новый номер и строка в конец.</summary>
     public static readonly ImmutableArray<(int Number, string Fingerprint)> History =
     [
         (1, "3024276aed01e762"),
+        (2, "d7e37c4e6ad00be1"),
     ];
 
     /// <summary>Отпечаток схемы сохранения: имена и типы полей всех записей файла и номера видов в слоях карты.</summary>
@@ -170,11 +171,10 @@ public sealed class BuildingDto
     public required int Id { get; init; }
     public required int Settlement { get; init; }
     public required string Type { get; init; }
-    public required int X { get; init; }
-    public required int Y { get; init; }
-    public required int W { get; init; }
-    public required int H { get; init; }
-    public required int Rot { get; init; }
+    /// <summary>Середина в сантиметрах от угла карты и угол в градусах (механика 14.5); клетки и вход считаются при загрузке.</summary>
+    public required int Cx { get; init; }
+    public required int Cy { get; init; }
+    public required int Angle { get; init; }
     public required bool Built { get; init; }
     /// <summary>Запас по ключам товаров (не по номерам: новая строка в goods.json не сдвигает сохранения); null — запаса нет.</summary>
     public required Dictionary<string, Fx>? Stock { get; init; }
