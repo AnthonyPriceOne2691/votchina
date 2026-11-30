@@ -36,6 +36,8 @@ public static class CommandText
     {
         string[] w = line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (w.Length == 0) throw new FormatException("пустая команда");
+        if (w[0] == "wait" || w[0].StartsWith('@'))
+            throw new FormatException($"«{w[0]}» — строка файла команд (wait <число>[h|d], @<тик> <команда>), а не команда игры: игре время не задают");
         return (w[0], w.Length) switch
         {
             ("build", 4) => new Command.Build(w[1], Int(w[2]), Int(w[3])),
@@ -43,7 +45,7 @@ public static class CommandText
             ("cancel", 2) => new Command.Cancel(Int(w[1])),
             ("cheat", 4) when w[1] == "give" => new Command.CheatGive(w[2], Amount(w[3])),
             ("cheat", 4) when w[1] == "take" => new Command.CheatTake(w[2], Amount(w[3])),
-            _ => throw new FormatException($"не понимаю команду «{line.Trim()}»: build <постройка> <x см> <y см> [угол 0–359] · cancel <номер> · cheat give|take <товар> <сколько>"),
+            _ => throw new FormatException($"не понимаю команду «{line.Trim()}»: build <постройка> <x см> <y см> [угол 0–359] · cancel <номер> · cheat give|take <товар> <сколько>; wait и @ — только в файле команд"),
         };
     }
 
@@ -129,11 +131,15 @@ public sealed partial class Game
         return Outcome.Done($"стройка №{c.Id} снята", bl.Id);
     }
 
+    /// <summary>Чит берёт не больше стольких единиц за раз: дальше учёт в тысячных переполнился бы (проверка ядра 30.11).</summary>
+    const long CheatMax = 1_000_000;
+
     Outcome Cheat(int settlement, string goodId, Fx amount, bool give)
     {
         int good = Good(goodId);
         if (good < 0) return Outcome.No("unknown_good", $"нет такого товара «{goodId}»");
         if (amount.Raw <= 0) return Outcome.No("bad_amount", "сколько — больше нуля");
+        if (amount > Fx.Of(CheatMax)) return Outcome.No("too_much", $"чит — не больше {Ru.Num(CheatMax)} за раз");
         var store = W.Buildings.Find(x => x.Settlement == settlement && x.Built && x.Stock is not null);
         if (store is null) return Outcome.No("no_store", "нет амбара");
         string name = B.Goods.Goods[good].Name;

@@ -79,7 +79,10 @@ public static class SaveTests
     {
         var root = JsonNode.Parse(TestWorld.New().Save())!;
         root["state"]!["settlements"]![0]!["kuna"] = 500;
-        var e = Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), "казну поправили руками");
+        Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), "казну поправили руками — ловит сверка учёта");
+        root = JsonNode.Parse(TestWorld.New().Save())!;
+        root["state"]!["residents"]![0]!["role"] = "carrier";
+        var e = Assert.Throws<SaveException>(() => Game.Load(TestWorld.B, root.ToJsonString()), "строителя сделали носильщиком");
         Assert.Contains("хэш", e.Message);
         root = JsonNode.Parse(TestWorld.New().Save())!;
         root["state"]!["events"] = new JsonArray();

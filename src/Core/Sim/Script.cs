@@ -37,6 +37,8 @@ public static class CommandScript
                 if (sp < 0 || !long.TryParse(line[1..sp], NumberStyles.None, CultureInfo.InvariantCulture, out long at))
                     throw new FormatException($"строка {i + 1}: после «@» — номер тика и команда");
                 if (at < g.W.Tick) throw new FormatException($"строка {i + 1}: тик {at} уже прошёл (сейчас {g.W.Tick}) — время назад не идёт");
+                if (at - g.W.Tick > MaxWaitDays * g.Clock.DayTicks)
+                    throw new FormatException($"строка {i + 1}: «@» — не дальше {MaxWaitDays} суток вперёд, а тик {at} — через {(at - g.W.Tick) / g.Clock.DayTicks} суток");
                 g.RunTo(at);
                 line = line[(sp + 1)..].Trim();
             }
@@ -45,6 +47,9 @@ public static class CommandScript
         return new ScriptResult(lines, g.W.Tick, g.Hash());
     }
 
+    /// <summary>Не больше стольких суток за один wait или «@»: иначе файл команд мог бы повесить прогон (проверки ядра и стенда 30.11).</summary>
+    const long MaxWaitDays = 1000;
+
     static long WaitTicks(Game g, string s, int line)
     {
         long mult = 1;
@@ -52,6 +57,8 @@ public static class CommandScript
         else if (s.EndsWith('d')) { mult = g.Clock.DayTicks; s = s[..^1]; }
         if (!long.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out long n))
             throw new FormatException($"строка {line}: wait <число>[h|d], а не «{s}»");
-        return checked(n * mult);
+        long max = MaxWaitDays * g.Clock.DayTicks;
+        if (n > max / mult) throw new FormatException($"строка {line}: wait — не больше {MaxWaitDays} суток за раз");
+        return n * mult;
     }
 }

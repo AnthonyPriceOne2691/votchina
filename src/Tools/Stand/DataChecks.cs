@@ -6,7 +6,13 @@ namespace Votchina.Tools.Stand;
 /// <summary>Слой 0, семейство А: порядок в данных — ссылки, единицы, диапазоны, этапы, пометки.</summary>
 public static class DataChecks
 {
-    public static readonly string[] Effects = ["хранение", "жильё", "лечение", "болезни", "условия", "праздник", "торг", "цель", "призыв"];
+    /// <summary>
+    /// Слова действий построек. Ядро ищет по «хранение» амбар, по «жильё» — избы (Start.cs): у построек без товара свои слова.
+    /// Заявка геймдизайнера 30.11: ладьи — пристань; порядок — сторожевая изба, поруб; тушение — колодец; оборона — тын,
+    /// ворота, вежа; снаряжение — оружейная клеть; дружина — гридница.
+    /// </summary>
+    public static readonly string[] Effects =
+        ["хранение", "жильё", "лечение", "болезни", "условия", "праздник", "торг", "цель", "призыв", "ладьи", "порядок", "тушение", "оборона", "снаряжение", "дружина"];
     public static readonly string[] Pers = ["работник", "постройка"];
     public static readonly string[] GoodKinds = ["еда", "сырьё", "материал", "топливо", "товар", "скот", "снаряжение"];
     public static readonly string[] RoleKinds = ["строитель", "носильщик", "мастер", "воин"];
@@ -38,7 +44,7 @@ public static class DataChecks
         void Dupes(IEnumerable<string> ids, string what)
         {
             foreach (var g in ids.GroupBy(x => x).Where(g => g.Count() > 1))
-                f.Add(Miss("А2", $"А2:dup:{what}:{g.Key}", "0а", $"повтор {what}: {g.Key}", $"id «{g.Key}» встречается {g.Count()} раза"));
+                f.Add(Miss("А2", $"А2:dup:{what}:{g.Key}", "0а", $"повтор {what}: {g.Key}", $"id «{g.Key}» встречается {RuWords.Count(g.Count(), "раз", "раза", "раз")}"));
         }
         Dupes(b.AllGoods.Select(g => g.Id), "товара");
         Dupes(b.AllRoles.Select(r => r.Id), "роли");
