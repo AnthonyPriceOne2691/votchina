@@ -54,8 +54,11 @@ HAND_MM = 5.0
 PROP_PEN_MAX_MM = 15.0
 OFF_PATH_X = 0.15         # стопа сошла с тропы: вся подошва дальше этого от оси тропы, в сторону обочины
 LEGS_GAP_MM = 10.0        # голени и стопы левой и правой не ближе этого (вершина к вершине)
-PASSER_X = (0.10, 0.15, 0.20)   # встречный в сценке: от оси тропы в сторону от уступающего, м (зазор — для сведения)
+PASSER_X = (0.10, 0.15, 0.20, 0.25, 0.30)   # встречный: от оси тропы в сторону от уступающего, м; 0,20 — проверка passer
 PASSER_GAP_MM = 25.0      # совет игре: встречному держаться там, где зазор тел не меньше этого
+# проверка passer (с 30.11, §16): встречный идёт в passer_x клипа от оси (налегке 0,20 м, мимо мешка 0,30 м — договор
+# с ядром и окном, в JSON клипа passer.x_m); тело и ноша уступающего не ближе PASSER_GAP_MM к его телу.
+# Мешок за спиной задевал голову и плечо встречного (разбор кадров ведущего 30.11), а в зазор не входил
 TURN_PASS, HEAD_PASS = 30.0, 10.0
 
 
@@ -187,6 +190,8 @@ def probe(clips):
             ps.hips_pos = ps.hips_pos - Vector((0, 0.02, 0))
         if 1.75 < t < 1.85:                                       # человек висит на 2 см над землёй: опоры нет
             ps.hips_pos = ps.hips_pos + Vector((0, 0.02, 0))
+        if 1.12 < t < 1.32:                                       # в миг встречи корпус на 0,3 м к встречному: задевает
+            ps.hips_pos = ps.hips_pos + Vector((C["side"] * 0.3, 0, 0))
     P = clips["anm_meet_yield_l"]["poses"]
     P[len(P) // 2].G["LeftLowerArm"] = P[len(P) // 2].G["LeftLowerArm"] @ G.Ry(120.0)   # переворот кости
     last = copy_pose(P[-1])                                       # шов: последний кадр мимо ходьбы на 1 см
@@ -342,14 +347,19 @@ def check_glb(path, clips):
                 _, pz = C["plan"].passer(t)
                 pv = pv * np.array([-1.0, 1.0, -1.0]) + np.array([0.0, 0.0, pz])
                 near = (allp + off)[::3]
+                if load:                              # ноша — тоже: мешок за спиной задевал встречного (кадры 30.11)
+                    near = np.concatenate([near, R.skinned_positions(gl, ni["prop_" + load], W)[0] + off])
                 near = near[np.abs(near[:, 2] - pz) < 0.7]          # дальше 0,7 м вдоль тропы — не встреча
                 if len(near):
                     pbvh = BVHTree.FromPolygons([tuple(p) for p in pv], tri_body)
                     for x in PASSER_X:                 # встречный на x от оси тропы, в сторону от уступающего
                         for p in near - np.array([C["side"] * x, 0.0, 0.0]):
                             hit = pbvh.find_nearest(Vector(p), 0.5)
-                            if hit[0] is not None and hit[3] < gap_pass[x][0]:
-                                gap_pass[x] = (hit[3], t)
+                            if hit[0] is None:
+                                continue
+                            d = -hit[3] if hit[3] < 0.15 and inside_mesh(pbvh, p) else hit[3]   # минус — внутри тела
+                            if d < gap_pass[x][0]:
+                                gap_pass[x] = (d, t)
             if load:
                 pn = ni["prop_" + load]
                 pp = R.skinned_positions(gl, pn, W)[0]
@@ -424,7 +434,8 @@ def check_glb(path, clips):
                      seam_against="%s в %.3f и %.3f с" % (C["ref"], ta, tb),
                      passer_gap_min_mm={"%.2f" % x: [round(1000 * v[0], 1), round(v[1], 3)] for x, v in gap_pass.items()})
             ok.update(walk_seam=max(s0[0], s1[0]) <= SEAM_MM and max(s0[1], s1[1]) <= SEAM_DEG,
-                      lateral=LATERAL_M[0] <= lat <= LATERAL_M[1], lost_time=abs(lost - LOST_S) <= LOST_TOL)
+                      lateral=LATERAL_M[0] <= lat <= LATERAL_M[1], lost_time=abs(lost - LOST_S) <= LOST_TOL,
+                      passer=gap_pass[C["plan"].spec["passer_x"]][0] * 1000 >= PASSER_GAP_MM)
         else:                                        # проход плечом: ноги и таз — ровно ходьба, петля без шва
             legs = (0.0, 0.0)
             for W, t in zip(Wf, times):
@@ -444,6 +455,20 @@ def check_glb(path, clips):
         r["verdict"] = "в норме" if all(ok.values()) else "мимо"
         out[name] = r
     return out
+
+
+def inside_mesh(bvh, p):
+    """Точка внутри замкнутой сетки: луч почти вверх пересекает её нечётное число раз. Нормаль ближайшей грани
+    знак не даёт: у края силуэта она поперёк, и точка в 0,5 м снаружи выходила «внутри»."""
+    d = Vector((0.013, 1.0, 0.007)).normalized()
+    o, n = Vector(p), 0
+    for _ in range(24):
+        hit = bvh.ray_cast(o, d, 5.0)
+        if hit[0] is None:
+            break
+        n += 1
+        o = hit[0] + d * 1e-5
+    return n % 2 == 1
 
 
 def passer_offset(r):
