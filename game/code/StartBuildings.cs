@@ -5,7 +5,7 @@ using Party = Votchina.Core.Sim.Game;
 namespace Votchina.Game;
 
 /// <summary>Постройка старта на сцене: тип из buildings.json, середина на земле, модель (пусто — модели нет), источники дыма.</summary>
-public sealed record Placed(string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke, Node3D? Node, LupaCut? Lupa);
+public sealed record Placed(string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke, Node3D? Node, LupaCut? Lupa, int StakeMeshes = 0);
 
 /// <summary>
 /// Постройки старта из ядра — моделями техарта (механика 14.5). Начало модели — середина участка, она же середина постройки
@@ -57,6 +57,7 @@ public static class StartBuildings
             var smoke = new List<SmokeSource>();
             Node3D? node = null;
             LupaCut? lupa = null;
+            int meshes = 0;
             if (model.Length > 0)
             {
                 node = GD.Load<PackedScene>(model).Instantiate<Node3D>();
@@ -67,7 +68,7 @@ public static class StartBuildings
                 parent.AddChild(node);
                 var stages = Stages(model);
                 float stakes = stages?["stakes_until"] is { } su ? (float)su.GetValue<double>() : float.NaN;
-                int meshes = float.IsNaN(stakes) ? 0 : SetInstance(node, "stakes_until", stakes);
+                meshes = float.IsNaN(stakes) ? 0 : SetInstance(node, "stakes_until", stakes);
                 lupa = new LupaCut { Name = "lupa" };
                 node.AddChild(lupa);
                 string interior = model.Replace("/bld_", "/int_", StringComparison.Ordinal);
@@ -76,7 +77,7 @@ public static class StartBuildings
                 smoke.AddRange(SmokeOf(stages, node.Transform, lupa.Box.End.Y));   // конёк — верх рамки модели
                 GD.Print($"постройка {b.Type} {b.Id}: колышки до куска {stakes} (сеток {meshes}), точек дыма {smoke.Count}");
             }
-            placed.Add(new Placed(b.Type, at, model, smoke, node, lupa));
+            placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes));
         }
         return placed;
     }
@@ -105,14 +106,42 @@ public static class StartBuildings
         return set;
     }
 
-    /// <summary>Шейдер сетки объявил параметр экземпляра name — ставить его можно.</summary>
+    /// <summary>
+    /// Шейдер сетки объявил параметр экземпляра name — ставить его можно. Объявление ищется и во включаемых файлах
+    /// (#include …gdshaderinc): техарт держит тело шейдера стройки и вырез лупы там, и без этого параметры молча не ставились.
+    /// </summary>
     public static bool Declares(GeometryInstance3D g, string name)
     {
+        ArgumentNullException.ThrowIfNull(g);
         var materials = new List<Material?> { g.MaterialOverride };
         if (g is MeshInstance3D { Mesh: { } mesh })
             for (int i = 0; i < mesh.GetSurfaceCount(); i++)
                 materials.Add(mesh.SurfaceGetMaterial(i));
-        return materials.OfType<ShaderMaterial>().Any(m => m.Shader?.Code.Contains($"instance uniform float {name}", StringComparison.Ordinal) == true);
+        string want = $"instance uniform float {name}", wantVec = $"instance uniform vec4 {name}";
+        return materials.OfType<ShaderMaterial>().Any(m => m.Shader is { } sh && Text(sh) is var t
+            && (t.Contains(want, StringComparison.Ordinal) || t.Contains(wantVec, StringComparison.Ordinal)));
+    }
+
+    static readonly Dictionary<string, string> Texts = new(StringComparer.Ordinal);
+
+    /// <summary>Текст шейдера вместе с включаемыми файлами (вложенные — тоже); по пути ресурса — один раз.</summary>
+    static string Text(Shader shader)
+    {
+        string key = shader.ResourcePath.Length > 0 ? shader.ResourcePath : shader.GetInstanceId().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (!Texts.TryGetValue(key, out string? text))
+            Texts[key] = text = WithIncludes(shader.Code, 0);
+        return text;
+    }
+
+    static string WithIncludes(string code, int depth)
+    {
+        if (depth > 4)
+            return code;
+        var all = new System.Text.StringBuilder(code);
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(code, "#include\\s+\"([^\"]+)\""))
+            if (ResourceLoader.Exists(m.Groups[1].Value) && GD.Load<ShaderInclude>(m.Groups[1].Value) is { } inc)
+                all.Append('\n').Append(WithIncludes(inc.Code, depth + 1));
+        return all.ToString();
     }
 
     /// <summary>Точки дыма из json стадий (оси модели, перед — +Z) — в мир; у дымника дым идёт вверх, из проёма — по нормали.</summary>

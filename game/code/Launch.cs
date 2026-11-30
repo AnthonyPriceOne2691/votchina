@@ -95,7 +95,7 @@ public sealed class Launch
     /// <summary>Второй снимок для --compare.</summary>
     public string? CompareB { get; private set; }
 
-    static readonly string[] Views = ["mid", "izba", "far", "close"];
+    static readonly string[] Views = ["mid", "izba", "far", "close", "near"];
     static readonly string[] Faults = ["pan", "zoom", "dishonest", "wind", "angle", "transpose", "height", "from", "bspline", "unclamped", "seam", "upwind"];
 
     /// <summary>Ключи со значением и без: таблица, а не ветвление, — разбор не растёт с каждым ключом.</summary>

@@ -80,6 +80,11 @@ public static class SceneCheck
                 Facing(bad, $"{b.Type} {b.Id} под {b.Angle}°", node.GlobalTransform, b.Cx, b.Cy, b.Angle);
             else
                 bad.Add($"{b.Type} {b.Id}: модели нет — угол не проверить");
+            // параметры экземпляра шейдера стройки доходят до сеток: колышки у каждой постройки с моделью, вырез лупы
+            if (placed[k].Node is not null && placed[k].StakeMeshes == 0)
+                bad.Add($"{b.Type} {b.Id}: колышки (stakes_until) не получила ни одна сетка — шейдер стройки их не объявил?");
+            if (placed[k].Lupa is { CutMeshCount: 0 })
+                bad.Add($"{b.Type} {b.Id}: вырез лупы не знает ни одна сетка — шейдер стройки без lupa_cut?");
             if (placed[k].At.DistanceTo(want) > 1e-3f)
                 bad.Add($"{b.Type} {b.Id}: середина в окне {placed[k].At}, у ядра {want}");
         }

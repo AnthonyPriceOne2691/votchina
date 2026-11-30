@@ -11,6 +11,9 @@ public partial class CameraRig : Node3D
 {
     public const float FovDegrees = 30f;
     public const float MinDistance = 14f;
+
+    /// <summary>Ближе всего в этом окне: в игре — 14 м (визуальный стиль §2); снимок вида near — 10 м (лупа вблизи).</summary>
+    public float Nearest { get; set; } = MinDistance;
     public const float MaxDistance = 420f;
     const float PitchNear = 42f;   // градусы при MinDistance
     const float PitchFar = 70f;    // градусы при MaxDistance
@@ -103,7 +106,7 @@ public partial class CameraRig : Node3D
 
     void ClampGoal()
     {
-        GoalDistance = Mathf.Clamp(GoalDistance, MinDistance, MaxDistance);
+        GoalDistance = Mathf.Clamp(GoalDistance, Nearest, MaxDistance);
         GoalTarget = new Vector3(
             Mathf.Clamp(GoalTarget.X, Bounds.Position.X, Bounds.End.X),
             0f,

@@ -76,6 +76,8 @@ public partial class Main : Node3D
             HeightAt = scene.Ground.HeightAt,
         };
         var look = launch.At is { } at ? new Vector3(at.X, scene.Ground.HeightAt(at.X, at.Z), at.Z) : scene.Site;
+        if (launch.View == "near")
+            rig.Nearest = 10f;   // только снимок: лупа вблизи
         Aim(rig, launch.View, look);
         if (launch.Yaw is float yaw)
             rig.GoalYaw = Mathf.DegToRad(yaw);
@@ -210,6 +212,7 @@ public partial class Main : Node3D
         {
             "izba" => (28f, -20f),
             "close" => (CameraRig.MinDistance, -20f),
+            "near" => (10f, -20f),
             "far" => (220f, 0f),
             _ => (70f, -20f),
         };

@@ -32,6 +32,9 @@ public partial class LupaCut : Node3D
     /// <summary>Снимок и проверка: люди в избе стоят в позах.</summary>
     public bool Frozen { get; set; }
 
+    /// <summary>Сколько сеток постройки знают вырез (шейдер объявил lupa_open) — для самопроверки: у избы не ноль.</summary>
+    public int CutMeshCount => meshes.Count(m => StartBuildings.Declares(m, "lupa_open"));
+
     /// <summary>Рамка постройки в её осях — по ней лупа ловит луч через курсор.</summary>
     public Aabb Box { get; private set; }
 
