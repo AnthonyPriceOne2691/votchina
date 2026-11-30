@@ -62,10 +62,10 @@ public sealed partial class Game
         return null;
     }
 
+    /// <summary>Клетки под постройкой: правило места (вид земли и перепад — <see cref="BuildGround"/>, как у честности карты), дерево, занято, зазор.</summary>
     Outcome? CheckCells(MapBuilding nb)
     {
         var map = W.Map;
-        int lo = int.MaxValue, hi = int.MinValue;
         foreach (int i in nb.Cells)
         {
             int x = i % map.Size, y = i / map.Size;
@@ -74,8 +74,6 @@ public sealed partial class Game
             if (map.HasTree(x, y)) return Outcome.No("tree", $"клетка ({x}, {y}): дерево — место сначала расчистят лесорубы (14.1)");
             foreach (var o in W.Buildings)
                 if (o.Covers(i)) return Outcome.No("occupied", $"клетка ({x}, {y}) занята: «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
-            lo = Math.Min(lo, map.Height[i]);
-            hi = Math.Max(hi, map.Height[i]);
         }
         var m = Margins;
         foreach (var o in W.Buildings)
@@ -84,8 +82,9 @@ public sealed partial class Game
                     ? $"до «{B.BuildingOrThrow(o.Type).Name}» №{o.Id} меньше {M(2 * m.Side)} м от стены до стены (14.9)"
                     : $"тесно с «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: у каждой постройки своя полоса — {M(m.Front)} м перед дверью "
                         + $"и {M(m.Side)} м с боков и сзади, а тут полосы заходят друг на друга (14.9)");
-        if (hi - lo > Cm(B.Buildings.Construction.SlopeMax))
-            return Outcome.No("slope", $"перепад высот под постройкой {Ru.Num((decimal)(hi - lo) / 100)} м, можно не больше {B.Buildings.Construction.SlopeMax.Value} (14.9)");
+        int spread = map.SpreadCm(nb.Cells); // правило места одно с честностью карты (BuildGround); Cm — то же, что SlopeCm
+        if (spread > Cm(B.Buildings.Construction.SlopeMax))
+            return Outcome.No("slope", $"перепад высот под постройкой {Ru.Num((decimal)spread / 100)} м, можно не больше {B.Buildings.Construction.SlopeMax.Value} (14.9)");
         return null;
     }
 

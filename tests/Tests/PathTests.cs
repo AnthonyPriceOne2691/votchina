@@ -13,7 +13,7 @@ namespace Votchina.Tests;
 /// </summary>
 public static class PathTests
 {
-    static readonly BalanceData T = Tables();
+    internal static readonly BalanceData T = Tables();
 
     static BalanceData Tables()
     {
@@ -31,14 +31,14 @@ public static class PathTests
     }
 
     /// <summary>Луг size × size, ровный, без воды; старт у дальнего угла.</summary>
-    static MapData Meadow(int size = 32)
+    internal static MapData Meadow(int size = 32)
     {
         var m = new MapData(size) { StartX = size - 8, StartY = size - 8 };
         Array.Fill(m.Height, (short)100);
         return m;
     }
 
-    static Game New(MapData m, Season season = Season.Summer) => Game.New(T, new Settings(1, m.Size, season), m);
+    internal static Game New(MapData m, Season season = Season.Summer) => Game.New(T, new Settings(1, m.Size, season), m);
 
     static void Trail(MapData m, int x0, int y0, int x1, int y1)
     {
@@ -48,7 +48,7 @@ public static class PathTests
     }
 
     /// <summary>Поставить первого жителя в клетку и послать к другой; вернуть его путь после первого тика.</summary>
-    static List<(int X, int Y)> Walk(Game g, (int X, int Y) from, (int X, int Y) to, bool free = false)
+    internal static List<(int X, int Y)> Walk(Game g, (int X, int Y) from, (int X, int Y) to, bool free = false)
     {
         var r = g.W.Residents[0];
         r.X = from.X;
@@ -60,7 +60,7 @@ public static class PathTests
         return [.. r.Path.Select(c => (c % n, c / n))];
     }
 
-    static string Show(List<(int X, int Y)> path) => string.Join(" ", path.Select(p => $"({p.X},{p.Y})"));
+    internal static string Show(List<(int X, int Y)> path) => string.Join(" ", path.Select(p => $"({p.X},{p.Y})"));
 
     [Probe("путь: по сети — порядок")]
     [Test("13.7")]
@@ -332,7 +332,7 @@ public static class PathTests
 
     // ---------- поле к входу постройки ----------
 
-    static MapBuilding Barn(Game g) => g.W.Buildings.First(b => b.Stock is not null);
+    internal static MapBuilding Barn(Game g) => g.W.Buildings.First(b => b.Stock is not null);
 
     /// <summary>Тиков до входа постройки: по полю (cheat go) или поиском к той же клетке (cheat walk).</summary>
     static int TicksTo(Game g, (int X, int Y) from, MapBuilding b, bool field)

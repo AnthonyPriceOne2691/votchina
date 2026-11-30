@@ -91,6 +91,49 @@ public static class LoadCheckTests
         Assert.True(Patched("time", r => r["walk"]!["offnet_cost"] = P(1)).Ok, "×1 — можно: сеть просто не предпочитается");
     }
 
+    /// <summary>Раздел tracks с числами механики 13.10 (прикидка) — и с полем name = v вместо своего.</summary>
+    static Action<JsonNode> Tracks(string name, double v) => root =>
+    {
+        static JsonObject P(double v, string unit) => new() { ["name"] = "x", ["v"] = v, ["unit"] = unit, ["st"] = "прикидка" };
+        var t = new JsonObject
+        {
+            ["stage"] = "1", ["ref"] = "механика 13.10",
+            ["decay"] = P(0.992, "×"), ["cap"] = P(600, "проход"), ["path_from"] = P(30, "проход"), ["road_from"] = P(300, "проход"),
+            ["keep"] = P(0.667, "×"), ["width_path"] = P(0.4, "м"), ["width_road"] = P(2, "м"), ["width_max"] = P(3, "м"),
+            ["new_path"] = P(60, "проход"),
+        };
+        if (name != "") t[name]!["v"] = v;
+        root["tracks"] = t;
+    };
+
+    [Probe("таблицы: тропы")]
+    [Test("13.10")]
+    public static void Track_numbers_are_checked_at_load()
+    {
+        // проверка core/tracks 30.11: числа троп грузились любые — распад больше 1 копил натоптанность без конца, дорога ниже
+        // тропы, cap больше int в тысячных — переполнение натоптанности
+        Assert.True(Patched("map", Tracks("", 0)).Ok, "числа механики 13.10 грузятся");
+        foreach (var (name, v, says) in new (string, double, string)[]
+        {
+            ("decay", 0, "больше 0"), ("decay", 1.001, "не больше 1"), ("keep", -0.001, "от 0 до 1"), ("keep", 1.001, "от 0 до 1"),
+            ("path_from", 0, "больше нуля"), ("road_from", 30, "выше порога тропы"), ("cap", 299.999, "не ниже порога дороги"),
+            ("cap", 2_147_484, "в int"), ("new_path", 29.999, "от порога тропы"), ("new_path", 600.001, "до cap"),
+            ("width_path", -0.01, "от нуля"), ("width_road", 0.39, "не уже тропы"), ("width_max", 1.99, "не уже дороги"),
+        })
+        {
+            var r = Patched("map", Tracks(name, v));
+            string e = Refused(r, $"{name} = {v}");
+            Assert.True(r.Errors.Any(x => x.File == "map.json" && x.Path == "map.tracks." + name && x.Text.Contains(says, StringComparison.Ordinal)),
+                $"{name} = {v}: ошибка на поле — «{says}»: {e}");
+        }
+        foreach (var (name, v) in new (string, double)[]
+        {
+            ("decay", 1), ("decay", 0.001), ("keep", 0), ("keep", 1), ("road_from", 30.001), ("cap", 300), ("cap", 2_147_483.647),
+            ("new_path", 30), ("new_path", 600), ("width_path", 0), ("width_road", 0.4), ("width_max", 2),
+        })
+            Assert.True(Patched("map", Tracks(name, v)).Ok, $"{name} = {v} — можно, на границе");
+    }
+
     /// <summary>Поля метров закладки — с пометкой [Whole(100)] в разделе construction, имена как в таблице.</summary>
     static List<string> ConstructionMetres() => typeof(ConstructionSection).GetProperties()
         .Where(p => p.GetCustomAttributes(typeof(WholeAttribute), false) is [WholeAttribute { Scale: 100 }])

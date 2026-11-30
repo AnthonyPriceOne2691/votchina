@@ -16,6 +16,11 @@ internal sealed partial class MapBuilder
     const int HillSlopeCells = 7;   // склон холма
     const int HillCmMin = 900;      // вершина над водой: 9–12 м
     const int HillCmMax = 1200;
+    const int BluffCm = 250;        // склон холма к воде — не круче 2,5 м на клетку, у самой воды — как берег: BankCm + CliffCm
+    // ровная вершина — в стольких клетках от воды: склон к воде помещается на суше и вершину не срезает (с клеткой на округление)
+    const int BluffGap = (HillCmMax - BankCm - CliffCm + BluffCm - 1) / BluffCm + 1;
+    const int RoomyHillMax = 30;    // просторно: вершина холма сразу за кругом честности, но не дальше 30 клеток от старта
+    const int Far = 1 << 24;        // «далеко от воды» для огибающей берега
     const int SandMaxCm = 220;      // песок — только у воды и невысоко
     const int BogFromStart = 12;    // болото не ближе к старту (разведка 04, шаг 4)
     const int BogMaxCm = 450;
@@ -29,7 +34,9 @@ internal sealed partial class MapBuilder
 
     /// <summary>
     /// Высота: шум 3 октавы, прижатый к воде долиной; обрывы срезаны; площадка старта ровная;
-    /// холм с ровной вершиной у реки; вода — одна плоскость на 0, дно ниже.
+    /// холм с ровной вершиной у реки; вода — одна плоскость на 0, дно ниже. Берег — без обрывов: суша рядом с водой
+    /// (8 соседей) не выше BankCm + CliffCm, дальше — не круче CliffCm на клетку (<see cref="BankCaps"/>); склон холма к воде —
+    /// не круче BluffCm и у самой воды тоже не выше BankCm + CliffCm.
     /// </summary>
     void Heights()
     {
@@ -42,8 +49,11 @@ internal sealed partial class MapBuilder
             int valley = Noise.Ramp(waterDist[i], 0, ValleyCells * 5);
             height[i] = BankCm + (PlainCm + relief[i] * ReliefCm / Noise.One) * valley / Noise.One;
         }
+        var bank = BankCaps();
         Grid.Envelope(n, height, land, CliffCm);
-        FlattenStart(land);
+        FlattenStart(land, bank);
+        for (int i = 0; i < land.Length; i++)
+            if (land[i]) height[i] = Math.Min(height[i], bank[i]);
         Grid.Envelope(n, height, land, CliffCm);
         RaiseHill(land);
         var shore = Grid.Distance(n, land);
@@ -56,10 +66,30 @@ internal sealed partial class MapBuilder
         Moisture();
     }
 
-    /// <summary>Площадка старта ровная; от её края земля зажата конусом не круче PadSlopeCm на клетку.</summary>
-    void FlattenStart(bool[] land)
+    /// <summary>
+    /// Сколько может быть суше над водой: у самой воды (8 соседей) — BankCm + CliffCm, дальше — на CliffCm за клетку.
+    /// Долина сама ниже этого, а площадку старта и конус вокруг неё (<see cref="FlattenStart"/>) это держит у воды.
+    /// </summary>
+    int[] BankCaps()
     {
-        int sx = Map.StartX, sy = Map.StartY, h0 = height[sy * n + sx];
+        var cap = new int[n * n];
+        var all = new bool[n * n];
+        Array.Fill(all, true);
+        for (int i = 0; i < cap.Length; i++) cap[i] = water[i] ? BankCm : Far;
+        Grid.Envelope(n, cap, all, CliffCm);
+        return cap;
+    }
+
+    /// <summary>
+    /// Площадка старта ровная; от её края земля зажата конусом не круче PadSlopeCm на клетку. Площадка не выше, чем позволяет
+    /// берег у самой её близкой к воде клетки (bank): иначе у реки она встала бы обрывом.
+    /// </summary>
+    void FlattenStart(bool[] land, int[] bank)
+    {
+        int sx = Map.StartX, sy = Map.StartY, h0 = height[sy * n + sx], pad2 = StartPadCells * StartPadCells;
+        for (int y = Math.Max(0, sy - StartPadCells); y <= Math.Min(n - 1, sy + StartPadCells); y++)
+            for (int x = Math.Max(0, sx - StartPadCells); x <= Math.Min(n - 1, sx + StartPadCells); x++)
+                if (MapData.Dist2(x, y, sx, sy) <= pad2) h0 = Math.Min(h0, bank[y * n + x]);
         const int Box = 18;
         for (int y = Math.Max(0, sy - Box); y <= Math.Min(n - 1, sy + Box); y++)
             for (int x = Math.Max(0, sx - Box); x <= Math.Min(n - 1, sx + Box); x++)
@@ -73,9 +103,9 @@ internal sealed partial class MapBuilder
     }
 
     /// <summary>
-    /// Холм под детинец — у реки, по ту же сторону, что старт, вдоль русла от старта; склон не задевает площадку старта.
-    /// Просторно (место под город) — сперва так, чтобы склон почти не заходил в круг честности; не влез — как можно дальше,
-    /// но не ближе обычного.
+    /// Холм под детинец — у реки, по ту же сторону, что старт, вдоль русла от старта; склон не задевает площадку старта,
+    /// а к воде сходит на суше (<see cref="BluffGap"/>). Просторно (место под город) — сперва сразу за кругом честности: ровная
+    /// вершина за кругом, вершина не дальше <see cref="RoomyHillMax"/> от старта; не влез — как обычно.
     /// Ставится сразу после русла, озёра его обходят. Не влез (малая карта) — карта без холма, строкой в отчёте.
     /// </summary>
     void PlaceHill()
@@ -83,24 +113,24 @@ internal sealed partial class MapBuilder
         int top = rng.Range(HillTopMin, HillTopMax);
         hillCm = rng.Range(HillCmMin, HillCmMax);
         int sign = rng.Next(2) == 0 ? -1 : 1;
-        // не влез — вершина поменьше, но не меньше HillTopMin; просторно — сначала склоном за кругом места под город,
-        // не влез и так — как можно дальше от старта, но не ближе обычного
-        for (int t = top; t >= HillTopMin && !hasHill; t--) TryHill(t, sign, roomy ? FarAlong(t) : NearAlong(t), 1, 20);
-        bool far = hasHill;
-        for (int t = top; t >= HillTopMin && !hasHill && roomy; t--) TryHill(t, sign, FarAlong(t) - 1, -1, FarAlong(t) - NearAlong(t));
+        // не влез — вершина поменьше, но не меньше HillTopMin
+        for (int t = top; t >= HillTopMin && !hasHill && roomy; t--)
+            TryHill(t, sign, Behind(t) - BluffGap - 2, 1, RoomyHillMax - Behind(t) + BluffGap + 3, Behind(t), RoomyHillMax);
+        bool behind = hasHill;
+        for (int t = top; t >= HillTopMin && !hasHill; t--) TryHill(t, sign, NearAlong(t), 1, 20, 0, n * 2);
         if (!hasHill) SearchHill();
         if (!hasHill) notes.Add("холм под детинец не поместился: карта мала");
-        else if (roomy) notes.Add(far ? "просторно: холм отодвинут дальше по реке" : "просторно: дальше по реке холм не влез — стоит ближе, как обычно");
+        else if (roomy) notes.Add(behind ? "просторно: холм сразу за кругом честности" : "просторно: за кругом холм не влез — стоит как обычно");
     }
 
-    /// <summary>Запасной поиск: любая клетка по ту же сторону, что старт, где край вершины в 1–4 клетках от русла, потом в 1–8.</summary>
+    /// <summary>Запасной поиск: любая клетка по ту же сторону, что старт, где край вершины в BluffGap+1…+4 клетках от русла, потом до +8.</summary>
     void SearchHill()
     {
         var shore = Grid.Distance(n, river);
         int top = HillTopMin, outer = HillOuter(top * 16), edge = top * 5 / 4, offset = rng.Next(n * n);
         for (int s = 0; s < 2 * n * n && !hasHill; s++)
         {
-            int i = (s + offset) % (n * n), x = i % n, y = i / n, gap = shore[i] / 5 - edge;
+            int i = (s + offset) % (n * n), x = i % n, y = i / n, gap = shore[i] / 5 - edge - BluffGap;
             if (gap < 1 || gap > (s < n * n ? 4 : 8) || !StartSide(x, y) || !HillFits(x, y, top, outer)) continue;
             hasHill = true;
             hillX = x;
@@ -112,23 +142,27 @@ internal sealed partial class MapBuilder
     /// <summary>Обычно вершина вдоль русла не ближе этого: склон не задевает площадку старта.</summary>
     static int NearAlong(int top) => HillOuter(top * 16) + StartPadCells + 1;
 
-    /// <summary>Просторно: склон заходит в круг места под город не больше чем на 2 клетки.</summary>
-    int FarAlong(int top) => Math.Max(NearAlong(top), Noise.Sqrt(room2) + HillOuter(top * 16) - 2);
+    /// <summary>Просторно: вершина не ближе — ровная вершина (радиус top) за кругом честности с клеткой запаса.</summary>
+    int Behind(int top) => Noise.Sqrt(room2) + top;
 
-    /// <summary>Вершина вдоль русла от старта: steps шагов в клетку от from (step +1 — вдаль, −1 — к старту), в обе стороны.</summary>
-    void TryHill(int top, int sign, int from, int step, int steps)
+    /// <summary>
+    /// Вершина вдоль русла от старта: steps шагов в клетку от from (step +1 — вдаль, −1 — к старту), в обе стороны;
+    /// вершина — от near до far клеток от старта.
+    /// </summary>
+    void TryHill(int top, int sign, int from, int step, int steps, int near, int far)
     {
         int outer = HillOuter(top * 16);
         for (int t = 0; t < 2 * steps && !hasHill; t++)
         {
             int along = from + step * (t / 2), side = t % 2 == 0 ? sign : -sign;
             int k = Math.Clamp(zeroStep + side * along * 4, 0, offset16.Length - 1);
-            // вершина — в двух клетках от воды
-            long v16 = offset16[k] - half16[k] - top * 16 * 5 / 4 - 2 * 16;
+            // край вершины — в BluffGap + 1 клетках от воды: склон к воде помещается на суше
+            long v16 = offset16[k] - half16[k] - top * 16 * 5 / 4 - (BluffGap + 1) * 16;
             long u16 = (k - zeroStep) * 4L;
             int x = (int)(Map.StartX * 16 + 8 + (u16 * dirCos - v16 * dirSin) / 1024) >> 4;
             int y = (int)(Map.StartY * 16 + 8 + (u16 * dirSin + v16 * dirCos) / 1024) >> 4;
-            if (!HillFits(x, y, top, outer)) continue;
+            int d2 = MapData.Dist2(x, y, Map.StartX, Map.StartY);
+            if (d2 < near * near || d2 > far * far || !HillFits(x, y, top, outer)) continue;
             hasHill = true;
             hillX = x;
             hillY = y;
@@ -139,13 +173,13 @@ internal sealed partial class MapBuilder
     /// <summary>Докуда холм поднимает землю: вершина и склон с выступами края, клетки.</summary>
     static int HillOuter(int top16) => (top16 + HillSlopeCells * 16) * 5 / 4 / 16 + 1;
 
-    /// <summary>Вершина — на карте и без воды, склон не задевает площадку старта.</summary>
+    /// <summary>Вершина — на карте, склон не задевает площадку старта, до воды от края вершины — не меньше BluffGap.</summary>
     bool HillFits(int x, int y, int top, int outer)
     {
         if (x < top + 1 || y < top + 1 || x > n - 2 - top || y > n - 2 - top) return false;
         int far = outer + StartPadCells + 1;
         if (MapData.Dist2(x, y, Map.StartX, Map.StartY) < far * far) return false;
-        int dry = top * 5 / 4 + 1;
+        int dry = top * 5 / 4 + BluffGap;
         for (int yy = y - dry; yy <= y + dry; yy++)
             for (int xx = x - dry; xx <= x + dry; xx++)
                 if (Map.In(xx, yy) && water[yy * n + xx] && MapData.Dist2(xx, yy, x, y) <= dry * dry) return false;
@@ -176,7 +210,9 @@ internal sealed partial class MapBuilder
                 if (r16 >= hillTop16 + slope16) continue;
                 hillR16[i] = r16;
                 int lift = r16 <= hillTop16 ? hillCm : hillCm * Noise.Ramp(hillTop16 + slope16 - r16, 0, slope16) / Noise.One;
-                height[i] = Math.Max(height[i], lift);
+                // к воде — не круче BluffCm на клетку, у самой воды (8 соседей) — как берег
+                int bluff = BankCm + CliffCm + (int)Math.Min(Far, (long)BluffCm * Math.Max(0, waterDist[i] - 7) / 5);
+                height[i] = Math.Max(height[i], Math.Min(lift, bluff));
             }
     }
 

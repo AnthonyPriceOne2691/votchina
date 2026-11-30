@@ -19,7 +19,8 @@ import vsrub
 import woodtex as wt
 
 NAME = "лесорубы"
-LOT = (6.0, 6.0)
+LOT = (9.0, 6.0)      # 3×2 клетки (механика 12, «Размеры по физике», 30.11): штабель до 20 брёвен по 6 м с проходом
+CHOSEN = 1            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 
 TAU = 2 * math.pi
 LIGHT, DARK, END = g.hexs(g.PAL["wood_light"]), g.hexs(g.PAL["wood_dark"]), g.hexs(g.PAL["end_grain"])
@@ -46,11 +47,39 @@ def merge(dst, *srcs):
     return dst
 
 
+def _start(mb):
+    """Стройка по кускам (bld_game.py, buildings.py): у сетки со списком mb.rec каждое бревно и доска — свой кусок."""
+    rec = getattr(mb, "rec", None)
+    if rec is not None:
+        mb.cur = len(rec)
+    return len(mb.V)
+
+
+def _note(mb, info, kind, n0, **kw):
+    rec = getattr(mb, "rec", None)
+    if rec is not None and len(mb.V) > n0:
+        rec.append(dict(role=info.get("_role", "?"), kind=kind, v0=n0, v1=len(mb.V), **kw))
+
+
+def role(info, name):
+    """Стадия стройки для следующих кусков (как info["_role"] у vsrub)."""
+    info["_role"] = name
+    return info
+
+
+def goods(props, wood):
+    """Сетка вещей двора — штабели, поленницы, щепа, снопы, колоды: они видны у готовой постройки, это не стройка.
+    В превью (buildings.py) props.wood — сама сетка дерева, в игре (bld_game.py) — дерево предметов (props GLB)."""
+    w = getattr(props, "wood", None)
+    return w if w is not None else wood
+
+
 def blog(mb, info, rng, p0, p1, r, side=None, end=None, segs=10, mids=(), sag=0.0, taper=0.05, lump=0.025,
          rings=0, wobble=0.012):
     """Бревно в mb со счётом в info, как у сруба: брёвна, погонные метры, объём по многограннику сечения (как vsrub._kit)."""
     side = side if side is not None else g.mixs(LIGHT, DARK, rng.uniform(0.1, 0.4))
     end = end if end is not None else END
+    n0 = _start(mb)
     g.add_log(mb, p0, p1, r, rng, segs=segs, profile=vsrub.PROFILE, mids=mids, wobble=wobble, lump=lump,
               taper=taper, sag=sag, col_side=side, col_end=end, col_heart=g.mixs(DARK, end, 0.45),
               col_ring=g.mixs(DARK, end, 0.35), cap_rings=rings, dome=0.012)
@@ -58,15 +87,18 @@ def blog(mb, info, rng, p0, p1, r, side=None, end=None, segs=10, mids=(), sag=0.
     info["logs"] += 1
     info["log_m"] += L
     info["vol_est"] += 0.5 * segs * math.sin(TAU / segs) * r * r * L
+    _note(mb, info, "log", n0, L=L, r=r)
     return L
 
 
 def bboard(mb, info, center, ex, ey, ez, hx, hy, hz, col, c=0.012, side=None, nw=1):
     """Доска (ex × ey = ez) со счётом в info."""
+    n0 = _start(mb)
     g.add_board(mb, Vector(center), ex, ey, ez, hx, hy, hz, c, col,
                 side if side is not None else g.mixs(col, DARK, 0.4), nw=nw)
     info["boards"] += 1
     info["vol_est"] += 8 * hx * hy * hz
+    _note(mb, info, "board", n0, area=4 * hx * hy, t=2 * hz)
 
 
 def plate(mb, info, center, n, hw, hh, col, th=0.02):
@@ -127,7 +159,9 @@ def lathe(mb, rng, base, axis, prof, cols, segs=10, bump=0.0):
 
 def wlathe(wood, info, rng, base, axis, prof, cols, segs=10, bump=0.0):
     """Тело вращения в сетке дерева (лист даёт рисунок стеблей) со счётом объёма по профилю."""
+    n0 = _start(wood)
     info["vol_est"] += lathe(wood, rng, base, axis, prof, cols, segs, bump)
+    _note(wood, info, "board", n0, area=0.0, t=0.0)
 
 
 def patch(mb, rng, cx, cy, rx, ry, col, z0=-0.01, h=0.022, segs=20, bump=0.10):
@@ -140,7 +174,7 @@ def patch(mb, rng, cx, cy, rx, ry, col, z0=-0.01, h=0.022, segs=20, bump=0.10):
 
 def chips(mb, info, rng, cx, cy, rx, ry, n=10):
     """Щепки поверх пятна щепы: мелкие светлые пластины враскид, в сетке дерева — с волокном."""
-    pi = info
+    pi = role(info, "chips")
     for _ in range(n):
         a, q = rng.uniform(0, TAU), math.sqrt(rng.random())
         yaw = rng.uniform(0, TAU)
@@ -152,6 +186,7 @@ def chips(mb, info, rng, cx, cy, rx, ry, n=10):
 
 def koloda(wood, props, info, rng, x, y, r=0.24, h=0.55):
     """Колода для колки дров, в торце — топор: лезвие в дереве, топорище наружу и вверх."""
+    role(info, "koloda")
     blog(wood, info, rng, (x, y, -0.05), (x, y, h), r, side=g.mixs(BARK, DARK, rng.uniform(0.0, 0.3)), segs=12,
          rings=2, taper=0.02, lump=0.03)
     pi = new_info()
@@ -164,8 +199,10 @@ def koloda(wood, props, info, rng, x, y, r=0.24, h=0.55):
          lump=0.0, wobble=0.0)
 
 
-def log_stack(wood, info, rng, c, L, along=(1.0, 0.0), rows=(4, 3, 2), r=0.13):
-    """Штабель брёвен на подкладках: брёвна в коре вдоль along длиной L, ряды пирамидой, торцы светлые."""
+def log_stack(wood, info, rng, c, L, along=(1.0, 0.0), rows=(4, 3, 2), r=0.13, jit=0.12):
+    """Штабель брёвен на подкладках: брёвна в коре вдоль along длиной L, ряды пирамидой, торцы светлые; jit — разброс
+    концов брёвен, м (у штабеля во весь участок — малый: концы не выходят за участок)."""
+    role(info, "stack")
     ax = Vector((along[0], along[1], 0.0)).normalized()
     cr = Vector((-ax.y, ax.x, 0.0))
     c = Vector((c[0], c[1], 0.0))
@@ -179,7 +216,7 @@ def log_stack(wood, info, rng, c, L, along=(1.0, 0.0), rows=(4, 3, 2), r=0.13):
         z = zs + r + i * 2 * r * 0.87
         for k in range(nrow):
             off = (k - (nrow - 1) / 2) * 2 * r * 1.04
-            j0, j1 = rng.uniform(-0.12, 0.12), rng.uniform(-0.12, 0.12)
+            j0, j1 = rng.uniform(-jit, jit), rng.uniform(-jit, jit)
             p0 = c + cr * off + ax * (-L / 2 + j0)
             p1 = c + cr * off + ax * (L / 2 + j1)
             blog(wood, info, rng, (p0.x, p0.y, z), (p1.x, p1.y, z), r * rng.uniform(0.9, 1.08),
@@ -189,6 +226,7 @@ def log_stack(wood, info, rng, c, L, along=(1.0, 0.0), rows=(4, 3, 2), r=0.13):
 
 def polennitsa(wood, info, rng, x0, x1, y0, depth=0.5, h=0.95, r=0.085):
     """Поленница вдоль X: поленья осью по Y (торцы к камере), ряды вперевязку, по концам колья."""
+    role(info, "woodpile")
     rows = int((h - r) / (2 * r * 0.87)) + 1
     for i in range(rows):
         z = r + i * 2 * r * 0.87
@@ -205,6 +243,7 @@ def polennitsa(wood, info, rng, x0, x1, y0, depth=0.5, h=0.95, r=0.085):
 
 def stump(wood, info, rng, x, y, r=None, h=None):
     """Пень: короткий кругляк в коре, торец светлый с кольцами."""
+    role(info, "stump")
     r = r or rng.uniform(0.15, 0.24)
     h = h or rng.uniform(0.22, 0.42)
     blog(wood, info, rng, (x, y, -0.08), (x + rng.uniform(-0.03, 0.03), y + rng.uniform(-0.03, 0.03), h), r,
@@ -214,6 +253,7 @@ def stump(wood, info, rng, x, y, r=None, h=None):
 
 def tyn(wood, info, rng, p0, p1, h=1.9, r=0.08, pole_side=1):
     """Тын: брёвна 14–17 см стоймя вплотную, вкопаны на 0,6 м, поверху жердь (разведка 7 — 01, НС)."""
+    role(info, "fence")
     a, b = Vector((p0[0], p0[1], 0.0)), Vector((p1[0], p1[1], 0.0))
     L = (b - a).length
     d = (b - a) / L
@@ -264,7 +304,10 @@ def volok(wood, props, info, rng, G, wall, c, j, w=0.45):
         n, A = Vector((0.0, sg, 0.0)), Vector((ox + c, oy + sg * ay, G["z0"] + j * s))
     up = Vector((0.0, 0.0, 1.0))
     t = up.cross(n)
-    plate(props, new_info(), A - n * 0.10, n, w / 2 + 0.06, s * 0.46, INTER)
+    role(info, "window")
+    plate(wood, info, A - n * 0.10, n, w / 2 + 0.06, s * 0.46, INTER)   # тёмный проём — кусок окна в сетке дерева
+    if getattr(wood, "rec", None):
+        wood.rec[-1].update(kind="hole", hole=True)                 # проём, не материал; середина — источник дыма
     col = g.mixs(DARK, LIGHT, rng.uniform(0.2, 0.35))
     bboard(wood, info, A + n * 0.04 - t * (w * 0.30), t, up, n, w * 0.33, s * 0.44, 0.03, col, c=0.01)
     F, soot = A + n * r, g.lin(SOOT)               # копоть: брёвна над окном темнее, кверху слабее
@@ -278,6 +321,7 @@ def volok(wood, props, info, rng, G, wall, c, j, w=0.45):
 
 def leaf(wood, info, rng, hinge, d, w, z_lo, z_hi, th=0.04):
     """Створка двери или ворот нараспашку: три плахи от петли по горизонтали d."""
+    role(info, "door")
     d = Vector((d[0], d[1], 0.0)).normalized()
     up = Vector((0.0, 0.0, 1.0))
     pw = w / 3
@@ -290,6 +334,7 @@ def leaf(wood, info, rng, hinge, d, w, z_lo, z_hi, th=0.04):
 
 def kozly(wood, info, rng, c, L=2.2, along=(1.0, 0.0), h=0.75, spread=0.42):
     """Козлы для тески: две крестовины из жердей по концам, бревно ложится в развилку; верх жердей — h + 0,18."""
+    role(info, "kozly")
     ax = Vector((along[0], along[1], 0.0)).normalized()
     cr = Vector((-ax.y, ax.x, 0.0))
     c = Vector((c[0], c[1], 0.0))
@@ -301,12 +346,12 @@ def kozly(wood, info, rng, c, L=2.2, along=(1.0, 0.0), h=0.75, spread=0.42):
     return h + 0.18
 
 
-def half_log(wood, info, rng, p0, p1, r, za, face=None, up=True):
+def half_log(wood, info, rng, p0, p1, r, za, face=None, up=True, mids=()):
     """Половина бревна, колотая вдоль: плоскость раскола на высоте za, светлая (свежее дерево); up=False — половина
     перевёрнута корой вверх, плоскостью лежит на za."""
     n0 = len(wood.V)
     L = blog(wood, info, rng, (p0[0], p0[1], za), (p1[0], p1[1], za), r, side=g.mixs(BARK, DARK, rng.uniform(0.0, 0.3)),
-             segs=12, lump=0.015, wobble=0.0)
+             segs=12, lump=0.015, wobble=0.0, mids=mids)
     cf = g.lin(face or FRESH)
     for i in range(n0, len(wood.V)):
         if (wood.V[i].z > za - 0.004) if up else (wood.V[i].z < za + 0.004):
@@ -317,6 +362,7 @@ def half_log(wood, info, rng, p0, p1, r, za, face=None, up=True):
 
 def tes_stack(wood, info, rng, c, L=2.5, along=(1.0, 0.0), n=4, layers=4, w=0.27, t=0.05):
     """Штабель тёса: доски свежие, светлее брёвен, слоями на прокладках, снизу подкладки."""
+    role(info, "stack")
     ax = Vector((along[0], along[1], 0.0)).normalized()
     cr = Vector((-ax.y, ax.x, 0.0))
     up = Vector((0.0, 0.0, 1.0))
@@ -343,29 +389,104 @@ def tes_stack(wood, info, rng, c, L=2.5, along=(1.0, 0.0), n=4, layers=4, w=0.27
     return z
 
 
+def porch(rng, mb, info, geom, wall, c, width, depth, z_deck, origin=(0.0, 0.0, 0.0), stair_w=1.0, segs=10, inset=0.0):
+    """Крыльцо у двери, как vsrub.porch (площадка из плах вровень с порогом, прогоны, срубец или стулья), но ступени по
+    физике (слово владельца 30.11: «всё стоит на опоре»): колода-ступень лежит на земле (низ на 3 см в земле),
+    колоды не заходят одна в другую и в площадку; подъём на ступень не выше 0,25 м. Возвращает высоту и выход."""
+    log, board, light, dark, end = vsrub._kit(rng, mb, info, (0.0, 0.0, 0.0), segs)
+    info["_role"] = "porch"
+    n, t, face = vsrub._wall_frame(geom, wall, origin)
+    oz = origin[2]
+    base = face + t * c - n * inset          # площадка от лица стены: плахи не входят в порог (у vsrub.porch — на 0,1 м)
+    P = lambda d, u, z: base + n * d + t * u + Vector((0, 0, z))      # noqa: E731
+    npl = max(3, round(depth / 0.24))
+    for i in range(npl):
+        col = g.mixs(light, dark, rng.uniform(0.15, 0.45))
+        board(P(depth * (i + 0.5) / npl, rng.uniform(-0.03, 0.03), z_deck - 0.03), t, n, (0, 0, 1),
+              width / 2 + rng.uniform(-0.02, 0.04), depth / npl / 2 * 0.97, 0.03, 0.012, col, g.mixs(col, dark, 0.4))
+    rb = 0.11
+    zb = z_deck - 0.06 - rb
+    nb = max(2, math.ceil(width / 1.4) + 1)
+    us = [-width / 2 + 0.15 + (width - 0.30) * i / (nb - 1) for i in range(nb)]
+    for u in us:
+        log(P(0.05, u, zb), P(depth - 0.05, u, zb), rb, rng.uniform(0.0, 0.35), segs, sag=0.0)
+    if zb - rb - oz > 0.25:
+        for u in us:
+            for d in (0.20, depth - 0.20):
+                log(P(d, u, oz - 0.35), P(d, u, zb - rb * 0.6), 0.12 * rng.uniform(0.92, 1.08),
+                    rng.uniform(0.2, 0.5), segs, sag=0.0)
+    else:
+        for d in (0.22, depth - 0.20):
+            log(P(d, -width / 2 + 0.02, zb - 0.20), P(d, width / 2 - 0.02, zb - 0.20), 0.13,
+                rng.uniform(0.0, 0.35), segs, sag=0.0)
+    nst = max(1, math.ceil((z_deck - oz) / 0.25) - 1)
+    rise = (z_deck - oz) / (nst + 1)
+    d, prev, tops = depth, 0.0, []
+    for i in range(nst):
+        zt = z_deck - rise * (i + 1)
+        rs = (zt - oz + 0.03) / 2                     # низ колоды — на 3 см в земле: лежит на земле
+        d += prev + rs + 0.01
+        hl = stair_w / 2 - 0.04 * i
+        log(P(d, -hl, zt - rs), P(d, hl, zt - rs), rs, rng.uniform(0.0, 0.35), segs, profile=((0.0, 0.92), (0.05, 1.0)),
+            sag=0.0)
+        prev = rs
+        tops.append(round(zt - oz, 3))
+    info["porch"] = dict(deck_m=round(z_deck - oz, 3), steps=nst, step_tops=tops, out_m=round(d + prev + 0.1, 2))
+    return info["porch"]
+
+
+def trestles(wood, info, rng, pts, along=(1.0, 0.0), R=0.17, alpha=30.0, zc=0.55, rl=0.05):
+    """Козлы-крестовины по точкам pts на линии бревна (along): две жерди скрещены на высоте zc, бревно радиуса R
+    лежит в развилке и касается обеих жердей (физика: «всё стоит на опоре», «ничто не проходит сквозь другое»).
+    Возвращает высоту оси бревна — у половины бревна это плоскость раскола."""
+    role(info, "kozly")
+    ax = Vector((along[0], along[1], 0.0)).normalized()
+    cr = Vector((-ax.y, ax.x, 0.0))
+    a = math.radians(alpha)
+    spread = (zc + 0.10) * math.tan(a)
+    lt = (R + rl) / math.tan(a) + 0.10               # жердь выше касания на 10 см
+    top_z, top_o = zc + lt * math.cos(a), lt * math.sin(a)
+    for (x, y) in pts:
+        p = Vector((x, y, 0.0))
+        for s in (-1, 1):
+            blog(wood, info, rng, p + cr * (s * spread) + Vector((0, 0, -0.10)),
+                 p - cr * (s * top_o) + Vector((0, 0, top_z)), rl, side=g.mixs(GREY, DARK, rng.uniform(0.0, 0.3)),
+                 segs=8, taper=0.0, lump=0.0, wobble=0.0)
+    return zc + (R + rl) / math.sin(a)
+
+
 # ---------------------------------------------------------------- варианты
 def v_izba_s_polennitsey(rng, wood, props):
-    W, D, oy = 5.0, 4.4, 0.75
+    # участок 9×6 (механика 12, «Размеры по физике», 30.11): изба слева, штабель до 20 брёвен по 6 м справа вдоль
+    # участка, проход между ними не уже 0,8 м
+    W, D, ox, oy = 5.0, 4.4, -1.55, 0.35
+    o = (ox, oy, 0.0)
     win = [("x-", c, 0.45, 7, 7, "open") for c in (-0.9, 0.9)]          # волоковые окна в западном фронтоне
+    win2 = ("y-", 1.35, 0.45, 7, 7, "open")      # и под стрехой на передней стене, к камере: жильё видно при любом угле
     info = vsrub.srub(rng, wood, W, D, height=2.3, courses=9, pitch=40.0, eave=0.5, gable_over=0.45,
-                      openings=[("y-", 0.0, 0.9, 2, 7)] + win, origin=(0.0, oy, 0.0))
+                      openings=[("y-", 0.0, 0.9, 2, 7)] + win + [win2], origin=o)
     G = info["geom"]
     face_y = oy - (G["ay"] + G["r"])
     z_sill = G["z0"] + G["s"] + G["r"] - 0.01                   # дверь со второго венца: пол поднят
-    vsrub.porch(rng, wood, info, G, "y-", 0.0, 1.5, 0.75, z_sill, origin=(0.0, oy, 0.0), stair_w=1.1)
+    porch(rng, wood, info, G, "y-", 0.0, 1.5, 0.5, z_sill, origin=o, stair_w=1.1)    # вглубь 6 м с крыльцом
     ex = new_info()
-    for op in win:
+    for op in win + [win2]:
         volok(wood, props, ex, rng, G, op[0], op[1], op[3], op[2])
-    polennitsa(wood, ex, rng, -2.35, -0.95, face_y - 0.58, depth=0.5, h=0.95)
-    top = log_stack(wood, ex, rng, (2.15, face_y - 1.45), 2.5, rows=(4, 3, 2), r=0.13)
-    koloda(wood, props, ex, rng, -1.55, face_y - 1.25)
-    patch(props, rng, -1.45, face_y - 1.2, 0.85, 0.6, CHIP)
-    chips(wood, ex, rng, -1.45, face_y - 1.2, 0.8, 0.55, n=10)
+    gw = goods(props, wood)                                     # вещи двора: у готовой постройки
+    polennitsa(gw, ex, rng, ox - 2.05, ox - 0.95, face_y - 0.58, depth=0.5, h=0.95)   # не в концах брёвен фронтона
+    xs, L = 3.35, 5.9
+    top = log_stack(gw, ex, rng, (xs, 0.0), L, along=(0.0, 1.0), rows=(6, 5, 4, 3, 2), r=0.13, jit=0.02)
+    koloda(gw, props, ex, rng, -0.1, face_y - 0.62)
+    patch(props, rng, 0.0, face_y - 0.6, 0.72, 0.5, CHIP)
+    chips(gw, ex, rng, 0.0, face_y - 0.6, 0.66, 0.45, n=10)
     tot = merge(new_info(), info, ex)
-    tot.update(ridge_m=info["ridge_m"], wall_top_m=info["wall_top_m"], porch=info["porch"])
-    tot["facts"] = ("изба 5×4,4 м, 9 венцов на 2,3 м, конёк %.1f м, тёс, волоковые окна во фронтоне; поленница 1,4 м, штабель брёвен "
-                    "2,5 м высотой %.1f м, колода с топором" % (info["ridge_m"], top))
-    tot["figure"] = (-0.7, face_y - 1.85, -25.0)
+    hw = (6 * 2 * 0.13 * 1.04 + 0.3) / 2
+    tot.update(ridge_m=info["ridge_m"], wall_top_m=info["wall_top_m"], porch=info["porch"], geom=G, srubs=[G],
+               yard=[dict(kind="штабель брёвен", rect=(xs - hw, xs + hw, -L / 2, L / 2), along="y")])
+    tot["facts"] = ("изба 5×4,4 м, 9 венцов на 2,3 м, конёк %.1f м, тёс, волоковые окна во фронтоне и на передней "
+                    "стене; поленница 1,4 м, штабель из 20 брёвен по 6 м высотой %.1f м, колода с топором"
+                    % (info["ridge_m"], top))
+    tot["figure"] = (ox + 1.15, face_y - 1.05, -25.0)
     return tot
 
 

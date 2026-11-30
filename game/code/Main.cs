@@ -126,7 +126,7 @@ public partial class Main : Node3D
         ground.Prepare();   // природная земля — раньше сеток: по ней встают постройки, под ними — площадки
 
         string lookPath = Looks.First(p => ResourceLoader.Exists(p));
-        var look = GD.Load<PackedScene>(lookPath).Instantiate<Node3D>();
+        var look = Res.Load<PackedScene>(lookPath).Instantiate<Node3D>();
         AddChild(look);
 
         var placed = StartBuildings.Place(this, game, ground.FootAt);

@@ -16,11 +16,13 @@ import math
 
 import vgeo as g
 import vsrub
+from bld_woodcutters import porch as porch_phys
 from bld_foragers import (DARK, GREY, LIGHT, boardx, dymnik, lathe, logx, pole, pyatistenok, speckle,  # noqa: F401
                           window)
 
 NAME = "изба лечца"
 LOT = (6.0, 6.0)
+CHOSEN = 1            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 
 HERB = [g.hexs("#7F8A4E"), g.hexs("#9A955A"), g.hexs("#6E7A44"), g.hexs("#8C7B4A")]   # сухие травы
 GREEN = [g.hexs("#5E8A3E"), g.hexs("#7FA552"), g.hexs("#6B9447")]                       # живые
@@ -50,6 +52,7 @@ def tuft(props, rng, x, y, z, s=1.0, flowers=0.25):
 
 def herb_bed(wood, info, props, rng, x0, x1, y0, y1):
     """Грядка трав: обвязка из досок на ребро (дерево), тёмная земля и кустики с цветами (цвет вершин)."""
+    info["_role"] = "beds"
     cx, cy, hx, hy = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
     for s_ in (-1, 1):
         col = g.mixs(GREY, DARK, rng.uniform(0.1, 0.4))
@@ -157,21 +160,23 @@ def v_izba_s_travami(rng, wood, props):
                                 ("x-", 1.5, 0.45, 5, 5, "open")])
     G = info["geom"]
     log, board, light, dark, end = vsrub._kit(rng, wood, info, (0.0, 0.0, 0.0))
+    info["_role"] = "window"
     for c in (-1.5, 1.5):                      # волоковые окна по сторонам двери, на венце окошка эталона
-        window(board, G, "x-", c, 5, w=0.45)
+        window(board, G, "x-", c, 5, w=0.45, mb=wood)
     z_deck = G["z0"] + 0.5 * G["s"] + G["r"] - 0.03
-    porch = vsrub.porch(rng, wood, info, G, "x-", 0.0, 1.7, 0.95, z_deck, stair_w=1.2)
+    porch = porch_phys(rng, wood, info, G, "x-", 0.0, 1.7, 0.95, z_deck, stair_w=1.2)   # плахи не в пороге, ступень на земле
     vsrub.rotate_from(wood, 0, 90.0)
     vsrub.move_from(wood, 0, 0.0, dy)
     face = dy - (G["ax"] + G["r"])
     zk = G["z0"] + 6 * G["s"] + G["r"] - 0.012                     # верх выпусков венца 6 у фронтона
     pole(wood, info, props, rng, (-G["ay"] - 0.1, face - 0.13), (G["ay"] + 0.1, face - 0.13), zk, herb, step=0.22,
-         skip=[(-0.66, 0.66), (-1.85, -1.15), (1.15, 1.85)])
+         skip=[(-0.66, 0.66), (-1.85, -1.15), (1.15, 1.85), (-3.2, -2.5), (2.5, 3.2)])   # не над концами брёвен
     pole(wood, info, props, rng, (-2.75, -3.3), (-1.3, -3.3), 1.55, herb, step=0.2, posts=True)      # сушило
     herb_bed(wood, info, props, rng, 1.0, 2.6, -3.65, -3.0)
     info["deck_m"], info["steps"] = porch["deck_m"], porch["steps"]
     info["facts"] = ("изба-эталон 6×6 м, 8 венцов на 2,4 м, кровля 40°, конёк %.1f м, тёс; волоковые окна у двери, "
                      "пучки трав под фронтоном, сушило и грядка трав" % info["ridge_m"])
+    info.update(geom=G, srubs=[G], frame=(90.0, 0.0, dy))
     info["figure"] = (-0.95, -3.95, -25.0)
     return info
 

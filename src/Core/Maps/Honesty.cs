@@ -35,6 +35,16 @@ public static class Honesty
     public const string GameForest = "сплошной лес для дичи";
     public const string Clearing = "деревья на поляне старта";
     public const string Town = "место под город";
+    public const string FarmPlots = "места под клин";
+    /// <summary>Клин — квадрат 4×4 клетки (механика 11.1).</summary>
+    public const int PlotSide = 4;
+
+    /// <summary>Строка пашни по таблицам: места под клин, когда в map.json есть farm_plots, иначе — клетки пашни.</summary>
+    public static string FarmLine(BalanceData b)
+    {
+        ArgumentNullException.ThrowIfNull(b);
+        return b.Map.Honest.FarmPlots is null ? Farm : FarmPlots;
+    }
 
     public static HonestyReport Check(MapData map, BalanceData b)
     {
@@ -49,7 +59,7 @@ public static class Honesty
         List<HonestyLine> lines =
         [
             AtLeast(Trees, t.Trees, h.Trees),
-            AtLeast(Farm, t.Farm, h.FarmCells),
+            FarmLineOf(map, reach, r * r, h, t.Farm),
             AtLeast(Fish, fish, h.FishWaterCells),
             AtLeast(ClayStone, t.ClayStone, h.ClayStoneSpots),
             AtLeast(Forage, t.Forage, h.ForageSpots),
@@ -58,12 +68,9 @@ public static class Honesty
             new HonestyLine(Clearing, t.Clearing, 0, t.Clearing == 0),
         ];
         // поле необязательное: пока геймдизайнер не внёс его в map.json, строки нет
-        if (h.BuildCells is { } town) lines.Add(AtLeast(Town, TownCells(map, reach, r * r, SlopeCm(b)), town));
+        if (h.BuildCells is { } town) lines.Add(AtLeast(Town, TownCells(map, reach, r * r, BuildGround.SlopeCm(b)), town));
         return new HonestyReport(lines);
     }
-
-    /// <summary>Перепад под постройкой не больше (buildings.json, construction.slope_max; механика 14.9), в сантиметрах.</summary>
-    internal static int SlopeCm(BalanceData b) => (b.Buildings.Construction.SlopeMax.Value * 100L).Whole32;
 
     /// <summary>
     /// Место под город (3.5): клетки-углы в радиусе, от которых встала бы изба 2×2 — угол и клетки справа и снизу.
@@ -79,19 +86,59 @@ public static class Honesty
         return count;
     }
 
-    /// <summary>Изба 2×2 с углом в клетке i (угол в столбце не у правого края и не в нижней строке): суша под стройку, ровно.</summary>
+    /// <summary>
+    /// Изба 2×2 с углом в клетке i (угол в столбце не у правого края и не в нижней строке): достижимая суша под стройку и ровно —
+    /// то же правило места, что у стройки (<see cref="BuildGround"/>).
+    /// </summary>
     internal static bool HouseFits(MapData map, bool[] reach, int i, int slopeCm)
     {
-        int n = map.Size, lo = int.MaxValue, hi = int.MinValue;
+        int n = map.Size;
         ReadOnlySpan<int> house = [i, i + 1, i + n, i + n + 1];
         foreach (int j in house)
-        {
-            // достижимая клетка — уже не вода и не болото (Reach)
-            if (!reach[j] || map.LandLayer[j] == (byte)Land.Stone) return false;
-            lo = Math.Min(lo, map.Height[j]);
-            hi = Math.Max(hi, map.Height[j]);
-        }
-        return hi - lo <= slopeCm;
+            if (!reach[j] || !BuildGround.Buildable((Land)map.LandLayer[j])) return false;
+        return BuildGround.Spread(map, house) <= slopeCm;
+    }
+
+    /// <summary>Пашня (3.5): места под клин, когда в таблицах есть farm_plots, — они заменяют строку клеток; иначе клетки пашни.</summary>
+    static HonestyLine FarmLineOf(MapData map, bool[] reach, int r2, HonestSection h, int cells) =>
+        h.FarmPlots is { } plots ? AtLeast(FarmPlots, PlotCorners(map, reach, r2, h.FarmFertility.Value.Raw).Count, plots)
+        : h.FarmCells is { } need ? AtLeast(Farm, cells, need)
+        : throw new InvalidOperationException("в map.json нет ни honest.farm_plots, ни honest.farm_cells — загрузчик таблиц такого не пускает");
+
+    /// <summary>
+    /// Места под клин (3.5, 11.1): квадраты 4×4 по клеткам карты, все 16 клеток — достижимая пашня в радиусе и не на площадке
+    /// старта (там встают амбар и избы), среднее плодородие — от goodSoil. Не перекрываются: обход строками сверху вниз и
+    /// слева направо, подошедший квадрат берётся сразу — мест не меньше насчитанного. Ответ — левые верхние углы, по порядку обхода.
+    /// </summary>
+    internal static List<int> PlotCorners(MapData map, bool[] reach, int r2, long goodSoil)
+    {
+        int n = map.Size, sx = map.StartX, sy = map.StartY, r = Noise.Sqrt(r2);
+        var taken = new bool[n * n];
+        var corners = new List<int>();
+        for (int y = Math.Max(0, sy - r); y <= Math.Min(n - PlotSide, sy + r); y++)
+            for (int x = Math.Max(0, sx - r); x <= Math.Min(n - PlotSide, sx + r); x++)
+            {
+                if (PlotSoil(map, reach, taken, y * n + x, r2) < goodSoil * PlotSide * PlotSide) continue;
+                for (int dy = 0; dy < PlotSide; dy++)
+                    for (int dx = 0; dx < PlotSide; dx++) taken[(y + dy) * n + x + dx] = true;
+                corners.Add(y * n + x);
+            }
+        return corners;
+    }
+
+    /// <summary>Плодородие квадрата 4×4 с левым верхним углом corner, если все клетки годятся под клин и не заняты; иначе −1.</summary>
+    static long PlotSoil(MapData map, bool[] reach, bool[] taken, int corner, int r2)
+    {
+        int n = map.Size, pad2 = MapBuilder.StartPadCells * MapBuilder.StartPadCells;
+        long soil = 0;
+        for (int dy = 0; dy < PlotSide; dy++)
+            for (int dx = 0; dx < PlotSide; dx++)
+            {
+                int i = corner + dy * n + dx, d2 = MapData.Dist2(i % n, i / n, map.StartX, map.StartY);
+                if (d2 > r2 || d2 <= pad2 || taken[i] || !reach[i] || map.LandLayer[i] != (byte)Land.Arable) return -1;
+                soil += map.Fertility[i];
+            }
+        return soil;
     }
 
     static HonestyLine AtLeast(string what, long have, P need)

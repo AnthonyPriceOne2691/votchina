@@ -9,9 +9,12 @@
   4 лес — forrest_ground_03 (хвойная подстилка), 2 м.
 Выход:
   game/art/models/tex/ground_col.jpg — цвет 2048 × (2048·5), слои стопкой по вертикали (Texture2DArray);
-  game/art/models/tex/ground_nrm.jpg — нормали 1024 × (1024·5): для света 1K хватает, файл вчетверо меньше;
+  game/art/models/tex/ground_nrm.jpg — нормали 1024 × (1024·5): для света 1K хватает, файл вчетверо меньше.
+    JPEG 4:4:4 (woodtex.write_jpg): x и y нормали лежат в цвете, а прореживание цвета 4:2:0 их портит. Цвет фото —
+    4:2:0, как у источника (Blender save_render): прореживание там не видно, а файл на 10 МБ не меняется в git;
   game/art/materials/ground.tres — материал: средние по слоям (фото ложится множителем со средним 1) и плитки;
-  art/out/ground_tex.json — числа.
+  art/out/ground_tex.json — числа; у нормалей — ошибка угла после JPEG против исходника (nrm_err_deg: среднее, 99 %,
+    наибольшая по слоям), и до записи — у прежнего файла (nrm_err_before_deg), если он был.
 Картинки — данные: читаем пиксели, кода из них нет. Одни входы — те же байты.
 Запуск:
   blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/ground_tex.py
@@ -25,8 +28,11 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 
+sys.path.insert(0, HERE)
 import bpy                    # noqa: E402
 import numpy as np            # noqa: E402
+
+import woodtex as wt          # noqa: E402
 
 LAYERS = [("yard", "park_dirt", 3.0), ("road", "dry_mud_field_001", 3.0), ("field", "brown_mud_dry", 1.3),
           ("grass", "sparse_grass", 2.0), ("forest", "forrest_ground_03", 2.0)]
@@ -52,8 +58,9 @@ def down2(a):
     return 0.25 * (a[0::2, 0::2] + a[1::2, 0::2] + a[0::2, 1::2] + a[1::2, 1::2])
 
 
-def save_jpg(path, rgb, quality):
-    """JPEG через Blender: строки сверху вниз, значения 0..1 как есть (Non-Color)."""
+def save_jpg_photo(path, rgb, quality):
+    """JPEG цвета фото через Blender (4:2:0): строки сверху вниз, значения 0..1 как есть (Non-Color). Только для цвета
+    фото: данные в цвете (нормали, доли) — wt.write_jpg, 4:4:4."""
     h, w = rgb.shape[:2]
     im = bpy.data.images.new("out", w, h, alpha=False, float_buffer=False)
     im.colorspace_settings.name = "Non-Color"
@@ -67,6 +74,26 @@ def save_jpg(path, rgb, quality):
     im.save_render(path, scene=sc)
     bpy.data.images.remove(im)
     return os.path.getsize(path)
+
+
+def nrm_err(src, path):
+    """Ошибка угла нормалей файла path против исходника src (строки сверху вниз, 0..1), градусы: по слоям стопки —
+    среднее, 99 %, наибольшая."""
+    got = load(path)
+    if got.shape != src.shape:
+        return None
+
+    def unit(a):
+        v = a.astype(np.float64) * 2.0 - 1.0
+        return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-6)
+    out = []
+    n = len(LAYERS)
+    h = src.shape[0] // n
+    for i in range(n):
+        d = np.clip((unit(src[i * h:(i + 1) * h]) * unit(got[i * h:(i + 1) * h])).sum(-1), -1.0, 1.0)
+        a = np.degrees(np.arccos(d)).ravel()
+        out.append([round(float(a.mean()), 2), round(float(np.percentile(a, 99)), 2), round(float(a.max()), 1)])
+    return out
 
 
 def main():
@@ -83,8 +110,11 @@ def main():
         nrms.append(down2(n))
     os.makedirs(OUT_TEX, exist_ok=True)
     col_path, nrm_path = os.path.join(OUT_TEX, "ground_col.jpg"), os.path.join(OUT_TEX, "ground_nrm.jpg")
-    nb_col = save_jpg(col_path, np.concatenate(cols, 0), 92)
-    nb_nrm = save_jpg(nrm_path, np.concatenate(nrms, 0), 95)
+    nrm_src = np.concatenate(nrms, 0)
+    err_before = nrm_err(nrm_src, nrm_path) if os.path.exists(nrm_path) else None
+    nb_col = save_jpg_photo(col_path, np.concatenate(cols, 0), 92)
+    nb_nrm = wt.write_jpg(nrm_path, nrm_src, 95)
+    err = nrm_err(nrm_src, nrm_path)
     lines = [
         '[gd_resource type="ShaderMaterial" load_steps=4 format=3]', "",
         '[ext_resource type="Shader" path="res://art/shaders/ground.gdshader" id="1_shader"]',
@@ -101,7 +131,8 @@ def main():
     rep = dict(layers=[dict(n=i, key=k, photo=p, tile_m=t, mean_lin=mm, mm_per_texel=round(t / COL_N * 1000, 2))
                        for i, ((k, p, t), mm) in enumerate(zip(LAYERS, means))],
                col=dict(path=os.path.relpath(col_path, ROOT), bytes=nb_col, size=[COL_N, COL_N * len(LAYERS)]),
-               nrm=dict(path=os.path.relpath(nrm_path, ROOT), bytes=nb_nrm, size=[NRM_N, NRM_N * len(LAYERS)]),
+               nrm=dict(path=os.path.relpath(nrm_path, ROOT), bytes=nb_nrm, size=[NRM_N, NRM_N * len(LAYERS)],
+                        subsampling="4:4:4", nrm_err_deg=err, nrm_err_before_deg=err_before),
                vram_mib=dict(col_bc7=round(COL_N * COL_N * len(LAYERS) * 1.0 * m / 2 ** 20, 1),
                              nrm_bc5=round(NRM_N * NRM_N * len(LAYERS) * 1.0 * m / 2 ** 20, 1)),
                seconds=round(time.perf_counter() - t0, 2))

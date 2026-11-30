@@ -4,7 +4,7 @@ using Votchina.Core.Maps;
 namespace Votchina.Core.Sim;
 
 /// <summary>
-/// Старт партии (механика §5): постройки старта на поляне, запас по сезону карты, казна, люди по избам.
+/// Старт партии (механика §5): постройки старта на поляне, тропы между ними (14.6), запас по сезону карты, казна, люди по избам.
 /// Всё — из start.json; движения учёта — с причиной «стартовый запас».
 /// </summary>
 internal static class Start
@@ -27,8 +27,25 @@ internal static class Start
                 g.W.Buildings.Add(bl);
             }
         }
+        FirstTrails(g);
         Stock(g, home, store);
         People(g, home);
+    }
+
+    /// <summary>
+    /// Тропы старта (14.6: «на старте от изб к амбару тропы уже лежат»): постройки старта «достраиваются» по одной, в порядке
+    /// постановки, через ту же точку, что будущая достройка, — тропа каждой ложится к уже готовым, и сеть от изб до амбара
+    /// выходит одна. Тропы — после всех построек: постройка старта тропу не перекроет. Готовность снимается и ставится заново
+    /// только здесь, до первого тика, — её между этими строками ничто не читает. Нет раздела tracks — старт прежний.
+    /// </summary>
+    static void FirstTrails(Game g)
+    {
+        foreach (var bl in g.W.Buildings) bl.Built = false;
+        foreach (var bl in g.W.Buildings)
+        {
+            bl.Built = true;
+            Trails.Ready(g, bl);
+        }
     }
 
     static void Stock(Game g, Settlement home, MapBuilding? store)

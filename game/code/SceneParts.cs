@@ -133,6 +133,7 @@ public static class SceneParts
                 GD.PrintErr($"зерно {seed}: окно ≠ ядро — {string.Join("; ", bad)}");
             }
             holder.Free();
+            Res.Settle();   // финализаторы карты — сейчас, а не наперегонки со следующей картой (Res)
         }
         GD.Print($"окно = ядро на {launch.Sweep} картах: мимо {failed}");
         return failed > 0 ? 1 : 0;

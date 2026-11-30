@@ -75,7 +75,7 @@ public static class StartBuildings
             bool steep = false;
             if (model.Length > 0)
             {
-                node = GD.Load<PackedScene>(model).Instantiate<Node3D>();
+                node = Res.Load<PackedScene>(model).Instantiate<Node3D>();
                 node.Name = $"{b.Type}_{b.Id}";
                 var stages = Stages(model);
                 roof = RoofBody.Of(model, node, stages);
@@ -87,7 +87,7 @@ public static class StartBuildings
                 at = place.Origin;
                 node.Transform = place;
                 if (b.Built && Props.TryGetValue(b.Type, out var props) && ResourceLoader.Exists(props))
-                    node.AddChild(GD.Load<PackedScene>(props).Instantiate<Node3D>());
+                    node.AddChild(Res.Load<PackedScene>(props).Instantiate<Node3D>());
                 parent.AddChild(node);
                 float stakes = stages?["stakes_until"] is { } su ? (float)su.GetValue<double>() : float.NaN;
                 meshes = float.IsNaN(stakes) ? 0 : SetInstance(node, "stakes_until", stakes);
@@ -147,12 +147,16 @@ public static class StartBuildings
     public static bool Declares(GeometryInstance3D g, string name)
     {
         ArgumentNullException.ThrowIfNull(g);
-        var materials = new List<Material?> { g.MaterialOverride };
+        // обёртки сеток, материалов и шейдеров — живыми (Res): иначе их финализатор гоняется с главным потоком
+        var materials = new List<Material?> { Res.Keep(g.MaterialOverride) };
         if (g is MeshInstance3D { Mesh: { } mesh })
+        {
+            Res.Keep(mesh);
             for (int i = 0; i < mesh.GetSurfaceCount(); i++)
-                materials.Add(mesh.SurfaceGetMaterial(i));
+                materials.Add(Res.Keep(mesh.SurfaceGetMaterial(i)));
+        }
         string want = $"instance uniform float {name}", wantVec = $"instance uniform vec4 {name}";
-        return materials.OfType<ShaderMaterial>().Any(m => m.Shader is { } sh && Text(sh) is var t
+        return materials.OfType<ShaderMaterial>().Any(m => Res.Keep(m.Shader) is { } sh && Text(sh) is var t
             && (t.Contains(want, StringComparison.Ordinal) || t.Contains(wantVec, StringComparison.Ordinal)));
     }
 
@@ -173,7 +177,7 @@ public static class StartBuildings
             return code;
         var all = new System.Text.StringBuilder(code);
         foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(code, "#include\\s+\"([^\"]+)\""))
-            if (ResourceLoader.Exists(m.Groups[1].Value) && GD.Load<ShaderInclude>(m.Groups[1].Value) is { } inc)
+            if (ResourceLoader.Exists(m.Groups[1].Value) && Res.Load<ShaderInclude>(m.Groups[1].Value) is { } inc)
                 all.Append('\n').Append(WithIncludes(inc.Code, depth + 1));
         return all.ToString();
     }

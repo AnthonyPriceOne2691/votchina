@@ -454,21 +454,10 @@ JPG_Q = dict(col=92, nrm=95)
 
 
 def save_jpg(path, rgb, quality):
-    """JPEG без прореживания цвета (4:4:4) через OpenImageIO из поставки Blender; строки сверху вниз, 0…1 как есть.
-    Не save_render, как у земли (art/blender/ground_tex.py): Blender пишет 4:2:0, цветовые каналы — вполовину,
-    а у понёвы доли нитей и у нормалей x и y лежат как раз в цвете. Замер 30.11 с 4:2:0: клетка понёвы на мипмапе 3
-    теряла 17 % контраста, нормали ошибались в среднем на 4–9°, до 75° у овчины."""
-    import OpenImageIO as oiio
-    a = np.ascontiguousarray(np.clip(np.round(rgb * 255.0), 0, 255).astype(np.uint8))
-    h, w = a.shape[:2]
-    spec = oiio.ImageSpec(w, h, 3, "uint8")
-    spec.attribute("Compression", "jpeg:%d" % quality)
-    spec.attribute("jpeg:subsampling", "4:4:4")
-    out = oiio.ImageOutput.create(path)
-    if out is None or not out.open(path, spec) or not out.write_image(a):
-        raise RuntimeError("JPEG не записан: %s" % oiio.geterror())
-    out.close()
-    return os.path.getsize(path)
+    """JPEG без прореживания цвета (4:4:4) — общий писатель woodtex.write_jpg: у понёвы доли нитей и у нормалей x и y
+    лежат в цвете, а Blender (save_render) пишет 4:2:0. Замер 30.11 с 4:2:0: клетка понёвы на мипмапе 3 теряла 17 %
+    контраста, нормали ошибались в среднем на 4–9°, до 75° у овчины."""
+    return wt.write_jpg(path, rgb, quality)
 
 
 def load_rgb(path):

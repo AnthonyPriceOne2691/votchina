@@ -19,8 +19,9 @@ public static class MapRepair
 }
 
 /// <summary>
-/// Починки по порядку: поляна, вода, пашня, деревья, лес для дичи, глина или камень, ягоды и грибы, борти.
-/// Пятна растут от своих: пашня — от пашни, лес — от леса, поэтому починенное выглядит как своё.
+/// Починки по порядку: поляна, вода, пашня (клетками или местами под клин — как в таблицах), деревья, лес для дичи,
+/// глина или камень, ягоды и грибы, борти. Пятна растут от своих: пашня — от пашни, лес — от леса, поэтому починенное
+/// выглядит как своё.
 /// </summary>
 internal sealed class Fixer
 {
@@ -31,6 +32,7 @@ internal sealed class Fixer
     const int ShoulderCm = 300;       // плечо холма: суша не ниже вершины − 3 м — там встанут стены детинца, пруд её не режет
     const int GameRounds = 40;        // лес для дичи растёт кольцами, не больше 40 колец
     const int GameMargin = 12;        // пашня берёт край большого леса, оставляя ему запас сверх нормы
+    const int PlotRounds = 40;        // места под клин складываются по одному, не больше 40
     const long SaltSoil = 11, SaltOrder = 12;
 
     readonly MapData map;
@@ -77,7 +79,8 @@ internal sealed class Fixer
     {
         ClearClearing();
         DigPond();
-        Fields();
+        if (b.Map.Honest.FarmPlots is null) Fields();
+        else FarmPlots();
         Woods();
         GameWoods();
         Spots(Honesty.ClayStone, ClayRank, i => map.LandLayer[i] == (byte)Land.Stone ? Item.StoneDeposit : Item.Clay);
@@ -135,6 +138,8 @@ internal sealed class Fixer
     /// <summary>
     /// Мало воды с рыбой — пруд: круг на низком месте, вокруг достижимая суша, до другой воды не меньше трёх клеток;
     /// пологий берег не срезает ни площадку старта, ни вершину холма с плечом (<see cref="Keep"/>).
+    /// Место под город (3.5) починка не лечит — его даёт генератор («просторно», новая попытка), — но и не портит:
+    /// пруд, после которого углов избы стало бы меньше нормы, не копают (<see cref="TownToKeep"/>).
     /// </summary>
     void DigPond()
     {
@@ -147,13 +152,47 @@ internal sealed class Fixer
         var spots = ring.Where(i => D2(i) >= inner * inner && D2(i) <= outer * outer)
             .OrderBy(i => map.Height[i]).ThenBy(i => i).ToList();
         var keep = Keep();
+        long? town = TownToKeep();
+        bool townStopped = false;
         foreach (int c in spots)
         {
             if (!PondFits(c, r2) || CutsKept(c, r2, keep)) continue;
-            Dig(c, r2);
+            var before = town is null ? null : new Layers(map);
+            int cells = Dig(c, r2);
+            if (before is not null && Honesty.TownCells(map, Honesty.Reach(map), radius2, BuildGround.SlopeCm(b)) < town)
+            {
+                before.Restore(map);
+                townStopped = true;
+                continue;
+            }
+            notes.Add($"вода: выкопан пруд в {cells} клеток");
             return;
         }
-        notes.Add("вода: пруду не нашлось места");
+        notes.Add(townStopped ? "вода: пруду не нашлось места — место под город ушло бы ниже нормы" : "вода: пруду не нашлось места");
+    }
+
+    /// <summary>Норма места под город, если строка есть и проходит, — её пруд не нарушает; иначе беречь нечего (null).</summary>
+    long? TownToKeep() => Honesty.Check(map, b).Lines.FirstOrDefault(l => l.What == Honesty.Town) is { Ok: true } town ? town.Need : null;
+
+    /// <summary>Слои карты, что меняет пруд, и число водоёмов — чтобы вернуть карту как была.</summary>
+    sealed class Layers(MapData m)
+    {
+        readonly short[] height = (short[])m.Height.Clone(), fertility = (short[])m.Fertility.Clone();
+        readonly byte[] land = (byte[])m.LandLayer.Clone(), tree = (byte[])m.TreeLayer.Clone(), growth = (byte[])m.Growth.Clone();
+        readonly byte[] item = (byte[])m.ItemLayer.Clone(), water = (byte[])m.WaterLayer.Clone();
+        readonly int waters = m.Waters.Count;
+
+        public void Restore(MapData to)
+        {
+            height.CopyTo(to.Height, 0);
+            fertility.CopyTo(to.Fertility, 0);
+            land.CopyTo(to.LandLayer, 0);
+            tree.CopyTo(to.TreeLayer, 0);
+            growth.CopyTo(to.Growth, 0);
+            item.CopyTo(to.ItemLayer, 0);
+            water.CopyTo(to.WaterLayer, 0);
+            to.Waters.RemoveRange(waters, to.Waters.Count - waters);
+        }
     }
 
     static int DiscCells(int r2)
@@ -215,7 +254,8 @@ internal sealed class Fixer
         return PondBankCm + over16 * PondSlopeCm / 16;
     }
 
-    void Dig(int c, int r2)
+    /// <summary>Копает пруд; ответ — сколько клеток воды.</summary>
+    int Dig(int c, int r2)
     {
         int cx = c % n, cy = c / n, rp = Noise.Sqrt(r2), id = map.Waters.Count + 1, cells = 0;
         if (id > byte.MaxValue) throw new InvalidOperationException($"водоёмов {id}: номер не влезает в слой");
@@ -243,7 +283,7 @@ internal sealed class Fixer
                 if (LandOf(i) == Land.Water) continue;
                 map.Height[i] = (short)Math.Min(map.Height[i], BankCm(x, y, cx, cy, r2));
             }
-        notes.Add($"вода: выкопан пруд в {cells} клеток");
+        return cells;
     }
 
     /// <summary>Мало пашни от нормы плодородия — луг становится пашней (поле растёт от поля), потом слабая пашня — сильной.</summary>
@@ -309,11 +349,11 @@ internal sealed class Fixer
         Refresh();
         long want = line.Need - line.Have;
         int planted = Grow(Wooded, i => Free(i) && (LandOf(i) is Land.Meadow or Land.Sand || Bare(i)), want, Plant, FarFirst);
-        if (planted < want) planted += Grow(Wooded, i => Free(i) && Weak(i), want - planted, Plant, FarFirst);
-        var farm = Line(Honesty.Farm);
-        long spare = Math.Max(0, farm.Have - farm.Need);
+        var kept = KeptPlots();
+        if (planted < want) planted += Grow(Wooded, i => Free(i) && Weak(i) && !Kept(kept, i), want - planted, Plant, FarFirst);
+        long spare = kept is null ? Math.Max(0, Line(Honesty.Farm).Have - Line(Honesty.Farm).Need) : long.MaxValue;
         if (planted < want && spare > 0)
-            planted += Grow(Wooded, i => Free(i) && LandOf(i) == Land.Arable, Math.Min(spare, want - planted), Plant, FarFirst);
+            planted += Grow(Wooded, i => Free(i) && LandOf(i) == Land.Arable && !Kept(kept, i), Math.Min(spare, want - planted), Plant, FarFirst);
         if (planted > 0) notes.Add($"деревья: досажено {planted}");
     }
 
@@ -347,11 +387,12 @@ internal sealed class Fixer
                 if (label[i] != 0) pieces[label[i]].Add(i);
             var inRing = new bool[n * n];
             foreach (int i in ring) inRing[i] = true;
-            var farm = Line(Honesty.Farm);
+            var kept = KeptPlots();
+            long spare = kept is null ? Line(Honesty.Farm).Have - Line(Honesty.Farm).Need : 0;
             List<int> layer = [];
             foreach (int id in Enumerable.Range(1, sizes.Count - 1).OrderByDescending(id => sizes[id]).ThenBy(id => id))
             {
-                layer = GameLayer(pieces[id], inRing, farm.Have - farm.Need);
+                layer = GameLayer(pieces[id], inRing, spare, kept);
                 if (layer.Count > 0) break;
             }
             if (layer.Count == 0) break;
@@ -361,8 +402,11 @@ internal sealed class Fixer
         if (grown > 0) notes.Add($"лес для дичи: прирос на {grown} клеток");
     }
 
-    /// <summary>Кольцо вокруг куска леса: луг, песок, слабая пашня; сильная — только сверх нормы пашни. Пепелища не трогаем.</summary>
-    List<int> GameLayer(List<int> piece, bool[] inRing, long spare)
+    /// <summary>
+    /// Кольцо вокруг куска леса: луг, песок, слабая пашня; сильная — только сверх нормы пашни. Пашня местами под клин
+    /// (kept — их клетки) — любая, кроме насчитанных клиньев. Пепелища не трогаем.
+    /// </summary>
+    List<int> GameLayer(List<int> piece, bool[] inRing, long spare, bool[]? kept)
     {
         var layer = new List<int>();
         foreach (int c in piece)
@@ -370,13 +414,107 @@ internal sealed class Fixer
             {
                 int j = Grid.Side(n, c, k);
                 if (j < 0 || !inRing[j] || map.ItemLayer[j] == (byte)Item.AshSite) continue;
-                bool good = Good(j);
-                if (!(LandOf(j) is Land.Meadow or Land.Sand || Weak(j) || (good && spare > 0))) continue;
-                if (good) spare--;
+                bool good = Good(j), field = LandOf(j) == Land.Arable;
+                bool fits = LandOf(j) is Land.Meadow or Land.Sand || (kept is null ? Weak(j) || (good && spare > 0) : field && !kept[j]);
+                if (!fits) continue;
+                if (kept is null && good) spare--;
                 inRing[j] = false;
                 layer.Add(j);
             }
         return layer;
+    }
+
+    /// <summary>
+    /// Мало мест под клин (3.5, 11.1) — сложить клинья, как поле растёт у пашни: квадрат 4×4 на достижимой суше в радиусе
+    /// (не на площадке старта), где каждая клетка — пашня, свободный луг или свободный лес, становится сильной пашней целиком:
+    /// луг и лес — пашней, слабая пашня — сильной (<see cref="BestPlot"/>). Насчитанных клиньев квадрат не задевает.
+    /// Заметка — сколько мест было и сколько сложено.
+    /// </summary>
+    void FarmPlots()
+    {
+        var line = Line(Honesty.FarmPlots);
+        if (line.Ok) return;
+        long had = line.Have;
+        for (int round = 0; round < PlotRounds && !line.Ok; round++)
+        {
+            Refresh();
+            int corner = BestPlot(PlotMask(int.MaxValue));
+            if (corner < 0) break;
+            foreach (int i in Square(corner))
+                if (!Good(i)) MakeField(i);
+            line = Line(Honesty.FarmPlots);
+        }
+        notes.Add($"места под клин: было {had} из {line.Need}, " + (line.Have > had ? $"сложено ещё {line.Have - had}" : "сложить негде"));
+    }
+
+    /// <summary>Клетки насчитанных мест под клин, которые держат норму (первые по обходу); пашня клетками — null.</summary>
+    bool[]? KeptPlots()
+    {
+        var line = Honesty.Check(map, b).Lines.FirstOrDefault(l => l.What == Honesty.FarmPlots);
+        return line is null ? null : PlotMask(line.Need);
+    }
+
+    static bool Kept(bool[]? kept, int i) => kept is not null && kept[i];
+
+    /// <summary>Клетки первых keep мест под клин по обходу <see cref="Honesty.PlotCorners"/>.</summary>
+    bool[] PlotMask(long keep)
+    {
+        var mask = new bool[n * n];
+        foreach (int c in Honesty.PlotCorners(map, Honesty.Reach(map), radius2, goodSoil).Take((int)Math.Min(keep, int.MaxValue)))
+            foreach (int i in Square(c)) mask[i] = true;
+        return mask;
+    }
+
+    IEnumerable<int> Square(int corner)
+    {
+        for (int dy = 0; dy < Honesty.PlotSide; dy++)
+            for (int dx = 0; dx < Honesty.PlotSide; dx++) yield return corner + dy * n + dx;
+    }
+
+    /// <summary>
+    /// Левый верхний угол квадрата под новый клин; нет — −1. Сперва квадрат без леса; лес — как у пашни клетками, последним
+    /// средством и только сверх норм: деревьев — сверх нормы деревьев, клеток большого леса — сверх нормы леса для дичи с запасом.
+    /// Внутри — меньше переделывать, ближе к старту, потом по номеру клетки.
+    /// </summary>
+    int BestPlot(bool[] taken)
+    {
+        var trees = Line(Honesty.Trees);
+        var main = Honesty.LargestWood(map, reach, radius2);
+        var inMain = new bool[n * n];
+        foreach (int i in main) inMain[i] = true;
+        long treeSpare = trees.Have - trees.Need, gameSpare = main.Count - b.Map.Honest.GameForestCells.Value.Whole - GameMargin;
+        int r = Noise.Sqrt(radius2), side = Honesty.PlotSide, best = -1;
+        long bestKey = long.MaxValue;
+        for (int y = Math.Max(0, sy - r); y <= Math.Min(n - side, sy + r); y++)
+            for (int x = Math.Max(0, sx - r); x <= Math.Min(n - side, sx + r); x++)
+            {
+                int corner = y * n + x;
+                var (work, felled, big) = PlotWork(corner, taken, inMain);
+                // запас бывает и ниже нуля (деревьев мало — их досадят потом): квадрату без леса это не мешает
+                if (work < 0 || (felled > 0 && felled > treeSpare) || (big > 0 && big > gameSpare)) continue;
+                long key = ((long)felled << 50) | ((long)work << 40) | ((long)D2(corner + n + 1) << 20) | (uint)corner;
+                if (key < bestKey) (bestKey, best) = (key, corner);
+            }
+        return best;
+    }
+
+    /// <summary>
+    /// Квадрат под клин: сколько клеток переделать, сколько деревьев срубить и сколько из них — в большом лесу.
+    /// Work −1 — не годится: вне радиуса, на площадке старта, недостижим, занят клином, не пашня, не луг и не лес или с предметом.
+    /// </summary>
+    (int Work, int Felled, int Big) PlotWork(int corner, bool[] taken, bool[] inMain)
+    {
+        int pad2 = MapBuilder.StartPadCells * MapBuilder.StartPadCells, work = 0, felled = 0, big = 0;
+        foreach (int i in Square(corner))
+        {
+            if (D2(i) > radius2 || D2(i) <= pad2 || taken[i] || !reach[i]) return (-1, 0, 0);
+            var land = LandOf(i);
+            if (!(land == Land.Arable || (land is Land.Meadow or Land.Forest && Free(i)))) return (-1, 0, 0);
+            if (!Good(i)) work++;
+            if (map.TreeLayer[i] != 0) felled++;
+            if (inMain[i]) big++;
+        }
+        return (work, felled, big);
     }
 
     /// <summary>Мало мест (глина, ягоды, борти) — поставить на свободные клетки кольца по рангу места, внутри ранга — вразброс.</summary>
