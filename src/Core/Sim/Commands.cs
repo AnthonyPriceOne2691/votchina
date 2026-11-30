@@ -36,6 +36,8 @@ public static class CommandText
     {
         string[] w = line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (w.Length == 0) throw new FormatException("пустая команда");
+        if (w[0] == "wait" || w[0].StartsWith('@'))
+            throw new FormatException($"«{w[0]}» — строка файла команд (wait <число>[h|d], @<тик> <команда>), а не команда игры: игре время не задают");
         return (w[0], w.Length) switch
         {
             ("build", 4) => new Command.Build(w[1], Int(w[2]), Int(w[3])),
@@ -43,7 +45,7 @@ public static class CommandText
             ("cancel", 2) => new Command.Cancel(Int(w[1])),
             ("cheat", 4) when w[1] == "give" => new Command.CheatGive(w[2], Amount(w[3])),
             ("cheat", 4) when w[1] == "take" => new Command.CheatTake(w[2], Amount(w[3])),
-            _ => throw new FormatException($"не понимаю команду «{line.Trim()}»: build <постройка> <x см> <y см> [угол 0–359] · cancel <номер> · cheat give|take <товар> <сколько>"),
+            _ => throw new FormatException($"не понимаю команду «{line.Trim()}»: build <постройка> <x см> <y см> [угол 0–359] · cancel <номер> · cheat give|take <товар> <сколько>; wait и @ — только в файле команд"),
         };
     }
 
