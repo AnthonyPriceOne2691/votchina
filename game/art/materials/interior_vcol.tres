@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://art/shaders/props_lupa.gdshader" id="1_shader"]
+
+[resource]
+resource_name = "interior_vcol"
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/albedo_color = Color(1, 1, 1, 1)
+shader_parameter/use_vcol = true
+shader_parameter/vcol_srgb = true
+shader_parameter/use_normal = false
+shader_parameter/roughness_val = 0.9
+shader_parameter/metallic_val = 0.0
+shader_parameter/specular_val = 0.27
+shader_parameter/has_pieces = false

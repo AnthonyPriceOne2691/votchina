@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://art/shaders/lupa_glow_card.gdshader" id="1_shader"]
+
+[resource]
+resource_name = "lupa_glow_card"
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/glow_color = Color(1, 0.784, 0.439, 1)

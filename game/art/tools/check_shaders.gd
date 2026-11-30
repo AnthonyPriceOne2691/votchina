@@ -10,6 +10,18 @@ extends SceneTree
 # Печатает CHECK_SHADERS {…}; ошибка — код 1.
 
 
+# Код шейдера с раскрытыми #include (как их раскрывает Godot): тонкий шейдер сам параметров не объявляет.
+func _expanded(code: String, depth := 0) -> String:
+	if depth > 4:
+		return code
+	var re := RegEx.create_from_string("(?m)^\\s*#include\\s+\"([^\"]+)\"")
+	var out := code
+	for m in re.search_all(code):
+		var inc := FileAccess.get_file_as_string(m.get_string(1))
+		out = out.replace(m.get_string(0), _expanded(inc, depth + 1))
+	return out
+
+
 func _declared(code: String) -> int:
 	var n := 0
 	var re := RegEx.create_from_string("(?m)^\\s*uniform\\s.*$")
@@ -32,7 +44,7 @@ func _init() -> void:
 			continue
 		var sh := load("res://art/shaders/" + f) as Shader
 		var got := sh.get_shader_uniform_list().size()
-		var want := _declared(sh.code)
+		var want := _declared(_expanded(sh.code))
 		report[f] = {"uniforms": got, "declared": want}
 		if got != want:
 			push_error("%s: параметров %d, объявлено %d — шейдер не разобрался" % [f, got, want])

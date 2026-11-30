@@ -9,7 +9,8 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 с зазорами 3 м; через улицу — изба задом к камере. Улица — грунтовая дорога (колея — ключ roads у vtown, если
 он есть), посередине кусок мостовой из плах; тропы от дверей к улице и тропинки в лес и к огороду; огород за
 улицей (ключ fields у vtown, если есть); луг с травой, опушка и лес за деревней; рябина во дворе, берёза у стены.
-Ветер один на сцену (WIND, м/с): дым из дымников изб — vsmoke.plume, если модуль есть. Люди — фигурки
+Ветер один на сцену (WIND, м/с): избы топятся по-чёрному — дым из волоковых окон и двери
+(vsmoke.izba_smoke по json стадий; слово владельца 30.11), если модуль есть. Люди — фигурки
 аниматора: идёт по улице, несёт куль к амбару, стоит у крыльца.
 Кадры: <previews>/village_28.png и village_14.png — камера игры с 28 и 14 м, свет «день», полный цвет.
 Числа — <out>/village.json. Проверка: углы кадров на земле участка, иначе «мимо» и выход 1.
@@ -46,7 +47,8 @@ except ImportError:
     vsmoke = None
 
 SIZE = (64.0, 56.0)
-WIND = (3.0, 1.0)                                   # м/с, с запада-юго-запада: дым ложится на восток
+WIND = (0.6, 3.0)                                   # м/с, с юга, чуть с запада: дым из окон и двери переваливает
+                                                    # через свою кровлю на север, от камеры, и не ложится на соседей
 STREET = dict(pts=[(-32.0, -0.4), (-12.0, 0.3), (0.0, 0.0), (12.0, -0.3), (32.0, 0.4)], width=2.6)
 PAVE = [(-7.0, 0.08), (0.0, 0.0), (7.0, -0.12)]     # кусок мостовой посередине улицы
 FRONT_N, FRONT_S = 3.0, -3.0                        # передние стены рядов: между дверями 6 м
@@ -114,31 +116,6 @@ def figure(x, y, rot, pose, prop, frame):
     return new, frame
 
 
-def smoke_top(objs, stages_json, rot_ok=True):
-    """Верх дымника избы в мире — по кускам стадии smoke (номера из json стадий)."""
-    with open(stages_json, encoding="utf-8") as fh:
-        st = json.load(fh)
-    rng_ = next((s["pieces"] for s in st["stages"] if s["key"] == "smoke"), None)
-    if rng_ is None:
-        return None
-    pts = []
-    for o in objs:
-        me = o.data
-        if "Piece" not in me.uv_layers:
-            continue
-        uv = me.uv_layers["Piece"].data
-        mw = o.matrix_world
-        for p in me.polygons:
-            u = uv[p.loop_start].uv[0]
-            if rng_[0] - 0.5 < u < rng_[1] + 0.5:
-                pts += [mw @ me.vertices[i].co for i in p.vertices]
-    if not pts:
-        return None
-    top = max(v.z for v in pts)
-    c = sum(pts, Vector()) / len(pts)
-    return (c.x, c.y, top)
-
-
 def main():
     A = args()
     t0 = time.perf_counter()
@@ -164,9 +141,9 @@ def main():
         if fn.startswith("bld_izba"):
             doors.append(P(*DOOR_IZBA))
             plots.append((x, y, 4.3, 4.3, rot))
-            top = smoke_top(ms, os.path.join(A.src, fn.replace(".glb", "_stages.json")))
-            if top and fn not in SMOKE_OFF:
-                smoke_from.append(top)
+            if fn not in SMOKE_OFF:                   # изба топится по-чёрному: дым из окон и двери (json стадий)
+                with open(os.path.join(A.src, fn.replace(".glb", "_stages.json")), encoding="utf-8") as fh:
+                    smoke_from.append((ms, json.load(fh)))
         else:
             doors.append(P(0.0, -1.6))
             plots.append((x, y + 0.6, 5.0, 2.9, rot))
@@ -253,15 +230,17 @@ def main():
     num["features"]["roads"] = "roads" in vtown.__doc__
     num["features"]["fields"] = "fields" in vtown.__doc__
 
-    # ---- дым по ветру из дымников
+    # ---- дым по ветру: избы топятся по-чёрному, дым из волоковых окон и двери (слово владельца 30.11)
     num["features"]["smoke"] = bool(vsmoke and hasattr(vsmoke, "plume"))
     if num["features"]["smoke"]:
         vsmoke.set_wind(*WIND)                        # ветер один на сцену (свойство сцены wind_ms)
         num["smoke"] = []
-        for i, top in enumerate(smoke_from):          # чуть ниже кромки: дым идёт из короба (как smoke_probe)
-            objs = vsmoke.plume("smoke_%d" % i, (top[0], top[1], top[2] - 0.12), seed=A.seed * 10 + i)
-            num["smoke"].append({k: objs[0][k] for k in ("height_m", "length_m", "lean_deg") if k in objs[0]})
-    num["smoke_from"] = [[round(c, 2) for c in s_] for s_ in smoke_from]
+        for i, (ms_, st_) in enumerate(smoke_from):   # волоковые окна и дверь — клубами, как струя (vsmoke.izba_smoke)
+            for kind, at, objs in vsmoke.izba_smoke("smoke_%d" % i, ms_, st_, seed=A.seed * 10 + i):
+                num["smoke"].append(dict(kind=kind, at=[round(c, 2) for c in at],
+                                         **({k: objs[0][k] for k in ("height_m", "length_m", "lean_deg") if k in objs[0]}
+                                            if objs else {})))
+    num["smoke_houses"] = len(smoke_from)
 
     # ---- люди
     frames = []

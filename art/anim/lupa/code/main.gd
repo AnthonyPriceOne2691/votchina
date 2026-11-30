@@ -22,10 +22,10 @@ const LATITUDE := 58.5           # как SunClock игры: Руса, Ладо�
 const DECLINATION := 21.0
 const DAY_HOUR := 16.0
 const HOTSPOT := Vector2(19.0, 19.0)   # центр стекла на значке лупы — точка, куда смотрит лупа
-const INTERIOR := "res://assets/interior/int_izba_s1.glb"
+## У каждой избы своё убранство: копоть сидит на брёвнах именно этой избы (bld_izba_sN → int_izba_sN, как в окне игры)
 const BUILDINGS := [
-	["bld_izba_s1", Vector3(0.0, 0.0, 0.0), 0.0, INTERIOR],
-	["bld_izba_s2", Vector3(-8.6, 0.0, -3.4), 16.0, INTERIOR],
+	["bld_izba_s1", Vector3(0.0, 0.0, 0.0), 0.0, "res://assets/interior/int_izba_s1.glb"],
+	["bld_izba_s2", Vector3(-8.6, 0.0, -3.4), 16.0, "res://assets/interior/int_izba_s2.glb"],
 	["bld_barn_s1", Vector3(8.2, 0.0, -4.2), -14.0, ""],
 ]
 const SHOTS := [
@@ -143,8 +143,7 @@ func _build_world() -> void:
 func _build_buildings() -> void:
 	if ResourceLoader.exists("res://assets/chr_man.glb"):
 		man_scene = load("res://assets/chr_man.glb")
-	if ResourceLoader.exists("res://assets/chr_poses_test.glb"):
-		poses_scene = load("res://assets/chr_poses_test.glb")
+	# позы дома — в общем chr_man.glb (art/anim/clips.py), как их берёт окно игры; отдельный chr_poses_test.glb не нужен
 	for b in BUILDINGS:
 		var path := "res://assets/%s.glb" % b[0]
 		if not ResourceLoader.exists(path):
@@ -482,7 +481,7 @@ func _write(path: String, extra: Dictionary) -> void:
 		"вертикальная_синхронизация": DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
 		"камера": {"наклон_град": rad_to_deg(pitch), "угол_град": FOV_DEG, "поворот_град": rad_to_deg(yaw)},
 		"убранство": izba.interior.source if izba.interior != null else "не загружено",
-		"позы": "chr_poses_test.glb" if poses_scene != null else "нет — люди стоят у своих мест (anm_stand-loop)",
+		"позы": "chr_man.glb" if man_scene != null else "нет фигуры",
 	}
 	report.merge(extra)
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
