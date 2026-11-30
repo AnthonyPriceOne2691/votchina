@@ -75,11 +75,13 @@ public static class GlossaryTests
         string[] line = ["- Пробный-стенд крутит движение."];
         Assert.Equal(Verdict.Info, Get(Docs(line, Term("q", "пробный-смотр", "предложен", ["пробный-стенд"])), "К3:вместо:план.md:1:пробный-стенд")?.Verdict, "«предложен» — подсказка, справочно");
         Assert.True(Instead(Docs(line, Term("q", "пробный-смотр", "открыт", ["пробный-стенд"]))).Count == 0, "«открыт» — не проверяется");
-        foreach (var (status, what) in new (JsonNode?, string)[] { ("решен", "«решен» без ё"), ("Решён", "с большой буквы"), ("решён ", "лишний пробел"), (null, "нет статуса") })
+        foreach (var (status, what) in new (JsonNode?, string)[] { ("решен", "«решен» без ё"), ("Решён", "с большой буквы"), ("решён ", "лишний пробел"), (null, "нет статуса"), (5, "числом") })
         {
             var r = Docs(line, Term("q", "пробный-смотр", status, ["пробный-стенд"]));
             Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:q:status")?.Verdict, what + ": находка К0, а не тихий выход термина из проверки");
+            Assert.False(Get(r, "К0:glossary:q:status")!.Title.Contains("«»", StringComparison.Ordinal), what + ": в находке — что записано, а не пустые «»");
         }
+        Assert.Contains("статус 5 не из списка", Get(Docs(line, Term("q", "пробный-смотр", 5, ["пробный-стенд"])), "К0:glossary:q:status")!.Title, "статус числом — сырой JSON");
         var str = Docs(line, root =>
         {
             Term("q", "пробный-смотр", "решён", [])(root);
@@ -235,6 +237,19 @@ public static class GlossaryTests
     public static void Markers_do_not_leak_from_the_next_line() =>
         Assert.Equal(Verdict.Edge, Get(Docs(["- Старина-проба", "- нет, это другое."], Gone("старина-проба")), "К3:план.md:1:старина-проба")?.Verdict,
             "«нет» следующего пункта — не отметка слова в конце строки");
+
+    [Test("проверка 30.11: строгое слово внутри длинной подсказки — строгая находка, а не только подсказка")]
+    public static void Strict_word_is_not_hidden_inside_a_hint()
+    {
+        var r = Docs(["- Стенд-проба анимаций крутится."], All(Term("h", "смотр-проба", "предложен", ["стенд-проба анимаций"]), Term("s", "стан-проба", "решён", ["стенд-проба"])));
+        Assert.Equal("К3:вместо:план.md:1:стенд-проба", string.Join(", ", Instead(r).Select(f => f.Key)), "место берёт строгое слово, подсказка с ним не дублируется");
+        Assert.Equal(Verdict.Edge, Get(r, "К3:вместо:план.md:1:стенд-проба")?.Verdict, "и это находка уровня К3, а не «справочно»");
+    }
+
+    [Test("проверка 30.11: ушедшее слово целиком в следующей строке — находка там, а не на этой")]
+    public static void Obsolete_word_on_the_next_line_belongs_there() =>
+        Assert.Equal("К3:план.md:2:старина-проба", string.Join(", ", Docs(["- Обычная строка.", "- Старина-проба тут."], Gone("старина-проба")).Findings
+            .Where(f => f.Key.StartsWith("К3:план", StringComparison.Ordinal)).Select(f => f.Key)), "стык строк ищет только обороты, начатые на этой строке");
 
     [Test("проверка 30.11: порчи, что выжили, — строгость у двух терминов, оборот дважды, места по сведённой строке")]
     public static void Strict_twice_and_folded_places()
