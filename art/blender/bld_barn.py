@@ -30,7 +30,7 @@ def v_kleti_na_lagah(rng, wood, props):
     vsrub.vymostka(rng, wood, info, door_x - 1.05, door_x + 1.05, face_y - 1.55, face_y - 0.05, along="x")
     vsrub.shegla(rng, wood, info, G, "y-", door_x, z_sill, origin=(0.0, oy, 0.0), reach=1.0)
     vprops.sacks(props, rng, (-2.05, face_y - 0.95), n=5, yaw_deg=4.0)
-    vprops.kad(props, rng, (1.85, face_y - 0.75, 0.0))
+    vprops.kad(props, rng, (1.85, face_y - 0.75, 0.0), info=info)
     info["facts"] = "сруб 6×4,4 м, тонкий лес — 8 венцов на 2,1 м, конёк %.1f м, дрань" % info["ridge_m"]
     info["figure"] = (1.15, face_y - 1.45, -25.0)
     return info
@@ -44,7 +44,7 @@ def v_dvoinya(rng, wood, props):
     face_y = oy - (G["ay"] + G["r"])
     vsrub.vymostka(rng, wood, info, -1.05, 1.05, face_y - 1.35, face_y - 0.05, along="y")
     vprops.sacks(props, rng, (-2.55, face_y - 0.9), n=6, yaw_deg=-3.0)
-    vprops.kad(props, rng, (2.35, face_y - 0.7, 0.0))
+    vprops.kad(props, rng, (2.35, face_y - 0.7, 0.0), info=info)
     info["facts"] = ("клети 3,2×4,4 м и сени 2,4 м — всего %.1f м, конёк %.1f м, тёс; проём сеней %.1f×%.1f м"
                      % (info["length_m"], info["ridge_m"], info["seni_clear_m"], info["seni_open_h_m"]))
     info["figure"] = (1.25, face_y - 1.6, -25.0)
@@ -71,7 +71,7 @@ def v_ambary_na_stulyah(rng, wood, props):
         ridge = info["ridge_m"]
         deck = z_deck
     vprops.sacks(props, rng, (-2.75, front + 0.5), n=3, yaw_deg=0.0, mat=False, z=deck)   # кули на рундуке
-    vprops.kad(props, rng, (3.55, front - 0.55, 0.0))
+    vprops.kad(props, rng, (3.55, front - 0.55, 0.0), info=info_all)
     vprops.sacks(props, rng, (0.0, front - 0.6), n=4, yaw_deg=90.0)
     info_all["log_m"] = round(info_all["log_m"], 2)
     info_all.update(ridge_m=ridge, deck_m=info["porch"]["deck_m"], steps=info["porch"]["steps"])
