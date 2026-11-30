@@ -42,8 +42,8 @@ prep() {
     for ext in .glb .json _stages.json; do copy "$root/art/out/$m$ext" "$a/"; done
   done
   cp -p "$root"/art/out/tex/*.png "$a/tex/"
-  copy "$root/art/anim/out/chr_man.glb" "$a/"
-  copy "$root/art/anim/out/chr_poses_test.glb" "$a/"
+  copy "$root/art/anim/out/chr_man.glb" "$a/"            # фигура, ходьба, ноша и позы дома — один файл, как в игре
+  rm -f "$a/chr_poses_test.glb" "$a/chr_poses_test.glb.import"
   if [ -d "$root/art/anim/out/interior" ]; then
     mkdir -p "$a/interior/tex"
     cp -p "$root"/art/out/tex/*.png "$a/interior/tex/"

@@ -61,7 +61,8 @@ func setup(model: Node3D, info: Dictionary, stages: Dictionary) -> void:
 		box = b if first else box.merge(b)
 		first = false
 	top = box.end.y
-	var params: Dictionary = info.get("params", {})
+	# params — в json стадий (так их видит игра: в game/art/models лежат только стадии), иначе — в json модели
+	var params: Dictionary = stages.get("params", info.get("params", {}))
 	wall_top = float(params.get("height", box.size.y * 0.45))
 	var door: Dictionary = stages.get("door", {})
 	if door.has("center"):
