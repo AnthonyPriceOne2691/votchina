@@ -92,12 +92,12 @@ public static class SiteTests
                 {
                     var f = new Footprint(4800 + off, 4800 + off / 2, angle, w, h);
                     var cells = f.Cells(m, Cell);
-                    var e = f.Entry(Cell, ahead, step, cells, 32);
+                    var e = f.Entry(Cell, 0, ahead, step, cells, 32);
                     places++;
                     Assert.True(m.In(e.X, e.Y), $"{w}×{h} под {angle}°, сдвиг {off}: вход ({e.X}, {e.Y}) на карте");
                     Assert.False(cells.Contains(m.Index(e.X, e.Y)), $"{w}×{h} под {angle}°, сдвиг {off}: вход ({e.X}, {e.Y}) — своя клетка");
                     // шаг в километр сразу уводит за предел: (−1, −1) значит, что точка в 2 м перед дверью была своей
-                    if (f.Entry(Cell, ahead, 100_000, cells, 32) == (-1, -1)) farther++;
+                    if (f.Entry(Cell, 0, ahead, 100_000, cells, 32) == (-1, -1)) farther++;
                 }
         Assert.True(farther * 20 > places, $"точку дальше 2 м уводили на {farther} местах из {places} — перебор ловит углы 29–61°");
         Assert.True(Fresh().Submit("build house 3290 3070 28").Ok, "пример проверяющего: изба под 28° на пустом лугу");
@@ -159,11 +159,11 @@ public static class SiteTests
     public static void Overlap_uses_the_sides_of_both_and_does_not_overflow()
     {
         var square = new Footprint(0, 0, 0, 2, 2); // 6 × 6 м, угол в (300, 300)
-        Assert.False(Footprint.Overlap(square, new Footprint(520, 520, 45, 2, 2), Cell, 0),
+        Assert.False(Footprint.Overlap(square, new Footprint(520, 520, 45, 2, 2), Cell, default),
             "ромб у угла квадрата: по сторонам квадрата тени перекрыты, разделяет только сторона ромба");
-        Assert.True(Footprint.Overlap(square, new Footprint(480, 480, 45, 2, 2), Cell, 0), "на 40 см ближе — пересекаются");
+        Assert.True(Footprint.Overlap(square, new Footprint(480, 480, 45, 2, 2), Cell, default), "на 40 см ближе — пересекаются");
         // в int разность середин переполнилась бы и вышла 201 см — «рядом»
-        Assert.False(Footprint.Overlap(new Footprint(int.MaxValue - 100, 0, 0, 2, 2), new Footprint(int.MinValue + 100, 0, 0, 2, 2), Cell, 0),
+        Assert.False(Footprint.Overlap(new Footprint(int.MaxValue - 100, 0, 0, 2, 2), new Footprint(int.MinValue + 100, 0, 0, 2, 2), Cell, default),
             "на разных краях int — 43 тыс. км друг от друга, а не рядом");
     }
 

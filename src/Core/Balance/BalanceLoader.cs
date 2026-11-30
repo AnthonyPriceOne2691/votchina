@@ -125,9 +125,14 @@ public static class BalanceLoader
     /// <summary>
     /// Смысл построек, который схема одна не держит (заявка «дерево построек»): место — из известных, а место в радиусе работы —
     /// с радиусом; кусок линии — 1×1; родитель в дереве есть, он не позже этапом и кругов нет — значит, от старта открывается всё.
+    /// Полоса зазора задана (заявка «сдвиг двери»).
     /// </summary>
     static void CheckBuildings(BalanceData data, List<LoadError> errors)
     {
+        var c = data.Buildings.Construction;
+        if (c.SideMargin is null && c.Gap is null)
+            errors.Add(new("buildings.json", "construction.side_margin", null,
+                "нет полосы зазора (14.9): нужно side_margin — полоса с боков и сзади, м, — или прежний gap"));
         foreach (var bl in data.Buildings.Buildings)
         {
             CheckPlace(bl, errors);
@@ -137,6 +142,7 @@ public static class BalanceLoader
             CheckParent(data, bl, errors);
         }
     }
+
 
     static void CheckPlace(Building bl, List<LoadError> errors)
     {

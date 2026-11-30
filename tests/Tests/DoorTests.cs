@@ -1,0 +1,259 @@
+using System.Text.Json.Nodes;
+using Votchina.Core;
+using Votchina.Core.Balance;
+using Votchina.Core.Maps;
+using Votchina.Core.Sim;
+
+namespace Votchina.Tests;
+
+/// <summary>
+/// Полосы зазора и вход у двери (заявка геймдизайнера «сдвиг двери», 30.11; механика 14.5, 14.9). Чисел полос в таблицах ещё нет:
+/// поля завело ядро, числа внесёт геймдизайнер, — поэтому таблицы здесь с патчем: front_margin 3 м, side_margin 1,5 м, без gap.
+/// Изба 2×2 — 6 × 6 м; карта — тестовая 32×32 (<see cref="TestWorld"/>).
+/// </summary>
+public static class DoorTests
+{
+    const int Cell = 300;
+
+    static readonly BalanceData T = Tables(c =>
+    {
+        c.Remove("gap");
+        c["front_margin"] = Metres("полоса перед дверью", 3);
+        c["side_margin"] = Metres("полоса с боков и сзади", 1.5);
+    });
+
+    static JsonObject Metres(string name, double v) => new() { ["name"] = name, ["v"] = v, ["unit"] = "м", ["st"] = "прикидка" };
+
+    /// <summary>Таблицы с правкой раздела construction.</summary>
+    static LoadResult Load(Action<JsonObject> construction) => BalanceLoader.Load(n =>
+    {
+        string text = Repo.ReadBalance(n);
+        if (n != "buildings") return text;
+        var root = JsonNode.Parse(text)!;
+        construction(root["construction"]!.AsObject());
+        return root.ToJsonString();
+    });
+
+    static BalanceData Tables(Action<JsonObject> construction)
+    {
+        var r = Load(construction);
+        return r.Data ?? throw new InvalidOperationException("таблицы с полосами не загрузились: " + string.Join("; ", r.Errors.Select(e => $"{e.Path}: {e.Text}")));
+    }
+
+    /// <summary>Партия на тестовой карте без построек старта: пары ставим на чистый луг.</summary>
+    static Game Empty(BalanceData b, MapData? map = null)
+    {
+        var g = Game.New(b, new Settings(1, 32, Season.Summer), map ?? TestWorld.Map());
+        g.W.Buildings.Clear();
+        return g;
+    }
+
+    /// <summary>
+    /// Вторая изба у первой (середина (3000, 3000), угол a), стены в wall см друг от друга: «дверь к двери» — вторая развёрнута
+    /// на 180°; «бок к боку»; «дверью к боку» — вторая на 90°, боком к двери первой; «дверью к спине» — вторая так же, спиной к двери.
+    /// </summary>
+    static string Second(string how, int a, int wall)
+    {
+        double th = a * Math.PI / 180, d = 600 + wall;
+        var (dx, dy, turn) = how switch
+        {
+            "бок к боку" => (Math.Cos(th), Math.Sin(th), 0),
+            "дверь к двери" => (-Math.Sin(th), Math.Cos(th), 180),
+            "дверью к боку" => (-Math.Sin(th), Math.Cos(th), 90),
+            _ => (-Math.Sin(th), Math.Cos(th), 0),
+        };
+        return $"build house {3000 + (int)Math.Round(d * dx)} {3000 + (int)Math.Round(d * dy)} {(a + turn) % 360}";
+    }
+
+    [Probe("закладка: клетки и зазор")]
+    [Test("14.9")]
+    public static void Strips_door_to_door_6_m_side_to_side_3_m_door_to_side_4_5_m()
+    {
+        foreach (var (how, need) in new[] { ("дверь к двери", 600), ("бок к боку", 300), ("дверью к боку", 450), ("дверью к спине", 450) })
+            foreach (int a in new[] { 0, 30, 135 })
+            {
+                // под 0° — ровно по заявке (5,9 и 6,0 м); под углом середина второй округлена до сантиметра — ±5 см
+                var walls = a == 0 ? new[] { (need - 10, false), (need, true) } : new[] { (need - 5, false), (need + 5, true) };
+                foreach (var (wall, ok) in walls)
+                {
+                    var g = Empty(T);
+                    Assert.True(g.Submit($"build house 3000 3000 {a}").Ok, "первая изба");
+                    string before = g.Hash();
+                    var o = g.Submit(Second(how, a, wall));
+                    string what = $"{how} под {a}°, стены в {wall} см";
+                    if (ok) Assert.True(o.Ok, what + ": " + o.Text);
+                    else
+                    {
+                        Assert.Equal("too_close", o.Code, what + ": " + o.Text);
+                        Assert.Equal(before, g.Hash(), "отказ ничего не меняет");
+                    }
+                }
+            }
+        var t = Empty(T);
+        t.Submit("build house 3000 3000 0");
+        Assert.Contains("3 м перед дверью и 1,5 м с боков", t.Submit(Second("дверь к двери", 0, 590)).Text, "отказ называет обе полосы");
+    }
+
+    [Probe("закладка: край карты")]
+    [Test("14.9")]
+    public static void Edge_is_3_m_from_a_wall_and_4_5_m_from_the_door()
+    {
+        int far = 32 * Cell;
+        var m = TestWorld.Map();
+        for (int y = 10; y <= 16; y++)
+            for (int x = 26; x <= 31; x++)
+            {
+                m.LandLayer[m.Index(x, y)] = (byte)Land.Meadow;
+                m.TreeLayer[m.Index(x, y)] = 0;
+            }
+        foreach (var (cmd, ok, what) in new[]
+        {
+            ("build house 600 3900 0", true, "запад, бок в 300 см"), ("build house 599 3900 0", false, "запад, бок в 299 см"),
+            ($"build house {far - 600} 3900 0", true, "восток, бок в 300 см"), ($"build house {far - 599} 3900 0", false, "восток, бок в 299 см"),
+            ("build house 4500 600 0", true, "север, спина в 300 см"), ("build house 4500 599 0", false, "север, спина в 299 см"),
+            ($"build house 4500 {far - 750} 0", true, "юг, дверь в 450 см"), ($"build house 4500 {far - 749} 0", false, "юг, дверь в 449 см"),
+            ("build house 4500 750 180", true, "север, дверь в 450 см"), ("build house 4500 749 180", false, "север, дверь в 449 см"),
+            ("build house 750 3900 90", true, "запад, дверь в 450 см"), ("build house 749 3900 90", false, "запад, дверь в 449 см"),
+            ($"build house {far - 750} 3900 270", true, "восток, дверь в 450 см"), ($"build house {far - 749} 3900 270", false, "восток, дверь в 449 см"),
+            // под 45°: угол полосы перед дверью — западнее всех, касается карты, ужатой на 1,5 м, при x = 893
+            ("build house 893 4800 45", true, "изба под 45°, 893"), ("build house 892 4800 45", false, "изба под 45°, 892"),
+        })
+        {
+            var g = Empty(T, m);
+            string before = g.Hash();
+            var o = g.Submit(cmd);
+            if (ok) Assert.True(o.Ok, what + ": " + o.Text);
+            else
+            {
+                Assert.Equal("edge", o.Code, what + ": " + o.Text);
+                Assert.Contains("3 м от стены или 4,5 м от двери", o.Text, "текст отказа — обе полосы");
+                Assert.Equal(before, g.Hash(), "отказ ничего не меняет");
+            }
+        }
+    }
+
+    /// <summary>
+    /// «Вход касается двери» (находка проверяющего окна, 30.11): луч от двери по нормали наружу проходит через клетку входа
+    /// и входит в неё не дальше диагонали клетки. Луч, а не «соседняя клетка»: клетка у середины стены — тоже соседняя
+    /// с клеткой двери, по диагонали, и прежний вход эту проверку прошёл бы.
+    /// </summary>
+    [Probe("закладка: вход")]
+    [Test("14.5")]
+    public static void Door_line_enters_the_entry_cell_within_a_cell_diagonal_at_any_angle()
+    {
+        var m = TestWorld.Map();
+        var c = T.Buildings.Construction;
+        int ahead = (int)(c.DoorAhead.Value.Raw / 10), step = (int)(c.DoorStep.Value.Raw / 10);
+        var sizes = T.Buildings.Buildings.Select(b => (W: b.Size[0], H: b.Size[1])).Distinct().ToList();
+        int places = 0;
+        foreach (var (w, h) in sizes)
+            foreach (int door in new[] { -90, 0, 90, w * Cell / 2 - 1 })
+                for (int angle = 0; angle < 360; angle++)
+                    foreach (int off in new[] { 0, 70, 150, 230 })
+                    {
+                        var f = new Footprint(4800 + off, 4800 + off / 2, angle, w, h);
+                        var cells = f.Cells(m, Cell);
+                        var e = f.Entry(Cell, door, ahead, step, cells, 32);
+                        string at = $"{w}×{h} под {angle}°, дверь {door} см, сдвиг {off}: вход ({e.X}, {e.Y})";
+                        Assert.True(m.In(e.X, e.Y) && !cells.Contains(m.Index(e.X, e.Y)), at + " — на карте и не своя клетка");
+                        var (tin, tout) = DoorLine(f, door, e);
+                        Assert.True(tin <= tout && tout > 0, at + " — луч от двери не проходит через клетку входа");
+                        Assert.True(tin <= Cell * Math.Sqrt(2), $"{at} — луч от двери входит в клетку только в {tin:0} см");
+                        places++;
+                    }
+        Assert.True(places >= 4 * 4 * 360 * 4, $"мест проверено {places}");
+    }
+
+    /// <summary>Где луч от двери по нормали наружу идёт по клетке e: (вход, выход), см от двери; клетка шире на 2 см — ядро округляет до сантиметра.</summary>
+    static (double In, double Out) DoorLine(Footprint f, int door, (int X, int Y) e)
+    {
+        double th = f.Angle * Math.PI / 180, ux = Math.Cos(th), uy = Math.Sin(th), nx = -Math.Sin(th), ny = Math.Cos(th);
+        double px = f.Cx + door * ux + f.H * Cell / 2.0 * nx, py = f.Cy + door * uy + f.H * Cell / 2.0 * ny;
+        double tin = double.NegativeInfinity, tout = double.PositiveInfinity;
+        Slab(px, nx, e.X * Cell - 2, e.X * Cell + Cell + 2);
+        Slab(py, ny, e.Y * Cell - 2, e.Y * Cell + Cell + 2);
+        return (tin, tout);
+
+        void Slab(double p, double d, double lo, double hi)
+        {
+            if (Math.Abs(d) < 1e-9)
+            {
+                if (p < lo || p > hi) tin = double.PositiveInfinity;
+                return;
+            }
+            double a = (lo - p) / d, b = (hi - p) / d;
+            tin = Math.Max(tin, Math.Min(a, b));
+            tout = Math.Min(tout, Math.Max(a, b));
+        }
+    }
+
+    [Test("14.9")]
+    public static void Strips_come_from_side_and_front_margins_or_from_half_the_old_gap()
+    {
+        foreach (var (b, front, side, what) in new[]
+        {
+            (TestWorld.B, 150, 150, "нынешние таблицы: только gap 3 — по 1,5 м со всех сторон, как было"),
+            (Tables(c => { c.Remove("gap"); c["side_margin"] = Metres("с боков", 1.25); }), 125, 125, "только side_margin 1,25 — спереди как с боков"),
+            (Tables(c => c["front_margin"] = Metres("перед дверью", 3)), 300, 150, "gap 3 и front_margin 3 — с боков половина gap"),
+            (Tables(c => c["side_margin"] = Metres("с боков", 1.25)), 125, 125, "gap 3 и side_margin 1,25 — gap уже не в счёт"),
+        })
+            foreach (var (how, need) in new[] { ("дверь к двери", 2 * front), ("бок к боку", 2 * side) })
+                foreach (var (wall, ok) in new[] { (need - 10, false), (need, true) })
+                {
+                    var g = Empty(b);
+                    Assert.True(g.Submit("build house 3000 3000 0").Ok, "первая изба");
+                    var o = g.Submit(Second(how, 0, wall));
+                    Assert.Equal(ok ? "ok" : "too_close", o.Code, $"{what}: {how}, стены в {wall} см — {o.Text}");
+                }
+    }
+
+    [Test("14.9")]
+    public static void No_strip_and_no_gap_is_a_load_error()
+    {
+        var none = Load(c => c.Remove("gap"));
+        Assert.False(none.Ok, "ни gap, ни side_margin — таблицы не грузятся");
+        Assert.True(none.Errors.Any(e => e.Path == "construction.side_margin"), "ошибка называет поле: " + string.Join("; ", none.Errors.Select(e => e.Path)));
+    }
+
+    /// <summary>
+    /// Находка клиента (30.11): на зерне 1 старт ставил вход амбара в спину избы в 3 м. Старт проходит ту же проверку, что
+    /// и закладка (Start.FindSpot → CheckSite), — здесь полосы считаем сами, прямоугольниками под 0°, без кода ядра.
+    /// </summary>
+    [Test("14.9")]
+    public static void Start_buildings_keep_their_strips_on_100_seeds_of_every_size()
+    {
+        int maps = 0, pairs = 0;
+        foreach (int size in new[] { 64, 96, 128 })
+            for (ulong seed = 1; seed <= 100; seed++)
+            {
+                var g = Game.New(T, new Settings(seed, size, (Season)(int)(seed % 4)));
+                var bs = g.W.Buildings;
+                long far = (long)size * Cell;
+                string at = $"зерно {seed}, карта {size}";
+                foreach (var x in bs)
+                {
+                    Assert.Equal(0, x.Angle, at + ": старт ставит прямо");
+                    var r = Strip(x);
+                    Assert.True(r.X0 >= 150 && r.Y0 >= 150 && r.X1 <= far - 150 && r.Y1 <= far - 150, $"{at}: «{x.Type}» №{x.Id} с полосой — за краем, ужатым на 1,5 м");
+                }
+                for (int i = 0; i < bs.Count; i++)
+                    for (int j = i + 1; j < bs.Count; j++)
+                    {
+                        var (p, q) = (Strip(bs[i]), Strip(bs[j]));
+                        Assert.True(p.X1 <= q.X0 || q.X1 <= p.X0 || p.Y1 <= q.Y0 || q.Y1 <= p.Y0,
+                            $"{at}: полосы «{bs[i].Type}» №{bs[i].Id} ({bs[i].Cx}, {bs[i].Cy}) и «{bs[j].Type}» №{bs[j].Id} ({bs[j].Cx}, {bs[j].Cy}) заходят друг на друга");
+                        pairs++;
+                    }
+                maps++;
+            }
+        Assert.True(maps == 300 && pairs >= 300, $"карт {maps}, пар {pairs}");
+    }
+
+    /// <summary>Постройка под 0° с полосой, см: 1,5 м с боков и сзади (на север), 3 м перед дверью (на юг).</summary>
+    static (long X0, long Y0, long X1, long Y1) Strip(MapBuilding x)
+    {
+        var def = T.BuildingOrThrow(x.Type);
+        long hw = def.Size[0] * Cell / 2, hh = def.Size[1] * Cell / 2;
+        return (x.Cx - hw - 150, x.Cy - hh - 150, x.Cx + hw + 150, x.Cy + hh + 300);
+    }
+}
