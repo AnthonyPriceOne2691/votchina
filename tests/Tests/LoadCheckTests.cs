@@ -121,4 +121,20 @@ public static class LoadCheckTests
         Assert.True(uses > 10, $"мест найдено {uses}");
         Assert.True(misses.Count == 0, "число таблиц берут целым, а поле не помечено [Whole]:\n  " + string.Join("\n  ", misses));
     }
+
+    /// <summary>Подсадка: пометка «целое» на строке — проверка её не умеет.</summary>
+    public sealed class PlantedWhole
+    {
+        [Whole] public string Name { get; init; } = "";
+        [Whole] public P? Fine { get; init; }
+    }
+
+    [Probe("таблицы: целое число")]
+    [Test("§12")]
+    public static void Whole_mark_stands_only_on_numbers()
+    {
+        var schema = typeof(BalanceData).Assembly.GetTypes().Where(t => t.Namespace == typeof(BalanceData).Namespace);
+        Assert.Equal(0, WholeAttribute.Misplaced(schema).Count, "в схеме пометки — только на числах: " + string.Join("; ", WholeAttribute.Misplaced(schema)));
+        Assert.Equal("PlantedWhole.Name: String", string.Join("; ", WholeAttribute.Misplaced([typeof(PlantedWhole)])), "пометка на строке — находка, на числе — нет");
+    }
 }

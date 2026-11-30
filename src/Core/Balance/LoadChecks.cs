@@ -13,6 +13,24 @@ namespace Votchina.Core.Balance;
 public sealed class WholeAttribute(int scale = 1) : Attribute
 {
     public int Scale { get; } = scale;
+
+    /// <summary>
+    /// Пометки не на тех полях: проверка целых умеет P, PR, PS и Fx — пометка на другом типе ничего бы не проверила.
+    /// Сверка схемы, без данных: «тип.поле: тип».
+    /// </summary>
+    public static IReadOnlyList<string> Misplaced(IEnumerable<Type> types)
+    {
+        ArgumentNullException.ThrowIfNull(types);
+        var found = new List<string>();
+        foreach (var t in types)
+            foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (!p.IsDefined(typeof(WholeAttribute), false)) continue;
+                var pt = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
+                if (pt != typeof(Fx) && pt != typeof(P) && pt != typeof(PR) && pt != typeof(PS)) found.Add($"{t.Name}.{p.Name}: {pt.Name}");
+            }
+        return found;
+    }
 }
 
 /// <summary>
