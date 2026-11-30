@@ -329,6 +329,33 @@ public static class EntryLawTests
         }
     }
 
+    [Test("закон 15: стройка в проходе запирает и для закладки ядра — изба в кармане за ней не встаёт, а встанет — закон видит")]
+    public static void Law15_site_in_the_gap_blocks_the_core_too()
+    {
+        var g = Fresh(Pocket(gap: Gap));
+        Bypass(g, "house", 8, 13, OnFreeMeadow(g, (x, _) => x > 8)); // стройка закрывает проход, вход — наружу
+        Quiet(g, "в кармане входов нет — закон молчит");
+        var o = g.Submit(TestWorld.Build("house", 4, 13));
+        Assert.Equal("unreachable", o.Code, "ядро: стройка — клетки постройки, сквозь неё к карману не пройти (проверка 30.11: порча «стройка не мешает заливке» выживала) — " + o.Text);
+        if (o.Ok) Quiet(g, "ядро пустило избу за стройкой — закон судит");
+    }
+
+    [Test("закон 15: канарейка в большом посёлке — сорок построек, тын на клетке входа, закон говорит «мимо»")]
+    public static void Law15_canary_in_a_big_town()
+    {
+        var m = new MapData(64) { StartX = 32, StartY = 32 }; // луг без воды и леса: места хватает
+        for (int i = 0; i < m.Cells; i++) m.Height[i] = 100;
+        var g = Fresh(m);
+        for (int y = 4; y < 60 && g.W.Buildings.Count < 40; y += 4)
+            for (int x = 4; x < 60 && g.W.Buildings.Count < 40; x += 4)
+                g.Submit(TestWorld.Build("house", x, y));
+        Assert.True(g.W.Buildings.Count >= 40, $"построек {g.W.Buildings.Count} — посёлок большой");
+        Quiet(g, "сорок построек — закон молчит");
+        var victim = g.W.Buildings[^1];
+        Bypass(g, "palisade", victim.Entry.X, victim.Entry.Y, _ => true);
+        Assert.True(Misses(g).Any(f => f.Key == $"{EntryLaw.Check}:вход:{victim.Id}"), "вход новейшей избы под тыном — закон обязан сказать «мимо» и в большом посёлке");
+    }
+
     // ---------- обстрел: снимок после каждой принятой команды ----------
 
     [Test("закон 15: обстрел — случайные закладки и снятия ядра на пяти картах и четырёх сезонах, закон молчит на каждом снимке")]
