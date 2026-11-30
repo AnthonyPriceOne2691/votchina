@@ -90,9 +90,12 @@ guarded() {
   _gstatus=0
   sandbox-exec -p "$nonet" "$@" > "$_glog" 2>&1 &
   _pid=$!
+  # Ctrl+C: фоновый Godot в sh сигнал прерывания не получает — гасим его сами, потом выход снимает замки.
+  trap 'kill "$_pid" 2>/dev/null; exit 130' INT TERM
   ( sleep "$_glim" && kill "$_pid" 2>/dev/null ) 2>/dev/null &
   _dog=$!
   { wait "$_pid" || _gstatus=$?; } 2>/dev/null
+  trap 'exit 130' INT TERM
   pkill -P "$_dog" 2>/dev/null || true; kill "$_dog" 2>/dev/null || true
   { wait "$_dog" || true; } 2>/dev/null
   sed -i '' -e "s/${esc}\[[0-9;]*m//g" "$_glog"
@@ -138,8 +141,16 @@ case "${1:-help}" in
     _limit=300; strict selftest "$godot" --headless --path . -- --selftest
     grep -h "самопроверка" "$log_dir/selftest.log"
     mkdir -p "$log_dir"
+    grep -h "окно = ядро" "$log_dir/check.log"
+    # «Окно = ядро» на 24 картах: постройки, углы, высоты в серединах клеток, вода и суша по своим сторонам.
+    _limit=600; strict sweep "$godot" --headless --path . -- --sweep 24
+    grep -h "на 24 картах" "$log_dir/sweep.log"
     for fault in pan zoom; do
       caught "$fault" "$godot" --headless --path . -- --selftest --fault "$fault"
+    done
+    # Подсадки «окно = ядро»: знак угла, Cx и Cy местами, земля выше, «откуда» за «куда» — самопроверка обязана поймать.
+    for fault in angle transpose height from; do
+      caught "$fault" "$godot" --headless --path . -- --check 5 --fault "$fault"
     done
     # Подсадка dishonest: первое зерно будто без честной карты — окно обязано сказать игроку и открыть карту по другому зерну.
     _limit=300; strict dishonest "$godot" --headless --path . -- --check 30 --fault dishonest
@@ -149,12 +160,19 @@ case "${1:-help}" in
       exit 1
     fi
     # Окно на пару секунд: ветер доходит до шейдеров — без экрана у Godot нет видеокарты, проверить нечем.
-    small="--windowed --resolution 640x360 --position 40,60 --always-on-top"
-    _limit=120; strict wind "$godot" --path . $small -- --check 60 --wind 90 2
-    grep -q "ветер: в шейдерах как задано" "$log_dir/wind.log" \
-      || { echo "ветер: проверка в окне не сказала «как задано» — out/log/wind.log" >&2; exit 1; }
-    caught wind "$godot" --path . $small -- --check 60 --wind 90 2 --fault wind
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, ветер в окне — чисто; подсадки pan, zoom и wind пойманы, нечестное зерно заменено" ;;
+    # Нет экрана (вход не в Aqua, например по ssh) — так и пишем: ветер не проверен, а не «чисто».
+    windline="ветер в окне — чисто, подсадка wind поймана"
+    if [ "$(launchctl managername 2>/dev/null)" = "Aqua" ]; then
+      small="--windowed --resolution 640x360 --position 40,60 --always-on-top"
+      _limit=120; strict wind "$godot" --path . $small -- --check 60 --wind 90 2
+      grep -q "ветер: в шейдерах как задано" "$log_dir/wind.log" \
+        || { echo "ветер: проверка в окне не сказала «как задано» — out/log/wind.log" >&2; exit 1; }
+      caught wind "$godot" --path . $small -- --check 60 --wind 90 2 --fault wind
+    else
+      windline="нет экрана — ветер не проверен"
+      echo "$windline" >&2
+    fi
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; подсадки pan, zoom, angle, transpose, height, from пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate
