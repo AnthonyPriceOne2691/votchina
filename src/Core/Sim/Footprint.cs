@@ -106,25 +106,25 @@ public readonly record struct Footprint(int Cx, int Cy, int Angle, int W, int H)
     /// <summary>
     /// Прямоугольник, раздутый на полосы m, целиком в карте mapCm × mapCm, ужатой на margin см с каждой стороны
     /// (касание — можно). Край 14.9: край карты — стена соседа, раздутая, как и постройка, на полосу с боков.
+    /// Углы — без округления до сантиметра (× 2·One): округлённый вниз угол пускал к правому и нижнему краю на сантиметр ближе.
     /// </summary>
     public bool InsideMap(int cell, int mapCm, Margins m, long margin)
     {
+        long lo = 2 * margin * Trig.One, hi = 2 * (mapCm - margin) * Trig.One;
         for (int su = -1; su <= 1; su += 2)
             for (int sn = -1; sn <= 1; sn += 2)
             {
-                var (x, y) = Corner(cell, su, sn, m);
-                if (x < margin || y < margin || x > mapCm - margin || y > mapCm - margin) return false;
+                var (x, y) = Corner2(cell, su, sn, m);
+                if (x < lo || y < lo || x > hi || y > hi) return false;
             }
         return true;
     }
 
-    /// <summary>Угол прямоугольника, раздутого на полосы: su, sn — ±1 по осям u и n; спереди (sn = +1) — полоса перед дверью.</summary>
-    (long X, long Y) Corner(int cell, int su, int sn, Margins m)
+    /// <summary>Угол прямоугольника, раздутого на полосы, в см × 2·One: su, sn — ±1 по осям u и n; спереди (sn = +1) — полоса перед дверью.</summary>
+    (long X, long Y) Corner2(int cell, int su, int sn, Margins m)
     {
-        long hu = (long)W * cell / 2 + m.Side, hn = (long)H * cell / 2 + (sn > 0 ? m.Front : m.Side);
-        long x = (long)Cx + FloorDiv(su * hu * Ux + sn * hn * Nx, Trig.One);
-        long y = (long)Cy + FloorDiv(su * hu * Uy + sn * hn * Ny, Trig.One);
-        return (x, y);
+        long hu2 = (long)W * cell + 2 * m.Side, hn2 = (long)H * cell + 2 * (sn > 0 ? m.Front : m.Side);
+        return (2L * Cx * Trig.One + su * hu2 * Ux + sn * hn2 * Nx, 2L * Cy * Trig.One + su * hu2 * Uy + sn * hn2 * Ny);
     }
 
     /// <summary>
