@@ -29,6 +29,7 @@ sys.path.insert(0, HERE)
 import bpy            # noqa: E402,F401
 
 import bld_barn       # noqa: E402
+import vcloth         # noqa: E402
 import vgeo as g      # noqa: E402
 import vpiles         # noqa: E402
 import woodtex as wt  # noqa: E402
@@ -45,6 +46,7 @@ def build(seed):
     i = bld_barn.CHOSEN - 1
     rng = random.Random(seed * 1000 + i * 17 + 5)                 # как buildings.build_variant
     wood, props = g.MB(salt=seed * 100 + i), g.MB(salt=seed * 100 + i + 50)
+    props.cloth, props.wood = g.MB(salt=seed * 100 + i + 70), g.MB(salt=seed * 100 + i + 90)   # ткань, кадь
     wood.rec = []
     info = bld_barn.VARIANTS[i]["build"](rng, wood, props)
     G = info["geom"]
@@ -178,10 +180,17 @@ def main():
                             board_m2=round(sum(x["board_m2"] for x in ps), 2),
                             stakes=sum(1 for x in ps if x["what"] == "колышек"), triangles=tris))
     t1 = time.perf_counter()
-    ao = g.bake_ao([wood, props], samples=A.ao_samples, max_dist=1.1)
-    g.apply_ao(wood, ao[0], floor=0.42, grad=0.10, zref=5.0)
-    g.apply_ao(props, ao[1], floor=0.50, grad=0.0, zref=2.0)
+    cloth, pwood = props.cloth, props.wood
+    groups = [m for m in (wood, props, cloth, pwood) if m.V]
+    ao = dict(zip([id(m) for m in groups], g.bake_ao(groups, samples=A.ao_samples, max_dist=1.1)))
+    g.apply_ao(wood, ao[id(wood)], floor=0.42, grad=0.10, zref=5.0)
+    for m in (props, cloth, pwood):
+        if m.V:
+            g.apply_ao(m, ao[id(m)], floor=0.50, grad=0.0, zref=2.0)
     wood.C = [tuple(x / wt.MEAN for x in c) for c in wood.C]
+    pwood.C = [tuple(x / wt.MEAN for x in c) for c in pwood.C]
+    cloth.C = [tuple(x / vcloth.MEAN for x in c) for c in cloth.C]
+    csheet = vcloth.build_sheet(os.path.join(A.out, "tex"), "bast")
     t2 = time.perf_counter()
     root = g.make_root(name)
     objs = [root, g.make_object(name + "_mesh", wood, mat, root, uv=True, piece_uv=True, stakes=stake_ids)]
@@ -189,10 +198,17 @@ def main():
     g.export_glb(glb, objs, tex=True)
     uris = ["tex/" + os.path.basename(sheet[k]) for k in ("col", "nrm")]
     g.glb_textures(glb, uris)
-    proot = g.make_root(name + "_props")
+    proot = g.make_root(name + "_props")                 # предметы у входа: цвет вершин, ткань, дерево
     pobjs = [proot, g.make_object(name + "_props_mesh", props, g.make_material("mat_props"), proot)]
+    if cloth.V:
+        pobjs.append(g.make_object(name + "_props_cloth", cloth,
+                                   g.make_material_tex("mat_cloth_bast", csheet["col"], csheet["nrm"]), proot, uv=True))
+    if pwood.V:
+        pobjs.append(g.make_object(name + "_props_wood", pwood, mat, proot, uv=True))
     pglb = os.path.join(A.out, name + "_props.glb")
-    g.export_glb(pglb, pobjs, tex=False)
+    g.export_glb(pglb, pobjs, tex=True)
+    g.glb_textures(pglb, None, by_material={"mat_wood_grain": tuple(uris),
+                                            "mat_cloth_bast": ("tex/cloth_bast_col.png", "tex/cloth_bast_nrm.png")})
     G = info["geom"]
     oy, hy = G["oy"], G["ay"] + G["r"]
     L = info["length_m"]
@@ -223,10 +239,12 @@ def main():
         drop_m=0.6, stakes_until=first_board - 1, logs_until=first_board - 1,
         plot=dict(half_m=[round(L / 2 + 1.18, 2), round(hy + 1.18, 2)], center=[0.0, 0.0, round(-oy, 3)],
                   shape="прямоугольник со скруглёнными углами вокруг колышков"),
+        props_materials=dict(mat_props="цвет вершин (sRGB) — зерно", mat_cloth_bast="лист рогожи tex/cloth_bast_*.png",
+                             mat_wood_grain="лист дерева, без стройки: всё видно, колышков нет"),
         totals=dict(pieces=len(plist), logs=sum(x["logs"] for x in plist), log_m=round(tot_lm, 2),
                     boards=sum(x["boards"] for x in plist), board_m2=round(sum(x["board_m2"] for x in plist), 2),
                     wood_m3=round(sum(pvol.values()), 3), wood_m3_board_stage=round(tot_bv, 3),
-                    triangles=wood.tris(), triangles_props=props.tris()),
+                    triangles=wood.tris(), triangles_props=props.tris() + cloth.tris() + pwood.tris()),
         stages=st_list, pieces=plist)
     with open(os.path.join(A.out, name + "_stages.json"), "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=1, ensure_ascii=False)
@@ -236,7 +254,8 @@ def main():
     with open(os.path.join(A.out, name + ".json"), "w", encoding="utf-8") as fh:
         json.dump(st, fh, indent=1, ensure_ascii=False)
     print("BARN", name, json.dumps(dict(pieces=len(plist), stages=[(s_["key"], s_["pieces"]) for s_ in st_list],
-                                        first_board=first_board, tris=wood.tris(), props_tris=props.tris(),
+                                        first_board=first_board, tris=wood.tris(),
+                                        props_tris=props.tris() + cloth.tris() + pwood.tris(),
                                         glb=st["glb"]["bytes"], props=st["props_glb"]["bytes"]), ensure_ascii=False))
     print("VERDICT", "в порядке" if not bad else "мимо: " + "; ".join(bad))
     if bad:

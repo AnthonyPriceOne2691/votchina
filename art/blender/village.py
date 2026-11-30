@@ -29,8 +29,10 @@ sys.path.insert(0, HERE)
 import bpy                    # noqa: E402
 from mathutils import Matrix, Vector   # noqa: E402
 
+import vcloth                 # noqa: E402
 import vfence                 # noqa: E402
 import vgeo as g              # noqa: E402
+import vprops                 # noqa: E402
 import vlook                  # noqa: E402
 import vtown                  # noqa: E402
 import vtrees                 # noqa: E402
@@ -137,6 +139,8 @@ def main():
     wood = g.make_material_tex("mat_wood_grain", os.path.join(tex, "wood_g050_col.png"),
                                os.path.join(tex, "wood_g050_nrm.png"))
     props_mat = g.make_material("mat_props")
+    csheet = vcloth.build_sheet(tex, "bast")
+    cloth_mat = g.make_material_tex("mat_cloth_bast", csheet["col"], csheet["nrm"])
 
     # ---- постройки
     houses, doors, plots, smoke_from = [], [], [], []
@@ -156,10 +160,29 @@ def main():
             plots.append((x, y + 0.6, 5.0, 2.9, rot))
             pr = os.path.join(A.src, fn.replace(".glb", "_props.glb"))
             if os.path.exists(pr):
-                houses.append(g.import_model(pr, (x, y, 0.0), rot, props_mat, finished=True))
+                pms = g.import_model(pr, (x, y, 0.0), rot, props_mat, finished=True)
+                for o in pms:                         # предметы: ткань, дерево, цвет вершин — по имени сетки
+                    if o.name.endswith("_props_cloth"):
+                        o.data.materials[0] = cloth_mat
+                    elif o.name.endswith("_props_wood"):
+                        o.data.materials[0] = wood
+                houses.append(pms)
     bpy.context.view_layer.update()
     num["houses"] = dict(count=len(HOUSES), triangles=sum(sum(len(p.vertices) - 2 for p in o.data.polygons)
                                                          for ms in houses for o in ms if o.type == "MESH"))
+
+    # ---- двор видом, в метре от стен (вопрос 12): поленницы под свесом со стороны камеры и проулков
+    piles = g.MB(salt=A.seed * 13 + 5)
+    n_logs = 0
+    for start, along, ln in (((-7.38, 4.4), (0.0, 1.0), 2.6),     # изба слева — у восточной стены, в проулке
+                             ((7.38, 7.2), (0.0, -1.0), 2.4),     # изба справа — у западной стены
+                             ((-9.2, -9.38), (1.0, 0.0), 2.8)):   # изба за улицей — у задней стены, к камере
+        n_logs += vprops.polennitsa(piles, rng, start, along, length=ln, height=1.25)
+    ao = g.bake_ao([piles], samples=16, max_dist=1.1)
+    g.apply_ao(piles, ao[0], floor=0.42, grad=0.10, zref=2.0)
+    piles.C = [tuple(x / wt.MEAN for x in c) for c in piles.C]
+    g.make_object("polennitsy", piles, wood, uv=True)
+    num["polennitsy"] = dict(logs=n_logs, triangles=piles.tris(), bad_edges=g.manifold_errors(piles))
 
     # ---- мостовая — кусок посередине улицы
     pave = g.MB()
