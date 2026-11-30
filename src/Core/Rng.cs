@@ -26,7 +26,7 @@ public sealed class Rng
     {
         var r = new Rng(0, (initSeq << 1) | 1UL);
         r.NextU32();
-        r.state += initState;
+        r.state = unchecked(r.state + initState);
         r.NextU32();
         return r;
     }
@@ -35,7 +35,7 @@ public sealed class Rng
     public static Rng Create(ulong seed, string stream)
     {
         ulong key = Hash.Str(stream);
-        return FromSeed(Hash.Mix(seed ^ key), Hash.Mix(key + 0x9E3779B97F4A7C15UL));
+        return FromSeed(Hash.Mix(seed ^ key), Hash.Mix(unchecked(key + 0x9E3779B97F4A7C15UL)));
     }
 
     public uint NextU32()
@@ -52,7 +52,7 @@ public sealed class Rng
     {
         if (bound <= 0) throw new ArgumentOutOfRangeException(nameof(bound), bound, "граница должна быть больше нуля");
         uint b = (uint)bound;
-        uint threshold = unchecked(0u - b) % b;
+        uint threshold = unchecked(0u - b) % b; // 2^32 mod b — хвост, который отбрасываем
         while (true)
         {
             uint r = NextU32();

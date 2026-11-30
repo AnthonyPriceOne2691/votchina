@@ -38,7 +38,7 @@ def figure(location=(0.0, 0.0, 0.0), rot_deg=0.0, pose="anm_stand"):
     return new
 
 
-def preview_pair(name, target, out_dir, yaw=-20.0, ground_col=None):
+def preview_pair(name, target, out_dir, yaw=-20.0, ground_col=None, close_target=None):
     """Два кадра постройки камерой игры: <name>.png (28 м) и <name>_close.png (14 м). target — середина постройки
     на земле (x, y, 0). Свет — «день» (vlook), как у сверки с Godot. Возвращает пути и сведения о файлах."""
     os.makedirs(out_dir, exist_ok=True)
@@ -51,6 +51,7 @@ def preview_pair(name, target, out_dir, yaw=-20.0, ground_col=None):
     vlook.apply("day")
     g.render_png(far, res=FRAME, engine="eevee", samples=32, small=True,
                  game=dict(target=(x, y, 1.99), dist=28.0, yaw=yaw))
+    cx, cy = close_target if close_target else (x, y)     # крупно — ближе ко входу, если задано
     g.render_png(close, res=FRAME, engine="eevee", samples=32, small=True,
-                 game=dict(target=(x, y, 2.5), dist=14.0, yaw=yaw))
+                 game=dict(target=(cx, cy, 2.5), dist=14.0, yaw=yaw))
     return dict(far=far, close=close, bytes=[os.path.getsize(far), os.path.getsize(close)])

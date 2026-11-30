@@ -115,6 +115,11 @@ public static class BalanceLoader
             Goods = goods!, Roles = roles!, Buildings = buildings!, Logistics = logistics!, Trade = trade!,
             Money = money!, Threats = threats!, Regions = regions!,
         };
+        foreach (var bl in data.Buildings.Buildings)
+            if (bl.Place is { } pl && pl != Building.PlaceWater && pl != Building.PlaceForest)
+                errors.Add(new("buildings.json", $"buildings.{bl.Id}.place", null,
+                    $"неизвестное место «{pl}»: можно «{Building.PlaceWater}» или «{Building.PlaceForest}»"));
+        if (errors.Count > 0) return new(null, errors);
         data.Entries = EntryIndex.Build(data);
         data.Fingerprint = Fingerprint(n => texts.TryGetValue(n, out var t) ? t : "");
         return new(data, errors);

@@ -104,7 +104,7 @@ public sealed class AcceptedFile
     public required AcceptedItem[] Accepted { get; init; }
 }
 
-public sealed record StandData(Assumptions Assumptions, TargetsFile Targets, ClaimsFile Claims, AcceptedFile Accepted, ChecksFile Checks);
+public sealed record StandData(Assumptions Assumptions, TargetsFile Targets, ClaimsFile Claims, AcceptedFile Accepted, ChecksFile Checks, LawsFile Laws);
 
 public static class StandDataLoader
 {
@@ -120,9 +120,11 @@ public static class StandDataLoader
         var claims = BalanceLoader.ReadFile<ClaimsFile>("claims", read, errors);
         var accepted = BalanceLoader.ReadFile<AcceptedFile>("accepted", read, errors);
         var checks = ReadChecks(read, errors);
+        var laws = BalanceLoader.ReadFile<LawsFile>("laws", read, errors);
+        foreach (string p in laws?.Problems() ?? []) errors.Add(new("laws.json", "", null, p));
         if (errors.Count > 0) return (null, checks, errors);
         EntryIndex.Build(assumptions!, "stand.assumptions");
-        return (new StandData(assumptions!, targets!, claims!, accepted!, checks!), checks, errors);
+        return (new StandData(assumptions!, targets!, claims!, accepted!, checks!, laws!), checks, errors);
     }
 
     static ChecksFile? ReadChecks(Func<string, string> read, List<LoadError> errors)

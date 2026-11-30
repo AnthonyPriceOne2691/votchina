@@ -33,7 +33,8 @@ public static class Trig
         };
     }
 
-    public static int Cos(int deg) => Sin(deg + 90);
+    /// <summary>Косинус через синус со сдвигом на 90°; угол сначала по модулю 360 — без переполнения на краях int.</summary>
+    public static int Cos(int deg) => Sin(deg % 360 + 90);
 }
 
 /// <summary>
@@ -59,7 +60,8 @@ public readonly record struct Footprint(int Cx, int Cy, int Angle, int W, int H)
 
     /// <summary>
     /// Занятые клетки: середина клетки или одна из четырёх точек на полпути к её углам (± четверть клетки) — строго внутри.
-    /// Порядок — по индексу клетки.
+    /// Порядок — по индексу клетки. Середина — для полноты правила 14.5: постройка не меньше клетки не накрывает её одну,
+    /// без четвертной точки (перебор 30.11: 2,2 млн мест, ни одного), поэтому её порча тестом не видна.
     /// </summary>
     public int[] Cells(MapData map, int cell)
     {
@@ -81,26 +83,36 @@ public readonly record struct Footprint(int Cx, int Cy, int Angle, int W, int H)
 
     /// <summary>
     /// Клетка входа: точка в ahead см перед серединой передней стороны, по нормали наружу; клетка — где лежит точка
-    /// (деление вниз). Если эту клетку заняла сама постройка — точка ещё на step см дальше.
+    /// (деление вниз). Пока эту клетку занимает сама постройка, точка уходит ещё на step см: под углом 29–61° внутри
+    /// четверти одного шага мало. Своей клетки вход не получает никогда; не вышло и за (W + H) клеток — (−1, −1), вне карты.
     /// </summary>
     public (int X, int Y) Entry(int cell, int ahead, int step, int[] own, int mapSize)
     {
         long cx = Cx, cy = Cy, nx = Nx, ny = Ny;
         (int X, int Y) At(long d) => (FloorDiv(cx + FloorDiv(d * nx, Trig.One), cell), FloorDiv(cy + FloorDiv(d * ny, Trig.One), cell));
-        long d0 = (long)H * cell / 2 + ahead;
-        var e = At(d0);
-        bool mine = e.X >= 0 && e.Y >= 0 && e.X < mapSize && e.Y < mapSize && Array.IndexOf(own, e.Y * mapSize + e.X) >= 0;
-        return mine ? At(d0 + step) : e;
+        bool Own((int X, int Y) p) => p.X >= 0 && p.Y >= 0 && p.X < mapSize && p.Y < mapSize && Array.IndexOf(own, p.Y * mapSize + p.X) >= 0;
+        long d = (long)H * cell / 2 + ahead, limit = d + (long)(W + H) * cell;
+        var e = At(d);
+        while (Own(e))
+        {
+            d += Math.Max(step, 1);
+            if (d > limit) return (-1, -1);
+            e = At(d);
+        }
+        return e;
     }
 
-    /// <summary>Прямоугольник, раздутый на grow см, целиком в карте mapCm × mapCm (касание края — можно).</summary>
-    public bool InsideMap(int cell, int mapCm, long grow)
+    /// <summary>
+    /// Прямоугольник, раздутый на grow см, целиком в карте mapCm × mapCm, ужатой на margin см с каждой стороны
+    /// (касание — можно). Край 14.9: край карты — стена соседа, раздутая, как и постройка, на ползазора.
+    /// </summary>
+    public bool InsideMap(int cell, int mapCm, long grow, long margin)
     {
         for (int su = -1; su <= 1; su += 2)
             for (int sn = -1; sn <= 1; sn += 2)
             {
                 var (x, y) = Corner(cell, su, sn, grow);
-                if (x < 0 || y < 0 || x > mapCm || y > mapCm) return false;
+                if (x < margin || y < margin || x > mapCm - margin || y > mapCm - margin) return false;
             }
         return true;
     }
@@ -120,7 +132,7 @@ public readonly record struct Footprint(int Cx, int Cy, int Angle, int W, int H)
     /// </summary>
     public static bool Overlap(Footprint a, Footprint b, int cell, long grow)
     {
-        long dx = b.Cx - a.Cx, dy = b.Cy - a.Cy;
+        long dx = (long)b.Cx - a.Cx, dy = (long)b.Cy - a.Cy;
         Span<(long X, long Y)> axes = [(a.Ux, a.Uy), (a.Nx, a.Ny), (b.Ux, b.Uy), (b.Nx, b.Ny)];
         foreach (var (lx, ly) in axes)
         {

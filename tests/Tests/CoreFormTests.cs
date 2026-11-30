@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -45,6 +47,29 @@ public static class CoreFormTests
         Assert.Contains("Stopwatch", Only(typeof(Planted.UsesStopwatch)), "Stopwatch");
         Assert.Contains("Monitor", Only(typeof(Planted.UsesLock)), "lock");
         Assert.Contains("GetHashCode", Only(typeof(Planted.UsesStringHash)), "string.GetHashCode");
+        Assert.Contains("RandomNumberGenerator", Only(typeof(Planted.UsesCryptoRandom)), "RandomNumberGenerator.GetInt32");
+        Assert.Contains("GetHashCode", Only(typeof(Planted.UsesComparerHash)), "StringComparer.Ordinal.GetHashCode");
+        Assert.Contains("GetHashCode", Only(typeof(Planted.UsesRuntimeHash)), "RuntimeHelpers.GetHashCode");
+        Assert.Contains("ThreadPool", Only(typeof(Planted.UsesThreadPool)), "ThreadPool.QueueUserWorkItem");
+        Assert.Contains("Environment", Only(typeof(Planted.UsesEnvironment)), "Environment.ProcessorCount");
+        Assert.Contains("Process", Only(typeof(Planted.UsesProcess)), "Process — диагностика классом, а не списком");
+        Assert.Contains("System.GC", Only(typeof(Planted.UsesGc)), "GC.GetTotalMemory");
+        Assert.Contains("GetRandomFileName", Only(typeof(Planted.UsesTempName)), "Path.GetRandomFileName");
+        Assert.Contains("ImmutableHashSet", Only(typeof(Planted.UsesImmutableHashSet)), "ImmutableHashSet — обход по хэшу процесса");
+        Assert.Contains("ImmutableDictionary", Only(typeof(Planted.UsesImmutableMap)), "ImmutableDictionary");
+        Assert.Contains("Concurrent", Only(typeof(Planted.UsesConcurrent)), "ConcurrentDictionary");
+        Assert.Contains("Frozen", Only(typeof(Planted.UsesFrozen)), "FrozenSet");
+        Assert.Contains("GetHashCode", Only(typeof(Planted.HashInLocalFunction)), "GetHashCode в локальной функции");
+        Assert.Contains("Environment", Only(typeof(Planted.ThreadIdInLambda)), "номер потока в лямбде");
+    }
+
+    [Test("разведка 03, приложение В")]
+    public static void Scan_spares_only_record_members_and_iterators()
+    {
+        Assert.Equal(0, CodeScan.Scan([typeof(Planted.RecordPair)]).Count, "хэш в членах записи от компилятора — можно: " + string.Join("; ", CodeScan.Scan([typeof(Planted.RecordPair)])));
+        Assert.Equal(0, CodeScan.Scan([typeof(Planted.RecordStructPair)]).Count, "и у записи-структуры");
+        Assert.Equal(0, CodeScan.Scan([typeof(Planted.Iterator)]).Count, "номер потока в машине итератора — можно: " + string.Join("; ", CodeScan.Scan([typeof(Planted.Iterator)])));
+        Assert.Equal(0, CodeScan.Scan([typeof(Planted.OrderedCollections)]).Count, "ImmutableArray, HashSet и Dictionary — можно");
     }
 
     [Test("разведка 03, приложение В")]
@@ -91,7 +116,7 @@ public static class CodeScan
         "System.Random", "System.Diagnostics.Stopwatch", "System.Threading.Thread", "System.Threading.Tasks.Task",
         "System.Threading.Tasks.Task`1", "System.Threading.Tasks.ValueTask", "System.Threading.Tasks.Parallel",
         "System.Threading.Monitor", "System.Threading.Interlocked", "System.Threading.Timer", "System.HashCode",
-        "System.MathF", "System.TimeProvider", "System.Guid",
+        "System.MathF", "System.TimeProvider", "System.Guid", "System.GC",
     };
 
     /// <summary>Отдельные члены: системные часы и хэш строки, который меняется от запуска к запуску.</summary>
@@ -101,6 +126,7 @@ public static class CodeScan
         "System.DateTimeOffset.get_Now", "System.DateTimeOffset.get_UtcNow",
         "System.Environment.get_TickCount", "System.Environment.get_TickCount64",
         "System.String.GetHashCode", "System.Object.GetHashCode",
+        "System.IO.Path.GetRandomFileName", "System.IO.Path.GetTempFileName", "System.IO.Path.GetTempPath",
     };
 
     public static int MethodsSeen(IEnumerable<Type> types) => WithNested(types).Sum(t => Methods(t).Count());
@@ -149,10 +175,23 @@ public static class CodeScan
         foreach (var local in body.LocalVariables)
             if (IsFloat(local.LocalType)) found.Add($"{where}: дробное — локальная {local.LocalType.Name}");
         byte[]? il = body.GetILAsByteArray();
-        if (il is not null) ScanIl(t, m, il, where, found);
+        if (il is not null) ScanIl(t, m, il, where, found, generated: IsRecordMember(t, m), machine: IsIterator(t));
     }
 
-    static void ScanIl(Type t, MethodBase m, byte[] il, string where, List<string> found)
+    /// <summary>Члены записи (record), что пишет компилятор: им можно звать GetHashCode полей. Локальным функциям и лямбдам — нельзя.</summary>
+    static readonly HashSet<string> RecordMembers = new(StringComparer.Ordinal)
+    {
+        "GetHashCode", "Equals", "ToString", "PrintMembers", "op_Equality", "op_Inequality", "<Clone>$", "get_EqualityContract",
+    };
+
+    static bool IsRecordMember(Type t, MethodBase m) =>
+        m.IsDefined(typeof(CompilerGeneratedAttribute), false) && RecordMembers.Contains(m.Name)
+        && t.GetMethod("PrintMembers", All) is { } pm && pm.IsDefined(typeof(CompilerGeneratedAttribute), false);
+
+    /// <summary>Машина состояний итератора (yield): тип компилятора, который сам перечисляет. Замыкание лямбды — не она.</summary>
+    static bool IsIterator(Type t) => t.IsDefined(typeof(CompilerGeneratedAttribute), false) && typeof(IEnumerator).IsAssignableFrom(t);
+
+    static void ScanIl(Type t, MethodBase m, byte[] il, string where, List<string> found, bool generated, bool machine)
     {
         var typeArgs = t.IsGenericType ? t.GetGenericArguments() : null;
         var methodArgs = m.IsGenericMethod ? m.GetGenericArguments() : null;
@@ -166,12 +205,12 @@ public static class CodeScan
                 || name is "conv.r.un" or "ckfinite")
                 found.Add($"{where}: дробное — команда {name}");
             if (op.OperandType is OperandType.InlineMethod or OperandType.InlineField or OperandType.InlineType or OperandType.InlineTok)
-                CheckToken(m.Module, BitConverter.ToInt32(il, i), typeArgs, methodArgs, where, found);
+                CheckToken(m.Module, BitConverter.ToInt32(il, i), typeArgs, methodArgs, where, found, generated, machine);
             i += OperandSize(op.OperandType, il, i);
         }
     }
 
-    static void CheckToken(Module module, int token, Type[]? typeArgs, Type[]? methodArgs, string where, List<string> found)
+    static void CheckToken(Module module, int token, Type[]? typeArgs, Type[]? methodArgs, string where, List<string> found, bool generated, bool machine)
     {
         MemberInfo? member;
         try { member = module.ResolveMember(token, typeArgs, methodArgs); }
@@ -179,7 +218,13 @@ public static class CodeScan
         switch (member)
         {
             case MethodBase mb:
+                // итератор (yield) — машина состояний компилятора — спрашивает номер потока; на ход игры это не влияет.
+                // Только итератор: лямбда тоже живёт в типе компилятора, но её код пишем мы (проверка ядра 30.11)
+                if (machine && mb.DeclaringType == typeof(Environment) && mb.Name == "get_CurrentManagedThreadId") break;
                 CheckOwner(mb.DeclaringType, mb.Name, where, found);
+                // хэш процесса меняется от запуска к запуску; записи (record) зовут его в своих членах от компилятора — их не считаем,
+                // а локальные функции и лямбды, хоть тоже от компилятора, — считаем
+                if (mb.Name == "GetHashCode" && !generated) found.Add($"{where}: запрещено — GetHashCode ({Name(mb.DeclaringType)})");
                 if (mb is MethodInfo mi && IsFloat(mi.ReturnType)) found.Add($"{where}: дробное — вызов {Name(mb.DeclaringType)}.{mb.Name}");
                 else if (mb.GetParameters().Any(p => IsFloat(p.ParameterType))) found.Add($"{where}: дробное — вызов {Name(mb.DeclaringType)}.{mb.Name}");
                 break;
@@ -198,9 +243,25 @@ public static class CodeScan
     {
         if (owner is null) return;
         string full = owner.IsGenericType ? owner.GetGenericTypeDefinition().FullName ?? "" : owner.FullName ?? "";
-        if (BannedTypes.Contains(full)) found.Add($"{where}: запрещено — {full}");
+        string ns = owner.Namespace ?? "";
+        if (BannedTypes.Contains(full) || BannedByClass(ns, owner.Name, full)) found.Add($"{where}: запрещено — {full}");
         else if (member.Length > 0 && BannedMembers.Contains($"{full}.{member}")) found.Add($"{where}: запрещено — {full}.{member}");
     }
+
+    /// <summary>
+    /// Запреты классами, а не списком (проверка ядра 30.11: список пропустил 4 из 5): всё про потоки, всякий генератор
+    /// «Random», переменные среды и часы процесса, диагностика (кроме атрибутов анализа). И коллекции, чей порядок обхода
+    /// идёт от хэша процесса: ImmutableHashSet, ImmutableDictionary, Frozen, Concurrent (вторая проверка 30.11).
+    /// HashSet и Dictionary можно: без хэша процесса в порядке — их порядок задают вставки.
+    /// </summary>
+    static bool BannedByClass(string ns, string name, string full) =>
+        ns == "System.Threading" || ns.StartsWith("System.Threading.", StringComparison.Ordinal)
+        || name.Contains("Random", StringComparison.Ordinal)
+        || (ns == "System" && name == "Environment")
+        || ((ns == "System.Diagnostics" || ns.StartsWith("System.Diagnostics.", StringComparison.Ordinal)) && !ns.StartsWith("System.Diagnostics.CodeAnalysis", StringComparison.Ordinal))
+        || ns is "System.Collections.Concurrent" or "System.Collections.Frozen"
+        || full.StartsWith("System.Collections.Immutable.ImmutableHashSet", StringComparison.Ordinal)
+        || full.StartsWith("System.Collections.Immutable.ImmutableDictionary", StringComparison.Ordinal);
 
     static int OperandSize(OperandType t, byte[] il, int at) => t switch
     {
@@ -249,6 +310,45 @@ public static class Planted
     public static class UsesClock { public static long Now() => DateTime.Now.Ticks; }
     public static class UsesStopwatch { public static long Ms() => System.Diagnostics.Stopwatch.GetTimestamp(); }
     public static class UsesStringHash { public static int H(string s) => s.GetHashCode(StringComparison.Ordinal); }
+    public static class UsesCryptoRandom { public static int Roll() => System.Security.Cryptography.RandomNumberGenerator.GetInt32(6); }
+    public static class UsesComparerHash { public static int H(string s) => StringComparer.Ordinal.GetHashCode(s); }
+    public static class UsesRuntimeHash { public static int H(object o) => RuntimeHelpers.GetHashCode(o); }
+    public static class UsesThreadPool { public static bool Go() => ThreadPool.QueueUserWorkItem(_ => { }); }
+    public static class UsesEnvironment { public static int Cores() => Environment.ProcessorCount; }
+    public static class UsesProcess { public static string Name() => System.Diagnostics.Process.GetCurrentProcess().ProcessName; }
+    public static class UsesGc { public static long Bytes() => GC.GetTotalMemory(false); }
+    public static class UsesTempName { public static string Name() => System.IO.Path.GetRandomFileName(); }
+    public static class UsesImmutableHashSet { public static int N() => ImmutableHashSet.Create(1, 2).Count; }
+    public static class UsesImmutableMap { public static int N() => ImmutableDictionary<int, int>.Empty.Add(1, 2).Count; }
+    public static class UsesConcurrent { public static int N() => new System.Collections.Concurrent.ConcurrentDictionary<int, int>().Count; }
+    public static class UsesFrozen { public static int N() => System.Collections.Frozen.FrozenSet.ToFrozenSet([1, 2]).Count; }
+    public static class HashInLocalFunction
+    {
+        public static int H(string s)
+        {
+            return Inner();
+            int Inner() => EqualityComparer<string>.Default.GetHashCode(s);
+        }
+    }
+    public static class ThreadIdInLambda { public static Func<int> Make() => () => Environment.CurrentManagedThreadId; }
+    public sealed record RecordPair(int A, string B);
+    public readonly record struct RecordStructPair(int A, long B);
+    public static class Iterator
+    {
+        public static IEnumerable<int> Count(int n)
+        {
+            for (int i = 0; i < n; i++) yield return i;
+        }
+    }
+    public static class OrderedCollections
+    {
+        public static int N()
+        {
+            var set = new HashSet<int> { 1, 2 };
+            var map = new Dictionary<string, int>(StringComparer.Ordinal) { ["a"] = 1 };
+            return ImmutableArray.Create(1, 2).Length + set.Count + map.Count;
+        }
+    }
     public static class StaticCounter { static int count; public static int Next() => ++count; }
     public static class StaticArray { public static readonly int[] Table = [1, 2, 3]; }
 
