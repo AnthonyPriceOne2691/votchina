@@ -28,12 +28,24 @@ while ! mkdir "$lock" 2>/dev/null; do
   sleep 1
 done
 echo $$ > "$lock/pid"
-trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT INT TERM
+trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT
+trap 'exit 130' INT TERM # Ctrl-C — выход (замок снимет EXIT), а не дальше без замка
 case "${1:-help}" in
   check)
     build
-    dotnet artifacts/bin/Tests/release/Votchina.Tests.dll
-    dotnet artifacts/bin/Tools/release/stand.dll check ;;
+    # Тесты красные — слой 0 всё равно идёт: его сводка (А1 с файлом, путём и текстом) нужна автору данных.
+    # Тесты прерваны (код от 128: Ctrl-C, kill) — дальше не идём. Последняя строка при красных тестах — про них,
+    # а не зелёная сводка слоя 0. Код выхода держит StandScriptTests: от него зависит гейт.
+    tests=0
+    dotnet artifacts/bin/Tests/release/Votchina.Tests.dll || tests=$?
+    [ "$tests" -lt 128 ] || exit "$tests"
+    layer0=0
+    dotnet artifacts/bin/Tools/release/stand.dll check || layer0=$?
+    if [ "$tests" != 0 ]; then
+      echo "тесты красные — код $tests"
+      exit "$tests"
+    fi
+    exit "$layer0" ;;
   test)
     build
     shift

@@ -25,6 +25,10 @@ public static class StandTests
 
     static Finding? Get(Layer0Result r, string key) => r.Findings.FirstOrDefault(f => f.Key == key);
 
+    /// <summary>Находка А1 по файлу: ключ — файл и путь в нём («А1:people.json:$.…»).</summary>
+    static string A1(Layer0Result r, string file) =>
+        r.Findings.FirstOrDefault(f => f.Check == "А1" && f.Key.StartsWith($"А1:{file}:", StringComparison.Ordinal))?.Key ?? $"А1:{file}: — нет";
+
     static void Red(Layer0Result r, string key, string what)
     {
         var f = Get(r, key);
@@ -40,10 +44,12 @@ public static class StandTests
     [Test]
     public static void Real_tables_run_fast_and_owner_decisions_hold()
     {
-        var sw = Stopwatch.StartNew();
+        // Время процессора, а не настенные часы: под нагрузкой студии (сборки других сессий) часы гейта плавали,
+        // а предел — про счёт слоя 0, а не про очередь к процессору.
+        var cpu = Process.GetCurrentProcess().TotalProcessorTime;
         var r = Run();
-        sw.Stop();
-        Assert.True(sw.Elapsed.TotalSeconds < 1, $"слой 0 быстрее секунды (вышло {sw.Elapsed.TotalSeconds:0.00} с)");
+        double spent = (Process.GetCurrentProcess().TotalProcessorTime - cpu).TotalSeconds;
+        Assert.True(spent < 1, $"слой 0 быстрее секунды процессора (вышло {spent:0.00} с)");
         Assert.False(r.DataBroken, "таблицы целы: " + string.Join("; ", r.Findings.Where(x => x.Check is "А1" or "А2" or "А3" or "А4" && x.Verdict == Verdict.Miss).Select(x => x.Text)));
         // Решения владельца 29.11 по находкам слоя 0 не откатываются молча.
         Assert.True(Get(r, "Б2:log") is null, "лесорубы: правило «как в „Войне и мире“ + подсказка» на месте");
@@ -62,8 +68,13 @@ public static class StandTests
 
     [Probe("А1")]
     [Test]
-    public static void A1_unknown_field() =>
-        Red(RunText("people", t => t.Replace("\"loss_awake\":", "\"loss_awak\":", StringComparison.Ordinal)), "А1:people.json", "опечатка в поле");
+    public static void A1_unknown_field()
+    {
+        var r = RunText("people", t => t.Replace("\"loss_awake\":", "\"loss_awak\":", StringComparison.Ordinal));
+        Red(r, A1(r, "people.json"), "опечатка в поле");
+        Assert.True(A1(r, "people.json").StartsWith("А1:people.json:$.", StringComparison.Ordinal) && A1(r, "people.json").EndsWith("loss_awak", StringComparison.Ordinal),
+            "в ключе — путь до поля: " + A1(r, "people.json"));
+    }
 
     [Probe("А2")]
     [Test]
@@ -346,12 +357,15 @@ public static class StandTests
 
     [Probe("А1")]
     [Test("свежая проверка 29.11: повтор поля")]
-    public static void A1_duplicate_key_is_an_error() =>
-        Red(RunText("time", t =>
+    public static void A1_duplicate_key_is_an_error()
+    {
+        var r = RunText("time", t =>
         {
             int at = t.IndexOf("\"summer\":", StringComparison.Ordinal);
             return t[..at] + "\"summer\": 1, " + t[at..];
-        }), "А1:time.json", "поле записано дважды — ошибка таблицы, а не тихая подмена");
+        });
+        Red(r, A1(r, "time.json"), "поле записано дважды — ошибка таблицы, а не тихая подмена");
+    }
 
     [Probe("К0")]
     [Test("свежая проверка 29.11: повтор поля в реестре")]
