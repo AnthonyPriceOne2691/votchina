@@ -65,7 +65,7 @@ public readonly record struct Footprint(int Cx, int Cy, int Angle, int W, int H)
     /// </summary>
     public int[] Cells(MapData map, int cell)
     {
-        long reach = (long)(W + H) * cell / 2 + cell;
+        long reach = ((long)W + H) * cell / 2 + cell;
         int x0 = Math.Max(0, FloorDiv(Cx - reach, cell)), x1 = Math.Min(map.Size - 1, FloorDiv(Cx + reach, cell));
         int y0 = Math.Max(0, FloorDiv(Cy - reach, cell)), y1 = Math.Min(map.Size - 1, FloorDiv(Cy + reach, cell));
         var list = new List<int>();
@@ -91,7 +91,7 @@ public readonly record struct Footprint(int Cx, int Cy, int Angle, int W, int H)
         long cx = Cx, cy = Cy, nx = Nx, ny = Ny;
         (int X, int Y) At(long d) => (FloorDiv(cx + FloorDiv(d * nx, Trig.One), cell), FloorDiv(cy + FloorDiv(d * ny, Trig.One), cell));
         bool Own((int X, int Y) p) => p.X >= 0 && p.Y >= 0 && p.X < mapSize && p.Y < mapSize && Array.IndexOf(own, p.Y * mapSize + p.X) >= 0;
-        long d = (long)H * cell / 2 + ahead, limit = d + (long)(W + H) * cell;
+        long d = (long)H * cell / 2 + ahead, limit = d + ((long)W + H) * cell;
         var e = At(d);
         while (Own(e))
         {
@@ -121,8 +121,8 @@ public readonly record struct Footprint(int Cx, int Cy, int Angle, int W, int H)
     (long X, long Y) Corner(int cell, int su, int sn, long grow)
     {
         long hu = (long)W * cell / 2 + grow, hn = (long)H * cell / 2 + grow;
-        long x = Cx + FloorDiv(su * hu * Ux + sn * hn * Nx, Trig.One);
-        long y = Cy + FloorDiv(su * hu * Uy + sn * hn * Ny, Trig.One);
+        long x = (long)Cx + FloorDiv(su * hu * Ux + sn * hn * Nx, Trig.One);
+        long y = (long)Cy + FloorDiv(su * hu * Uy + sn * hn * Ny, Trig.One);
         return (x, y);
     }
 

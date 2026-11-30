@@ -35,6 +35,10 @@ public sealed class WalkSection : Section
     public required P Speed { get; init; }
     public required P RoadMult { get; init; }
     public required P ForestMult { get; init; }
+    /// <summary>По тропе (механика 13.4, ×1,2). Нет строки — тропа не быстрее травы: поле завело ядро, число вносит геймдизайнер.</summary>
+    public P? PathMult { get; init; }
+    /// <summary>Шаг вне сети троп при выборе пути (механика 13.7, ×4). Нет строки — ×1: сеть пока не предпочитается.</summary>
+    public P? OffnetCost { get; init; }
 }
 
 // ---------- seasons.json ----------
