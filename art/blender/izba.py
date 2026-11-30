@@ -14,14 +14,18 @@
   (по умолчанию — изба, выбранная владельцем 29.11: ниже и круче, тёс тёмный)
   --door-w 1.0 --window-w 0.7   ширина двери и волокового окошка, м
   --door-courses 5 сколько венцов (над порогом-венцом) прорезано под дверь
-  --door-x -0.9 --window-x 1.2 --window-course 4   где дверь и волоковое окошко на передней стене
+  --door-x -0.9 --window-x 1.2 --window-course N   где дверь и волоковое окошко на передней стене; венец окошка
+                   по умолчанию — предпоследний (courses − 2): щель в бревно под потолком, дым копится вверху
+  --window2 on|off --window2-x 1.3 --window2-w 0.5   второе волоковое окно — в стене под стрехой на левом боку
+                   (−X, его камера видит лучше), в 1,3 м от передней стены, тоже под потолком
   --roof dark|silver   цвет тёса (по умолчанию тёмное дерево из палитры)
   --porch on|off       крыльцо у двери: площадка из плах на срубце из колод, две ступени-колоды
   --porch-depth 1.1    глубина площадки крыльца, м
   --porch-roof off|on|auto   навес над крыльцом на двух столбах; по умолчанию off — с камеры игры он
                        закрывает дверь; auto — по зерну, примерно у трети изб
   --barge on|off       причелины: доски по краю фронтона под свесом кровли, снизу лёгкая волна
-  --smoke on|off       дымник: дощатый короб на скате у конька (изба курная, дым уходит через него)
+  --smoke on|off       дымник на скате у конька — по умолчанию нет: избы топили по-чёрному, дым выходил через
+                       волоковые окна и дверь (слово владельца 30.11; «дымница» в летописи — только с 1560 г.)
   --no-render      без превью (для замера времени)
   --closeup izba_closeup.png       ещё снимок первой избы крупно и ниже камеры игры
   --stages izba_build_stages.png   лента стройки по кускам, 16 кадров ("" — без неё)
@@ -177,12 +181,20 @@ def build_izba(A, seed, mat, name):
     yd, yw = -A.door_x, -A.window_x          # после поворота x' = -y
     door_gap = (yd - (A.door_w + 0.10) / 2, yd + (A.door_w + 0.10) / 2)
     win_gap = (yw - A.window_w / 2, yw + A.window_w / 2)
+    wc = A.window_course if A.window_course is not None else n - 2   # окошко — щель в бревно под потолком
+    wc2 = n - 2                                                       # второе окно — под потолком в стене под стрехой
+    xw2 = -a + A.window2_x                                            # от передней стены (x = −a до поворота)
+    win2_gap = (xw2 - A.window2_w / 2, xw2 + A.window2_w / 2)
     for k in range(n):
         for sy in (-1, +1):
             e0 = a + r + A.protrude + rng.uniform(-0.06, 0.10)
             e1 = a + r + A.protrude + rng.uniform(-0.06, 0.10)
-            put_seg(course_key(k), "x", sy * a, z0 + k * s, -e0, e1, r * rng.uniform(0.96, 1.04), A.segs,
-                    rng.uniform(0.0, 0.38))
+            rr_k, tint_k = r * rng.uniform(0.96, 1.04), rng.uniform(0.0, 0.38)
+            if A.window2 == "on" and sy == +1 and k == wc2:       # до поворота y = +a — после него левый бок (−X)
+                for xa, xb in cut(-e0, e1, [win2_gap]):
+                    put_seg(course_key(k), "x", sy * a, z0 + k * s, xa, xb, rr_k, A.segs, tint_k)
+            else:
+                put_seg(course_key(k), "x", sy * a, z0 + k * s, -e0, e1, rr_k, A.segs, tint_k)
     ymax = lambda zc: y_out - (zc + 0.86 * r - z_eave) / tp + 0.04
     ylim = lambda z: y_out - (z - z_eave) / tp + 0.04          # плоскость ската над фронтоном
 
@@ -218,7 +230,7 @@ def build_izba(A, seed, mat, name):
                 if sx == -1:
                     if 2 <= j <= 1 + A.door_courses:
                         gaps.append(door_gap)
-                    if j == A.window_course + 1:
+                    if j == wc + 1:
                         gaps.append(win_gap)
                 n0 = len(S[key].mb.V)
                 for ya, yb in cut(-e0, e1, gaps):
@@ -236,13 +248,25 @@ def build_izba(A, seed, mat, name):
         col = g.mixs(dark, light, rng.uniform(0.22, 0.42))
         board("door", (-a - 0.02, yd + dw / 2 - pw * (i + 0.5), (z_hi + z_lo) / 2),
               (0, -1, 0), (0, 0, 1), (-1, 0, 0), pw / 2 * 1.02, (z_hi - z_lo) / 2, 0.045, 0.012, col, g.mixs(col, dark, 0.4))
-    # ---- волоковое окошко: тёмный проём и сдвинутая заслонка
-    zw = z0 + (A.window_course + 0.5) * s
+    # ---- волоковые окна: тёмный проём и сдвинутая заслонка; вершины проёмов — для точек дыма в json
+    holes = []
+    zw = z0 + (wc + 0.5) * s
+    v0 = len(S["window"].mb.V)
     board("window", (-a + 0.10, yw, zw), (0, -1, 0), (0, 0, 1), (-1, 0, 0),
           A.window_w / 2 - 0.02, s * 0.46, 0.03, 0.01, inter, inter, mat=False, kind="окошко")
+    holes.append(("волоковое окно", v0, len(S["window"].mb.V)))
     board("window", (-a - 0.04, yw - A.window_w * 0.30, zw), (0, -1, 0), (0, 0, 1), (-1, 0, 0),
           A.window_w * 0.33, s * 0.46, 0.035, 0.012, g.mixs(dark, light, 0.3), g.mixs(dark, light, 0.1),
           piece="same")
+    if A.window2 == "on":                 # в стене под стрехой y = +a, наружу +y (после поворота — левый бок, −X)
+        z2 = z0 + wc2 * s
+        v0 = len(S["window"].mb.V)
+        board("window", (xw2, a - 0.10, z2), (1, 0, 0), (0, 0, 1), (0, 1, 0),
+              A.window2_w / 2 - 0.02, s * 0.46, 0.03, 0.01, inter, inter, mat=False, kind="окошко")
+        holes.append(("волоковое окно", v0, len(S["window"].mb.V)))
+        board("window", (xw2 + A.window2_w * 0.30, a + 0.04, z2), (1, 0, 0), (0, 0, 1), (0, 1, 0),
+              A.window2_w * 0.33, s * 0.46, 0.035, 0.012, g.mixs(dark, light, 0.3), g.mixs(dark, light, 0.1),
+              piece="same")
 
     # ---- кровля: доски тёса вдоль ската со сдвигом по высоте и неровным нижним краем
     Ls = y_out / cp
@@ -529,8 +553,9 @@ def build_izba(A, seed, mat, name):
                 offset_m=round(dcx * -dside, 3), width_m=A.door_w,
                 rule="середина двери на пороге, оси Godot; offset_m — вдоль передней стены, плюс — вправо, если "
                      "смотреть на дверь снаружи")
-    # Источники дыма (клиент 30.11: комки дыма пачкой; вид комка — шейдер техарта): верх дымника и волоковое
-    # окно, середина в осях Godot; у окна normal — наружу из стены (дым сначала прижат к стене).
+    # Источники дыма (клиент 30.11: комки дыма пачкой; вид комка — шейдер техарта). Изба курная, топят по-чёрному
+    # (слово владельца 30.11): дым выходит через волоковые окна и верхнюю треть открытой двери. Середина — в осях
+    # Godot; normal — наружу из стены (дым сначала прижат к стене). Дымник — только если включён ключом --smoke on.
     smoke = []
     if "smoke" in S and S["smoke"].mb.V:
         sv = S["smoke"].mb.V
@@ -538,15 +563,22 @@ def build_izba(A, seed, mat, name):
         top = [v for v in sv if v.z > zt - 0.06]
         smoke.append(dict(center=[round(sum(v.x for v in top) / len(top), 3), round(zt, 3),
                                   round(-sum(v.y for v in top) / len(top), 3)], kind="дымник"))
-    if "window" in S and S["window"].mb.V:
-        wv = S["window"].mb.V
+    for kind, h0, h1 in holes:
+        wv = S["window"].mb.V[h0:h1]
         wx, wy, wz = (sum(v[i] for v in wv) / len(wv) for i in range(3))
         nx, ny = (1.0 if wx > 0 else -1.0, 0.0) if abs(wx) > abs(wy) else (0.0, 1.0 if wy > 0 else -1.0)
-        smoke.append(dict(center=[round(wx, 3), round(wz, 3), round(-wy, 3)], kind="волоковое окно",
+        out = 0.10 + r + 0.05                              # проём утоплен на 0,10 от оси бревна: точка — снаружи стены
+        smoke.append(dict(center=[round(wx + out * nx, 3), round(wz, 3), round(-(wy + out * ny), 3)], kind=kind,
                           normal=[nx, 0.0, -ny]))
+    dz = max(v.z for v in dv)                              # дверь: верхняя треть проёма, у наружной плоскости
+    smoke.append(dict(center=[round(dcx, 3), round(dz - 0.25, 3), round(-(dcy + 0.20 * dside), 3)], kind="дверь",
+                      normal=[0.0, 0.0, -dside]))
     doc = dict(
         model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof, piles=piles, door=door,
         smoke=smoke,
+        params=dict(height=A.height, courses=n, door_courses=A.door_courses, wall_top_m=round(z_top, 3),
+                    rule="height — стена до верха верхнего венца, м; wall_top_m — верх верхнего бревна от основания; "
+                         "для лупы окна (вырез выше верха стен) и убранства аниматора"),
         rule=("Изба — одна сетка, у каждой вершины номер куска стройки: второй UV, u = n (glTF TEXCOORD_1, "
               "в Godot UV2.x). Куски идут по порядку n, как клали плотники. Кусок n открыт, когда сработано не "
               "меньше logs_share_after брёвен и boards_share_after тёса. Сначала все брёвна, потом тёс (механика "
@@ -595,14 +627,19 @@ def main():
     ap.add_argument("--door-x", dest="door_x", type=float, default=-0.9)
     ap.add_argument("--window-x", dest="window_x", type=float, default=1.2)
     ap.add_argument("--window-w", dest="window_w", type=float, default=0.7)
-    ap.add_argument("--window-course", dest="window_course", type=int, default=4)
+    ap.add_argument("--window-course", dest="window_course", type=int, default=None,
+                    help="венец волокового окошка; по умолчанию courses − 2 — щель в бревно под потолком")
+    ap.add_argument("--window2", choices=("on", "off"), default="on")
+    ap.add_argument("--window2-x", dest="window2_x", type=float, default=1.3)
+    ap.add_argument("--window2-w", dest="window2_w", type=float, default=0.5)
     ap.add_argument("--roof", default="dark")
     ap.add_argument("--porch", choices=("on", "off"), default="on")
     ap.add_argument("--porch-depth", dest="porch_depth", type=float, default=1.1)
     ap.add_argument("--porch-roof", dest="porch_roof", choices=("auto", "on", "off"), default="off",
                     help="навес над крыльцом; по умолчанию нет: с камеры игры (55° сверху) он закрывает дверь")
     ap.add_argument("--barge", choices=("on", "off"), default="on")
-    ap.add_argument("--smoke", choices=("on", "off"), default="on")
+    ap.add_argument("--smoke", choices=("on", "off"), default="off",
+                    help="дымник на кровле; по умолчанию нет — избы топили по-чёрному (слово владельца 30.11)")
     ap.add_argument("--grain", default="medium",
                     help="сила фактуры дерева: weak|medium|strong или число 0..1; 0 — без фактуры и развёртки (как шаг 1)")
     ap.add_argument("--tex-size", dest="tex_size", type=int, default=1024, help="сторона листа фактуры, px")
