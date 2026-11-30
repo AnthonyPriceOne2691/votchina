@@ -19,9 +19,11 @@ from mathutils import Vector
 import vgeo as g
 import vprops
 import vsrub
+from bld_woodcutters import _note, _start
 
 NAME = "собиратели"
 LOT = (6.0, 6.0)
+CHOSEN = 3            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 TAU = g.TAU
 
 LIGHT, DARK, END = g.hexs(g.PAL["wood_light"]), g.hexs(g.PAL["wood_dark"]), g.hexs(g.PAL["end_grain"])
@@ -79,6 +81,7 @@ def logx(mb, info, rng, p0, p1, r, col, segs=8, profile=vsrub.PROFILE, mids=(), 
     """Бревно, кол, жердь, лоза — в дерево со счётом. Оценка объёма — по многоугольнику сечения (segs граней):
     у тонких жердей граней мало, круг завысил бы оценку против сетки."""
     ce = col_end or END
+    n0 = _start(mb)
     g.add_log(mb, p0, p1, r, rng, segs=segs, profile=profile, mids=mids, wobble=min(0.012, 0.3 * r), lump=0.025,
               taper=taper, sag=sag, col_side=col, col_end=ce, col_heart=g.mixs(col, ce, 0.5), col_ring=ce,
               cap_rings=0, dome=0.01)
@@ -86,18 +89,22 @@ def logx(mb, info, rng, p0, p1, r, col, segs=8, profile=vsrub.PROFILE, mids=(), 
     info["logs"] += 1
     info["log_m"] += L
     info["vol_est"] += 0.5 * segs * math.sin(TAU / segs) * r * r * L
+    _note(mb, info, "log", n0, L=L, r=r)
 
 
 def boardx(mb, info, center, ex, ey, ez, hx, hy, hz, col, c=0.01):
+    n0 = _start(mb)
     g.add_board(mb, center, ex, ey, ez, hx, hy, hz, c, col, g.mixs(col, DARK, 0.4))
     info["boards"] += 1
     info["vol_est"] += 8 * hx * hy * hz
+    _note(mb, info, "board", n0, area=4 * hx * hy, t=2 * hz)
 
 
 def pole(wood, info, props, rng, a, b, z, item, step=0.26, posts=False, pegs=None, skip=(), over=0.12):
     """Жердь от a до b (x, y) низом на высоте z, подвес item(props, rng, x, y, z) через step м.
     posts — на двух кольях от земли (сушило); pegs — y стены: у концов колышки из стены; иначе жердь лежит
     на выпусках брёвен (z — их верх). skip — промежутки по главной оси без подвеса (дверь)."""
+    info["_role"] = "poles"
     (ax_, ay_), (bx, by) = a, b
     L = math.hypot(bx - ax_, by - ay_)
     ux, uy = (bx - ax_) / L, (by - ay_) / L
@@ -119,7 +126,7 @@ def pole(wood, info, props, rng, a, b, z, item, step=0.26, posts=False, pegs=Non
         u = x if abs(ux) > 0.5 else y
         if any(lo < u < hi for lo, hi in skip):
             continue
-        item(props, rng, x, y, z)
+        item(props, rng, x, y, z - 0.012)          # связка висит на жерди, а не в ней
 
 
 def dymnik(board, G, xs, sd=-1):
@@ -140,7 +147,7 @@ def dymnik(board, G, xs, sd=-1):
           0.004, INTER, INTER)
 
 
-def window(board, G, wall, c, k, w=0.7):
+def window(board, G, wall, c, k, w=0.7, mb=None):
     """Волоковое окно в проёме «open» венца k (в одно бревно): тёмная доска в щели и сдвинутая заслонка."""
     s = G["s"]
     if wall == "x-":
@@ -153,6 +160,8 @@ def window(board, G, wall, c, k, w=0.7):
     # щель неглубокая: тёмная доска в 8 см за лицом стены, заслонка — вровень с ним. Глубже (как в izba.py, 27 см)
     # камера игры под 42–48° видит в щели только верх нижнего бревна — проверено лучами от камеры.
     board(base + n * (r - 0.11), ex, (0, 0, 1), n, w / 2 - 0.02, s * 0.44, 0.03, 0.01, INTER, INTER)
+    if mb is not None and getattr(mb, "rec", None):
+        mb.rec[-1].update(kind="hole", hole=True)          # тёмный проём: не материал, середина — источник дыма
     col = g.mixs(DARK, LIGHT, 0.3)
     board(base + n * (r - 0.035) + ex * (w * 0.30), ex, (0, 0, 1), n, w * 0.33, s * 0.44, 0.035, 0.012, col,
           g.mixs(DARK, LIGHT, 0.1))
@@ -181,6 +190,7 @@ def pyatistenok(rng, wood, W, D, x5, **kw):
 def pleten(wood, info, rng, pts, h=1.0, sp=0.65, rr=0.028, rp=0.045, dz=0.088):
     """Плетень по ломаной pts: колья через ~sp м, между ними лоза змейкой — каждый ряд проходит кол то спереди,
     то сзади, соседние ряды — наоборот. Высоты плетня в источниках нет — 1 м (доп.)."""
+    info["_role"] = "fence"
     first = True
     for (ax_, ay_), (bx, by) in zip(pts, pts[1:]):
         L = math.hypot(bx - ax_, by - ay_)
@@ -352,19 +362,21 @@ def v_izba_s_sushilom(rng, wood, props):
 def v_klet_s_kadkami(rng, wood, props):
     W, D, oy = 4.0, 3.0, 0.55
     info = vsrub.srub(rng, wood, W, D, height=2.0, courses=9, pitch=38.0, eave=0.4, gable_over=0.35, lift=0.14,
-                      stulya_r=0.14, stulya_span=2.0, roof_kind="dran", segs=10, openings=[("y-", 0.0, 0.85, 1, 6)],
-                      origin=(0.0, oy, 0.0))
+                      stulya_r=0.14, stulya_span=2.0, roof_kind="dran", segs=10, openings=[("y-", 0.0, 0.85, 1, 7)],
+                      origin=(0.0, oy, 0.0))                     # дверь на венцах 1–7: просвет не меньше 1,40 м
     G = info["geom"]
     face = oy - (G["ay"] + G["r"])
     vsrub.shegla(rng, wood, info, G, "y-", 0.0, G["z0"] + G["r"] - 0.01, origin=(0.0, oy, 0.0), reach=0.95)
     pleten(wood, info, rng, [(-2.85, -2.55), (-2.85, 2.85), (2.85, 2.85), (2.85, -2.55)], h=1.0)
-    for x, y in ((-1.5, face - 0.5), (-2.1, face - 1.1), (-1.0, face - 1.2)):
-        kadka(wood, info, props, rng, x, y, r=rng.uniform(0.27, 0.32), h=rng.uniform(0.56, 0.66))
-    korobs(wood, info, props, rng, 1.05, face - 0.45, [(0.0, 0.0, "k", "griby"), (0.42, 0.05, "kz", "chernika"),
+    gw = getattr(props, "wood", None) or wood                    # кадки и короба — вещи двора
+    for x, y in ((-1.2, face - 0.62), (-2.1, face - 1.1), (-0.85, face - 1.3)):    # не у концов брёвен угла
+        kadka(gw, info, props, rng, x, y, r=rng.uniform(0.27, 0.32), h=rng.uniform(0.56, 0.66))
+    korobs(gw, info, props, rng, 1.05, face - 0.45, [(0.0, 0.0, "k", "griby"), (0.42, 0.05, "kz", "chernika"),
                                             (0.15, -0.42, "k", "klyukva")])
     pole(wood, info, props, rng, (0.75, -2.75), (2.5, -2.75), 1.45, nizka, posts=True)
     info["facts"] = ("клеть %.0f×%.0f м на лагах, тонкий лес — 9 венцов на 2 м, конёк %.1f м, дрань; три кадки, "
                      "плетень 1 м" % (W, D, info["ridge_m"]))
+    info.update(geom=G, srubs=[G])
     info["figure"] = (-0.35, -3.0, -25.0)
     return info
 

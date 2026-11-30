@@ -22,6 +22,7 @@ from bld_healer import SOIL, tyn
 
 NAME = "огород"
 LOT = (9.0, 9.0)
+CHOSEN = 2            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 E = 4.3                                       # линия ограды
 
 CAB = [g.hexs("#6F9363"), g.hexs("#86A876"), g.hexs("#B9CE96"), g.hexs("#CAD9A8")]
@@ -159,13 +160,16 @@ def v_ogorod_za_pletnyom(rng, wood, props):
     for s_ in (-1, 1):                                                 # столбы прохода
         logx(wood, info, rng, (s_ * 0.6, -E, -0.3), (s_ * 0.6, -E, 1.35), 0.075, g.mixs(GREY, DARK, 0.3), segs=8)
     crops = ["repa", "kapusta", "luk", "goroh", "kapusta", "repa"]
+    gw = getattr(props, "wood", None) or wood                    # тычины, лопата, короб — вещи двора
     for k, crop in enumerate(crops):
         xc = (-3.5, -2.1, -0.75, 0.75, 2.1, 3.5)[k]
-        planted(wood, info, props, rng, xc, -0.2, 7.0, "y", crop)
-    lopata(wood, info, props, rng, (-1.25, -4.7, 0.0), (-1.25, -E - 0.08, 0.95))
-    korob(wood, info, props, rng, 1.2, -4.7, r=0.2, h=0.3, fill="repa")
+        planted(gw, info, props, rng, xc, -0.2, 7.0, "y", crop)
+    lopata(gw, info, props, rng, (-1.25, -E + 0.42, 0.0), (-1.25, -E + 0.13, 0.95))   # внутри участка, у плетня
+    korob(gw, info, props, rng, 1.2, -E + 0.45, r=0.2, h=0.3, fill="repa")
     info["facts"] = ("гряды за плетнём 9×9 м: 6 гряд по 1 м длиной 7 м, борозды 0,4 м — репа, капуста, лук, горох; "
                      "плетень 1 м, проход без створки")
+    info.update(stakes_at=[(sx * (E - 0.25), sy * (E - 0.25)) for sx in (-1, 1) for sy in (-1, 1)],
+                entry=dict(at=(0.0, -E), width=1.05, normal=(0.0, -1.0)))      # сруба нет: колышки — по углам плетня
     info["figure"] = (1.9, -5.0, -25.0)
     return info
 

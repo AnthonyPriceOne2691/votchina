@@ -96,7 +96,7 @@ def _dran(rng, board, x_lo, x_hi, top, side, p, Ls, roof_a, roof_b, dark, row=0.
     for k in range(nrow):
         d1 = min(Ls, (k + 1) * row) + rng.uniform(-0.02, 0.02)   # нижний край ряда, м по скату от конька
         d0 = d1 - 2 * hl
-        lift = 0.012 + 0.010 * (k % 2)
+        lift = 0.004 + 0.008 * (k % 2)      # 30.11: пластина лежит на слеге (правило построителя опускает слегу на 1,5 см)
         x = x_lo - rng.uniform(0.0, 0.15)
         t_row = min(1.0, max(0.0, rng.gauss(0.5, 0.12)))           # у ряда свой тон
         while x < x_hi - 0.05:

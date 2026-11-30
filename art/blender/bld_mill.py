@@ -22,6 +22,7 @@ import vsrub
 
 NAME = "мукомольня"
 LOT = (6.0, 6.0)
+CHOSEN = 2            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 STONE, STONE_D = g.hexs("#A9A396"), g.hexs("#77716A")         # песчаник: светлее тени, чтобы не читался колесом
 FLOUR = g.mixs(vprops.LINEN, vprops.SACK, 0.40)        # мешок муки: светлее рогожного куля с зерном, но не белый
 INTER = g.hexs(g.PAL["interior"])
@@ -36,6 +37,7 @@ def inner_wall(rng, wood, info, G, x_in, origin=(0.0, 0.0, 0.0), protrude=0.28, 
     выходят за стены под стрехой — по ним пятистенок узнают снаружи. door=(c, первый венец, последний, ширина) —
     дверь из трёх плах лицом к x−."""
     log, board, light, dark, end = vsrub._kit(rng, wood, info, origin)
+    info["_role"] = "wall"                     # венцы пятой стены — по высоте в венцы сруба (стройка по кускам)
     z0, s, r, ay = G["z0"], G["s"], G["r"], G["ay"]
     for j in range(courses_of(G)):
         zc = z0 + (j - 0.5) * s
@@ -51,6 +53,7 @@ def inner_wall(rng, wood, info, G, x_in, origin=(0.0, 0.0, 0.0), protrude=0.28, 
             ms = [m - lo for m in (-ay, ay) if lo + 0.15 < m < hi - 0.15] + [(hi - lo) / 2]
             log((x_in, lo, zc), (x_in, hi, zc), rr, tint, 12, mids=ms, sag=0.0 if j == 0 else 0.008)
     if door:
+        info["_role"] = "door"
         c, k0, k1, w = door
         z_lo, z_hi = z0 + (k0 - 1.5) * s + r - 0.01, z0 + (k1 - 0.5) * s + r - 0.02
         for i in range(3):
@@ -75,7 +78,10 @@ def volok(rng, wood, info, G, wall, c, course, w=0.35, origin=(0.0, 0.0, 0.0), s
     log, board, light, dark, end = vsrub._kit(rng, wood, info, origin)
     n, t, A = _wall_point(G, wall, c, course)
     s, r = G["s"], G["r"]
+    info["_role"] = "window"
     board(A - n * (r + 0.03), t, (0, 0, 1), n, w / 2 + 0.10, s * 0.9, 0.02, 0.006, INTER, INTER)
+    if getattr(wood, "rec", None):
+        wood.rec[-1].update(kind="hole", hole=True)       # тёмный проём: не материал, середина — источник дыма
     if shutter:
         col = g.mixs(dark, light, 0.3)
         board(A + t * (w * 0.34) - n * 0.03, t, (0, 0, 1), n, w * 0.30, s * 0.41, 0.03, 0.01, col,
@@ -204,15 +210,17 @@ def v_pyatistenok(rng, wood, props):
     y_in = oy + x_in
     hw = G["ay"] - G["r"]
     vsrub.vymostka(rng, wood, info, -1.45, 1.45, face_y - 1.2, face_y - 0.05, along="x")
-    vsrub.vymostka(rng, wood, info, -hw + 0.05, hw - 0.05, face_y + 0.25, y_in - G["r"], along="x")   # пол сеней
-    quern(rng, wood, info, props, 0.6, face_y + 1.15)
-    flour_sacks(props, rng, (-1.15, face_y + 1.2), n=3, yaw_deg=90.0, mat=False, z=0.05)
+    vsrub.vymostka(rng, wood, info, -hw + 0.05, hw - 0.05, face_y + 2 * G["r"] + 0.02, y_in - G["r"], along="x",
+                   role="floor")                                       # пол сеней
+    quern(rng, getattr(props, "wood", None) or wood, info, props, 1.0, face_y + 1.15)   # жернова на ларе — вещь, не загораживают дверь избы
+    flour_sacks(props, rng, (-1.15, face_y + 1.2), n=3, yaw_deg=90.0, mat=False, z=0.065)   # на полу, не в нём
     stone_at_wall(props, rng, 1.75, face_y, R=0.28)
-    flour_sacks(props, rng, (-1.85, face_y - 0.8), n=4, yaw_deg=3.0)
+    flour_sacks(props, rng, (-0.75, face_y - 0.8), n=2, yaw_deg=3.0, z=0.06)     # на вымостке целиком     # на вымостке, не у концов брёвен
     stones_flat(props, rng, 2.15, face_y - 0.78, n=1)
     open_h = 8 * G["s"] - 2 * G["r"]
     info["facts"] = ("пятистенок 5,6×4,8 м фронтоном к камере: сени 2,2 м с проёмом 2,3×%.1f м, в нём жернова на ларе; "
                      "конёк %.1f м, тёс; волоковое окно избы на боку" % (open_h, info["ridge_m"]))
+    info.update(geom=G, srubs=[G], frame=(90.0, 0.0, oy))
     info["figure"] = (1.05, face_y - 1.5, -25.0)
     return info
 

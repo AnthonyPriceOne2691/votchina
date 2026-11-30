@@ -21,6 +21,7 @@ import vsrub
 
 NAME = "хлебня"
 LOT = (6.0, 6.0)
+CHOSEN = 3            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 CRUST, CRUST_D, CRUMB = g.hexs("#BC7A31"), g.hexs("#7A461B"), g.hexs("#DDAA62")
 
 
@@ -60,10 +61,11 @@ def loaves_tray(rng, wood, info, props, x, y, z, nx=3, ny=2, bench=True):
             loaf(props, rng, x + (i - (nx - 1) / 2) * 0.26, y + (j - (ny - 1) / 2) * 0.26, z + 0.025)
 
 
-def vshod(rng, wood, info, xc, face_y, z_deck, side=-1, width=0.85, land=(1.3, 1.0)):
+def vshod(rng, wood, info, xc, face_y, z_deck, side=-1, width=0.85, land=(1.3, 1.0), run_k=1.0):
     """Всход под 45° вдоль стены (лицо стены y = face_y) и рундук у двери (середина xc, верх плах z_deck):
     рундук на столбах с прогонами, марш шириной width уходит вбок (side −1 — влево) до земли: косоуры и ступени."""
     log, board, light, dark, end = vsrub._kit(rng, wood, info, (0.0, 0.0, 0.0), 10)
+    info["_role"] = "porch"
     lw, ld = land
     plank = lambda: g.mixs(light, dark, rng.uniform(0.15, 0.45))
     npl = 4
@@ -82,18 +84,20 @@ def vshod(rng, wood, info, xc, face_y, z_deck, side=-1, width=0.85, land=(1.3, 1
     xt = xc + side * lw / 2                                        # край рундука, от него вниз марш
     nst = max(3, round(z_deck / 0.21))
     rise = z_deck / nst
-    for i in range(1, nst):                                        # ступени: шаг по высоте = шагу вбок (45°)
+    run = rise * run_k                                             # шаг вбок: run_k = 1 — марш 45°, меньше — круче
+    for i in range(1, nst):
         c = plank()
-        board((xt + side * (i - 0.5) * rise, face_y - width / 2 - 0.01, z_deck - i * rise - 0.025), (1, 0, 0),
-              (0, 1, 0), (0, 0, 1), rise / 2 + 0.03, width / 2, 0.025, 0.008, c, g.mixs(c, dark, 0.4))
-    cs, sn = math.cos(math.radians(45.0)), math.sin(math.radians(45.0))
+        board((xt + side * (i - 0.5) * run, face_y - width / 2 - 0.01, z_deck - i * rise - 0.025), (1, 0, 0),
+              (0, 1, 0), (0, 0, 1), run / 2 + 0.03, width / 2, 0.025, 0.008, c, g.mixs(c, dark, 0.4))
+    ang = math.atan2(1.0, run_k)
+    cs, sn = math.cos(ang), math.sin(ang)
     ex, ey, ez = Vector((side * cs, 0, -sn)), Vector((side * sn, 0, cs)), Vector((0, -side, 0))
-    L = z_deck * math.sqrt(2.0)
+    L = z_deck / sn
     for yy in (face_y - 0.07, face_y - width + 0.05):              # косоуры
         c = g.mixs(light, dark, rng.uniform(0.3, 0.5))
-        mid = Vector((xt + side * z_deck / 2, yy, z_deck / 2 - 0.03)) - ey * 0.10
+        mid = Vector((xt + side * z_deck * run_k / 2, yy, z_deck / 2 - 0.03)) - ey * 0.10
         board(mid, ex, ey, ez, L / 2 + 0.04, 0.11, 0.035, 0.01, c, g.mixs(c, dark, 0.4))
-    info["vshod"] = dict(deck_m=round(z_deck, 2), steps=nst - 1, run_m=round(z_deck, 2))
+    info["vshod"] = dict(deck_m=round(z_deck, 2), steps=nst - 1, run_m=round(z_deck * run_k, 2))
     return info["vshod"]
 
 
@@ -175,7 +179,8 @@ def v_pyatistenok(rng, wood, props):
 def v_podklet(rng, wood, props):
     W, D, oy = 5.2, 5.0, 0.5
     o = (0.0, oy, 0.0)
-    op = [("y-", 0.0, 1.0, 6, 10), ("y-", 1.45, 0.9, 1, 4), ("y-", 1.6, 0.35, 11, 11, "open"),
+    # двери по физике (30.11): просвет не меньше 1,40 м — верхняя на венцах 6–11, нижняя (кладовая) на 1–6
+    op = [("y-", 0.0, 1.0, 6, 11), ("y-", 1.45, 0.9, 1, 6), ("y-", 1.6, 0.35, 11, 11, "open"),
           ("x-", 0.0, 0.35, 15, 15, "open")]
     n0 = len(wood.V)
     info = vsrub.srub(rng, wood, W, D, height=3.77, courses=13, pitch=40.0, eave=0.55, gable_over=0.45, openings=op,
@@ -186,14 +191,22 @@ def v_podklet(rng, wood, props):
     _sooty(wood, n0, p, "x-", G, o[1])
     face_y = oy - (G["ay"] + G["r"])
     z_deck = G["z0"] + 5 * G["s"] + G["r"] - 0.01                  # порог верхней двери
-    vshod(rng, wood, info, 0.0, face_y, z_deck, side=-1)
-    bm.wood_props(info, wood, vprops.polennitsa, props, rng, (-0.52, face_y), (1.0, 0.0), length=1.04, height=1.3,
-                  depth=0.72)                                     # поленница под рундуком
-    loaves_tray(rng, wood, info, props, 0.32, face_y - 0.62, z_deck, nx=2, ny=2, bench=False)
-    bm.flour_sacks(props, rng, (2.1, face_y - 0.85), n=4, yaw_deg=-3.0)
+    vshod(rng, wood, info, 0.0, face_y, z_deck, side=-1, run_k=0.8)   # круче 45°: низ марша не в выпуске угла
+    sill = G["z0"] + G["r"] - 0.01                # нижняя дверь: порог — верх венца 0, выше 0,25 м — ступень-колода
+    log, board, light, dark, end = vsrub._kit(rng, wood, info, (0.0, 0.0, 0.0), 10)
+    info["_role"] = "porch"
+    rs = (sill / 2 + 0.03) / 2                    # колода лежит на земле, верх — посередине между землёй и порогом
+    log((1.45 - 0.5, face_y - rs - 0.02, sill / 2 - rs), (1.45 + 0.5, face_y - rs - 0.02, sill / 2 - rs), rs, 0.3, 10,
+        sag=0.0)
+    bm.wood_props(info, wood, vprops.polennitsa, props, rng, (-0.52, face_y - 0.04), (1.0, 0.0), length=1.04,
+                  height=1.3, depth=0.70)                         # поленница под рундуком, не в стене
+    loaves_tray(rng, getattr(props, "wood", None) or wood, info, props, -1.3, face_y - 0.45, 0.0, nx=2, ny=2,
+                bench=False)                       # лоток на земле под маршем: на рундуке он загораживал дверь
+    # мешков муки у фасада больше нет: справа их место заняли концы брёвен угла и проход к нижней двери (физика 30.11)
     info["facts"] = ("изба 5,2×5 м на подклете 1,5 м: 13 венцов на 3,8 м, конёк %.1f м, тёс; всход под 45° маршем "
                      "0,85 м на рундук %.2f м; волоковые окна в стене и во фронтоне; "
                      "внизу кладовая муки" % (info["ridge_m"], z_deck))
+    info.update(geom=G, srubs=[G])
     info["figure"] = (1.0, face_y - 1.7, -25.0)
     return info
 

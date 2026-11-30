@@ -19,7 +19,8 @@ import vsrub
 import bld_woodcutters as wc
 
 NAME = "плотницкий двор"
-LOT = (6.0, 6.0)
+LOT = (9.0, 6.0)      # 3×2 клетки (механика 12, «Размеры по физике», 30.11): козлы под бревно 6 м и штабели с проходом
+CHOSEN = 3            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 
 
 def raskol(wood, info, rng, c, L=2.2, along=(1.0, 0.0), r=0.17):
@@ -137,22 +138,42 @@ def v_masterskaya(rng, wood, props):
 
 
 def v_tesanitsa(rng, wood, props):
-    ox, oy = 1.3, 1.85
-    info = vsrub.srub(rng, wood, 2.8, 2.6, height=1.9, courses=9, pitch=36.0, eave=0.45, gable_over=0.35,
+    # участок 9×6 (механика 12, «Размеры по физике», 30.11): спереди — двое козел под половиной бревна 6 м и по метру
+    # с концов; за проходом 0,8 м — штабель брёвен по 6 м, за ним штабель тёса; клеть для снасти сзади справа. На 9×6
+    # с проходами клеть 2,8×2,6 м не ложится рядом со штабелем 6 м — клеть 2,4×2,2 м (размер и так допущение).
+    ox, oy = 2.82, 1.47                                         # концы брёвен клети — в участке (строго)
+    info = vsrub.srub(rng, wood, 2.4, 2.2, height=1.9, courses=9, pitch=36.0, eave=0.45, gable_over=0.35,
                       roof_kind="dran", openings=[("y-", 0.0, 0.8, 1, 7)], origin=(ox, oy, 0.0))
     ex = wc.new_info()
-    raskol(wood, ex, rng, (-0.5, -1.0), L=2.4)
-    teska(wood, props, ex, rng, (-2.45, 0.9), L=2.0, along=(0.0, 1.0))
-    top = wc.tes_stack(wood, ex, rng, (1.9, -2.4), L=2.4, along=(1.0, 0.0), n=4, layers=4)
-    wc.log_stack(wood, ex, rng, (-1.9, -2.85), 2.4, rows=(2, 1), r=0.15)
-    wc.koloda(wood, props, ex, rng, 1.55, -0.55)
-    wc.patch(props, rng, -0.7, -0.8, 2.2, 1.4, wc.CHIP)
-    wc.chips(wood, ex, rng, -0.7, -0.8, 2.1, 1.3, n=20)
+    gw = wc.goods(props, wood)                                   # вещи двора: у готовой постройки
+    yk, x0, x1, R = -2.40, -3.4, 2.6, 0.17
+    za = wc.trestles(wood, ex, rng, [(x0 + 0.8, yk), (x1 - 0.8, yk)], R=R)   # козлы — стройка двора
+    wc.half_log(gw, ex, rng, (x0, yk), (x1, yk), R, za, up=True,   # половина бревна плоскостью раскола вверх — в теске;
+                mids=(0.8, x1 - x0 - 0.8))                        # кольца над козлами: лежит на них
+    up = Vector((0.0, 0.0, 1.0))
+    head = Vector((0.9, yk + 0.02, za + 0.06))                    # топор в плахе: лезвие в дереве, топорище вверх
+    d = Vector((0.25, -0.45, 0.86)).normalized()
+    hd = Vector((d.x, d.y, 0.0)).normalized()
+    wc.bboard(props, wc.new_info(), head, hd, up, hd.cross(up), 0.09, 0.055, 0.016, wc.IRON, c=0.004)
+    wc.blog(gw, ex, rng, head + d * 0.03, head + d * 0.6, 0.02, side=g.mixs(wc.LIGHT, wc.END, 0.3), segs=6,
+            taper=0.0, lump=0.0, wobble=0.0)
+    ys, L = -0.40, 5.9
+    wc.log_stack(gw, ex, rng, (-1.45, ys), L, along=(1.0, 0.0), rows=(4, 3, 2), r=0.15, jit=0.02)
+    top = wc.tes_stack(gw, ex, rng, (-2.4, 2.15), L=4.0, along=(1.0, 0.0), n=4, layers=4)
+    wc.koloda(gw, props, ex, rng, 0.35, 2.3)
+    wc.patch(props, rng, -0.4, yk + 0.1, 3.4, 0.5, wc.CHIP)          # щепа — в участке
+    wc.chips(gw, ex, rng, -0.4, yk + 0.1, 3.2, 0.45, n=22)
     tot = wc.merge(wc.new_info(), info, ex)
-    tot.update(ridge_m=info["ridge_m"], wall_top_m=info["wall_top_m"])
-    tot["facts"] = ("клеть для снасти 2,8×2,6 м, тонкий лес — 9 венцов на 1,9 м, конёк %.1f м, дрань; двое козел: бревно, "
-                    "расколотое вдоль, и плаха в теске; штабель тёса высотой %.1f м, брёвна" % (info["ridge_m"], top))
-    tot["figure"] = (0.1, -2.0, -25.0)
+    hs = (4 * 2 * 0.15 * 1.04 + 0.3) / 2
+    ht = (4 * (0.27 + 0.025) / 2 + 0.12)
+    tot.update(ridge_m=info["ridge_m"], wall_top_m=info["wall_top_m"], geom=info["geom"], srubs=[info["geom"]],
+               yard=[dict(kind="козлы с бревном", rect=(x0 - 1.0, x1 + 1.0, yk - 0.42, yk + 0.42), along="x"),
+                     dict(kind="штабель брёвен", rect=(-1.45 - L / 2, -1.45 + L / 2, ys - hs, ys + hs), along="x"),
+                     dict(kind="штабель тёса", rect=(-4.4, -0.4, 2.15 - ht, 2.15 + ht), along="x")])
+    tot["facts"] = ("клеть для снасти 2,4×2,2 м, тонкий лес — 9 венцов на 1,9 м, конёк %.1f м, дрань; двое козел под "
+                    "половиной бревна 6 м в теске; штабель из 9 брёвен по 6 м, штабель тёса 4 м высотой %.1f м"
+                    % (info["ridge_m"], top))
+    tot["figure"] = (3.6, -1.3, -25.0)
     return tot
 
 

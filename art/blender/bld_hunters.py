@@ -22,6 +22,7 @@ import vsrub
 
 NAME = "охотники"
 LOT = (6.0, 6.0)
+CHOSEN = 1            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 FUR, FUR_D, FUR_L = g.hexs("#4E3424"), g.hexs("#2F1F16"), g.hexs("#7A5A3E")
 BONE, BONE_D = g.hexs("#DCCFB2"), g.hexs("#A8977A")
 
@@ -68,6 +69,8 @@ def hide_outline(rng, a, b, n=30):
 def hide(props, rng, o, ex, ey, a=0.48, b=0.58, t=0.03):
     """Шкура мехом наружу: тёмная, к краю светлее (подпушь), крап по контуру."""
     pts = hide_outline(rng, a, b)
+    mx, my = max(abs(x) for x, _ in pts), max(abs(y) for _, y in pts)
+    pts = [(x * a / mx, y * b / my) for x, y in pts]          # контур ровно до a и b: в раме — до жердей, не в них
     base = g.mixs(FUR, FUR_D, rng.uniform(0.0, 0.5))
     slab(props, pts, o, ex, ey, t, lambda i: g.mixs(base, FUR_L if i % 3 == 0 else FUR_D, rng.uniform(0.1, 0.45)),
          col_back=g.mixs(FUR_L, BONE_D, 0.5))
@@ -76,6 +79,7 @@ def hide(props, rng, o, ex, ey, a=0.48, b=0.58, t=0.03):
 def hide_frame(rng, wood, info, props, c, yaw_deg=0.0, w=1.25, h=1.45, lean=14.0):
     """Рама для шкуры: четыре жерди в прямоугольник, прислонена к стене (верх к стене), внутри шкура."""
     log, board, light, dark, end = vsrub._kit(rng, wood, info, (0.0, 0.0, 0.0), 6)
+    info["_role"] = "frames"
     ya, la = math.radians(yaw_deg), math.radians(lean)
     ex = Vector((math.cos(ya), math.sin(ya), 0.0))
     out = Vector((math.sin(ya), -math.cos(ya), 0.0))                 # к камере
@@ -87,7 +91,7 @@ def hide_frame(rng, wood, info, props, c, yaw_deg=0.0, w=1.25, h=1.45, lean=14.0
         log(P(-w / 2 - 0.12, z), P(w / 2 + 0.12, z), 0.033, rng.uniform(0.1, 0.4), 6, **kw)
     for x in (-w / 2, w / 2):
         log(P(x, -0.05), P(x, h + 0.14), 0.035, rng.uniform(0.1, 0.4), 6, **kw)
-    hide(props, rng, P(0.0, (h + 0.12) / 2) + out * 0.01, ex, up, a=w * 0.36, b=(h - 0.12) * 0.36)
+    hide(props, rng, P(0.0, (h + 0.12) / 2) + out * 0.01, ex, up, a=w / 2 - 0.045, b=(h - 0.12) / 2 - 0.045)
 
 
 def antlers(props, rng, o, span=0.85, tilt=10.0):
@@ -129,18 +133,22 @@ def v_izba_klet(rng, wood, props):
     wins = [("y-", -0.45, 6), ("x-", 0.0, 10)]
     op = [("x+", 0.0, 0.9, 1, 5)] + [(w, c, 0.35, k, k, "open") for w, c, k in wins]
     n0 = len(wood.V)
-    info = vsrub.srub(rng, wood, Wi, D, height=2.4, courses=8, pitch=40.0, eave=0.5, gable_over=(0.45, 0.85),
-                      protrude_x=(0.30, 0.12), openings=op, origin=oi)
+    # кровли избы и клети над сенями не лежат одна на другой (сводка дыр физики, 30.11): между стенами срубов 1,4 м
+    # не меньше суммы свесов и 5 см — свесы над сенями 0,68 и 0,62 м, охлупни вровень с тёсом со стороны сеней
+    info = vsrub.srub(rng, wood, Wi, D, height=2.4, courses=8, pitch=40.0, eave=0.5, gable_over=(0.45, 0.68),
+                      protrude_x=(0.30, 0.12), openings=op, origin=oi, ridge_over=(0.30, 0.0))
     G = info["geom"]
     for w, c, k in wins:
         p = bm.volok(rng, wood, info, G, w, c, k, origin=oi, shutter=(w == "y-"))
         rx, ry = (0.5, 0.35) if w == "y-" else (0.35, 0.5)
         bm.soot(wood, n0, (p.x, p.y, p.z + 0.25), rx, ry, 0.7, G=G, oy=oy)
-    kl = vsrub.srub(rng, wood, Wk, D, height=1.95, courses=9, pitch=34.0, eave=0.45, gable_over=(0.85, 0.40),
-                    protrude_x=(0.12, 0.30), openings=[("x-", 0.0, 0.85, 1, 6)], origin=ok)
+    kl = vsrub.srub(rng, wood, Wk, D, height=1.95, courses=9, pitch=34.0, eave=0.45, gable_over=(0.62, 0.40),
+                    protrude_x=(0.12, 0.30), openings=[("x-", 0.0, 0.85, 1, 7)], origin=ok,   # просвет ≥ 1,40 м
+                    ridge_over=(0.0, 0.30))
     bf._add(info, kl)
     Gk = kl["geom"]
     log, board, light, dark, end = vsrub._kit(rng, wood, info, (0.0, oy, 0.0))
+    info["_role"] = "wall"                                           # брёвна сеней — по высоте в венцы
     for k in range(9):                                               # сени: сзади глухая стенка, спереди притолока
         zk = Gk["z0"] + k * Gk["s"]
         log((-Ws / 2 - 0.12, Gk["ay"], zk), (Ws / 2 + 0.12, Gk["ay"], zk), Gk["r"] * rng.uniform(0.95, 1.03),
@@ -148,16 +156,19 @@ def v_izba_klet(rng, wood, props):
     z_lin = Gk["z0"] + 8 * Gk["s"]
     log((-Ws / 2 - 0.12, -Gk["ay"], z_lin), (Ws / 2 + 0.12, -Gk["ay"], z_lin), Gk["r"], 0.2, 10, sag=0.004)
     face_y = oy - (G["ay"] + G["r"])
-    vsrub.vymostka(rng, wood, info, -Ws / 2 + 0.1, Ws / 2 - 0.1, face_y + 0.05, oy + Gk["ay"] - 0.1, along="y")
+    vsrub.vymostka(rng, wood, info, -0.42, 0.42, face_y + 0.05, oy + Gk["ay"] - 0.1, along="y",   # мимо выпусков
+                   role="floor")
     vsrub.vymostka(rng, wood, info, -0.75, 0.75, face_y - 1.1, face_y - 0.02, along="y")
-    antlers(props, rng, (xi + 0.6, face_y - 0.05, 1.0))                # рога на стене избы у сеней
+    antlers(props, rng, (xi + 0.4, face_y - 0.05, 1.0))                # рога на стене избы у сеней, не в концах брёвен
     yk = oy - (Gk["ay"] + Gk["r"])
-    hide_frame(rng, wood, info, props, (xk - 0.55, yk - 0.42), yaw_deg=0.0)
-    hide_frame(rng, wood, info, props, (xk + 0.85, yk - 0.40), yaw_deg=-6.0, w=1.0, h=1.25)
-    hide(props, rng, (xi - 0.6, face_y - 0.05, 1.0), (1, 0, 0), (0, 0, 1), a=0.40, b=0.48)    # шкура на стене избы
+    # рамы — между выпусками углов клети (не в концах брёвен), шкура натянута до жердей рамы (держится на ней)
+    hide_frame(rng, wood, info, props, (xk - 0.53, yk - 0.42), yaw_deg=0.0, w=0.75)
+    hide_frame(rng, wood, info, props, (xk + 0.5, yk - 0.40), yaw_deg=-6.0, w=0.7, h=1.25)
+    hide(props, rng, (xi - 0.55, face_y - 0.035, 1.0), (1, 0, 0), (0, 0, 1), a=0.36, b=0.44)  # шкура прибита к стене
     info["facts"] = ("изба 2,6×4,4 м (8 венцов на 2,4 м, конёк %.1f м), сени-проход 1,4 м и клеть 2,6×4,4 м из тонкого "
                      "леса (9 венцов на 1,95 м, конёк %.1f м); тёс; волоковые окна; рамы со шкурами, рога у сеней"
                      % (info["ridge_m"], kl["ridge_m"]))
+    info.update(geom=G, srubs=[G, Gk], smoke_from=dict(at=(0.0, face_y + 0.3), normal=(0.0, -1.0)))   # дым из сеней
     info["figure"] = (-1.1, face_y - 1.45, -25.0)
     return info
 

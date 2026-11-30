@@ -22,6 +22,7 @@ import woodtex as wt
 
 NAME = "рыбаки"
 LOT = (6.0, 6.0)
+CHOSEN = 1            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 NET, NET_D = g.hexs("#5E584D"), g.hexs("#3B372F")
 FLOAT, FLOAT_D = g.hexs("#E4D8BA"), g.hexs("#B9A37C")         # береста поплавков
 FISH, FISH_D = g.hexs("#C49249"), g.hexs("#80582C")           # вяленая и копчёная рыба: золотистая
@@ -76,6 +77,7 @@ def net_curtain(props, rng, x0, x1, y, z_top, drop=1.25, step=0.09, w=0.03, floa
 def veshala(rng, wood, info, x0, x1, y, h=1.9, n_posts=3, along="x"):
     """Вешала: жердь на рогатинах — вкопанные столбы с развилкой наверху, жердь лежит в развилках."""
     log, board, light, dark, end = vsrub._kit(rng, wood, info, (0.0, 0.0, 0.0), 8)
+    info["_role"] = "veshala"
     P = (lambda t, z, d=0.0: (t, y + d, z)) if along == "x" else (lambda t, z, d=0.0: (y + d, t, z))
     ts = [x0 + (x1 - x0) * i / (n_posts - 1) for i in range(n_posts)]
     for t in ts:
@@ -250,11 +252,12 @@ def v_izba_veshala(rng, wood, props):
     veshala(rng, wood, info, 0.85, 3.35, -1.75, h=1.9)
     net_curtain(props, rng, 0.97, 2.0, -1.81, 1.86)
     net_curtain(props, rng, 2.2, 3.23, -1.81, 1.86)
-    dolblenka(rng, wood, info, (1.75, -3.0), 4.0)
+    dolblenka(rng, getattr(props, "wood", None) or wood, info, (1.75, -2.55), 4.0)        # лодка — вещь двора, в участке
     float_bunch(props, rng, cx - 1.05, face_y - 0.02, 1.75)
     mereja(props, rng, (-2.6, -2.45), yaw_deg=70.0)
     info["facts"] = ("изба 4,4×4 м, 8 венцов на 2,4 м, конёк %.1f м, тёс; волоковые окна; вешала — жердь 3 м на "
                      "рогатинах 1,9 м, сети; долблёнка 3,4 м" % info["ridge_m"])
+    info.update(geom=G, srubs=[G])
     info["figure"] = (-1.75, face_y - 1.5, -25.0)
     return info
 
