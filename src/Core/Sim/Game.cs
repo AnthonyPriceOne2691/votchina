@@ -44,7 +44,11 @@ public sealed partial class Game
         return New(b, s, map);
     }
 
-    /// <summary>Новая партия на готовой карте (тесты задают карту руками; обычно карта — из генератора по зерну).</summary>
+    /// <summary>
+    /// Новая партия на готовой карте — для тестов и сохранений: карту задают руками или берут из файла.
+    /// Честность карты (3.5) здесь не проверяется — за неё отвечает тот, кто дал карту. Обычная партия —
+    /// <see cref="New(BalanceData, Settings)"/>: карта из генератора по зерну, нечестную он не пускает.
+    /// </summary>
     public static Game New(BalanceData b, Settings s, MapData map)
     {
         b.RegionOrThrow(s.Region);
