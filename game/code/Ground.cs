@@ -1,0 +1,200 @@
+using Godot;
+using Votchina.Core.Maps;
+
+namespace Votchina.Game;
+
+/// <summary>
+/// Земля по карте ядра (шаг 5 заявки «проект Godot»): рельеф и цвет — <see cref="GroundShape"/>, здесь — куски сетки.
+/// На карте — сетка 1 м кусками по 16 клеток (разведка 02), за краем — кайма четырьмя полосами с крупным шагом,
+/// без теней. Вода — одна плоскость на уровне 0, как у ядра.
+/// </summary>
+public partial class Ground : Node3D
+{
+    public const float Cell = GroundShape.Cell;
+    const int Chunk = 48;
+    const float WaterLevel = 0f;
+
+    public MapData Map { get; init; } = null!;
+    public int Seed { get; init; } = 1;
+
+    /// <summary>Сторона карты, м.</summary>
+    public float Size => side;
+
+    GroundShape shape = null!;
+    int side;
+    int step;                        // шаг вершин каймы, м: делит сторону карты
+    float[] fine = [];               // высоты сетки 1 м на карте, (side + 1)²
+
+    public override void _Ready()
+    {
+        shape = new GroundShape(Map, Seed);
+        side = shape.Side;
+        step = side % 6 == 0 ? 6 : 3;
+        fine = FineHeights();
+        var material = new StandardMaterial3D
+        {
+            VertexColorUseAsAlbedo = true,
+            VertexColorIsSrgb = true,
+            Roughness = 1f,
+            MetallicSpecular = 0.2f,
+        };
+        for (int z0 = 0; z0 < side; z0 += Chunk)
+            for (int x0 = 0; x0 < side; x0 += Chunk)
+            {
+                var mesh = Grid(x0, z0, Math.Min(Chunk, side - x0), Math.Min(Chunk, side - z0), 1);
+                AddChild(new MeshInstance3D { Name = $"ground_{x0 / Chunk}_{z0 / Chunk}", Mesh = mesh, MaterialOverride = material });
+            }
+        AddMargin(material);
+        AddChild(BuildWater(side));
+    }
+
+    /// <summary>Высота земли в точке, м: на карте — по сетке 1 м, за краем — кайма.</summary>
+    public float HeightAt(float x, float z)
+    {
+        if (fine.Length == 0)
+            return 0f;
+        if (x < 0f || z < 0f || x > side || z > side)
+            return shape.OuterHeight(x, z, FineAt);
+        return FineAt(x, z);
+    }
+
+    float[] FineHeights()
+    {
+        int w = side + 1;
+        var h = new float[w * w];
+        for (int gz = 0; gz <= side; gz++)
+            for (int gx = 0; gx <= side; gx++)
+                h[gz * w + gx] = shape.MapHeight(gx, gz);
+        SealEdges(h);
+        return h;
+    }
+
+    /// <summary>Край карты — прямые между вершинами каймы: шаг каймы крупнее, и без этого между кусками были бы щели.</summary>
+    void SealEdges(float[] h)
+    {
+        int w = side + 1;
+        int[] edges = [0, side];
+        for (int g = 0; g <= side; g++)
+        {
+            if (g % step == 0)
+                continue;
+            int a = g - g % step, b = a + step;
+            float t = (g - a) / (float)step;
+            foreach (int edge in edges)
+            {
+                h[edge * w + g] = Mathf.Lerp(h[edge * w + a], h[edge * w + b], t);   // север и юг
+                h[g * w + edge] = Mathf.Lerp(h[a * w + edge], h[b * w + edge], t);   // запад и восток
+            }
+        }
+    }
+
+    float FineAt(float x, float z)
+    {
+        x = Math.Clamp(x, 0f, side);
+        z = Math.Clamp(z, 0f, side);
+        int i = Math.Min((int)x, side - 1), j = Math.Min((int)z, side - 1);
+        float fx = x - i, fz = z - j;
+        int w = side + 1;
+        float top = Mathf.Lerp(fine[j * w + i], fine[j * w + i + 1], fx);
+        float bottom = Mathf.Lerp(fine[(j + 1) * w + i], fine[(j + 1) * w + i + 1], fx);
+        return Mathf.Lerp(top, bottom, fz);
+    }
+
+    /// <summary>Кайма — четыре полосы вокруг карты, шаг вершин крупнее; тени не отбрасывает.</summary>
+    void AddMargin(Material material)
+    {
+        int m = (int)GroundShape.Margin, cols = (side + 2 * m) / step;
+        (string Name, float X, float Z, int Cols, int Rows)[] bands =
+        [
+            ("margin_north", -m, -m, cols, m / step),
+            ("margin_south", -m, side, cols, m / step),
+            ("margin_west", -m, 0, m / step, side / step),
+            ("margin_east", side, 0, m / step, side / step),
+        ];
+        foreach (var band in bands)
+        {
+            AddChild(new MeshInstance3D
+            {
+                Name = band.Name,
+                Mesh = Grid(band.X, band.Z, band.Cols, band.Rows, step),
+                MaterialOverride = material,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            });
+        }
+    }
+
+    /// <summary>Кусок земли сеткой: cols × rows ячеек с шагом stride, м; высота и цвет — в каждой вершине.</summary>
+    ArrayMesh Grid(float x0, float z0, int cols, int rows, int stride)
+    {
+        int w = cols + 1, count = w * (rows + 1);
+        var verts = new Vector3[count];
+        var normals = new Vector3[count];
+        var colors = new Color[count];
+        for (int j = 0; j <= rows; j++)
+            for (int i = 0; i <= cols; i++)
+            {
+                float x = x0 + i * stride, z = z0 + j * stride;
+                float y = HeightAt(x, z);
+                var normal = new Vector3(HeightAt(x - stride, z) - HeightAt(x + stride, z), 2f * stride, HeightAt(x, z - stride) - HeightAt(x, z + stride)).Normalized();
+                int k = j * w + i;
+                verts[k] = new Vector3(x, y, z);
+                normals[k] = normal;
+                colors[k] = shape.ColorAt(x, z, y - WaterLevel, normal.Y);
+            }
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = verts;
+        arrays[(int)Mesh.ArrayType.Normal] = normals;
+        arrays[(int)Mesh.ArrayType.Color] = colors;
+        arrays[(int)Mesh.ArrayType.Index] = Quads(verts, cols, rows);
+        var mesh = new ArrayMesh();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
+
+    /// <summary>
+    /// Два треугольника на ячейку; диагональ — между вершинами с более близкой высотой: на крутом берегу треугольники
+    /// идут вдоль склона, а не поперёк, и бровка не режется пилой.
+    /// </summary>
+    static int[] Quads(Vector3[] verts, int cols, int rows)
+    {
+        int w = cols + 1, t = 0;
+        var index = new int[cols * rows * 6];
+        for (int j = 0; j < rows; j++)
+            for (int i = 0; i < cols; i++)
+            {
+                int a = j * w + i, b = a + 1, c = a + w, d = c + 1;
+                bool alongAd = MathF.Abs(verts[a].Y - verts[d].Y) < MathF.Abs(verts[b].Y - verts[c].Y);
+                if (alongAd)
+                {
+                    index[t++] = a; index[t++] = b; index[t++] = d;
+                    index[t++] = a; index[t++] = d; index[t++] = c;
+                }
+                else
+                {
+                    index[t++] = a; index[t++] = b; index[t++] = c;
+                    index[t++] = b; index[t++] = d; index[t++] = c;
+                }
+            }
+        return index;
+    }
+
+    static MeshInstance3D BuildWater(int side)
+    {
+        float extent = side + 2f * GroundShape.Margin;
+        var water = new MeshInstance3D
+        {
+            Name = "water",
+            Mesh = new PlaneMesh { Size = new Vector2(extent, extent) },
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = Color.FromHtml("#3F7D93"),
+                Roughness = 0.12f,
+                MetallicSpecular = 0.6f,
+            },
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        };
+        water.Position = new Vector3(side / 2f, WaterLevel, side / 2f);
+        return water;
+    }
+}

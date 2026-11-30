@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вотчина — облик построек: выбор</title>
+<style>
+  /* Палитра — визуальный стиль §4 и превью крыла: пергамент, тёмный проём для текста, дерево, трава. Без шрифтов из сети. */
+  :root {
+    --paper: #EDE6D8; --card: #F6F1E7; --ink: #2B1E14; --muted: #6B5A48;
+    --wood: #7A5234; --wood-light: #C49A6C; --end: #E2C39A; --grass: #759A52; --sky: #BFD3E0; --redo: #9C4A2F;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink);
+         font: 16px/1.45 -apple-system, "Helvetica Neue", "Segoe UI", system-ui, sans-serif; }
+  header { padding: 20px 28px 12px; border-bottom: 2px solid var(--wood-light); }
+  h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: 0.2px; }
+  .sub { color: var(--muted); }
+  main { padding: 8px 28px 120px; max-width: 1500px; margin: 0 auto; }
+  .building { background: var(--card); border: 1px solid #DDD2BF; border-radius: 10px; padding: 16px 18px 14px; margin: 18px 0; }
+  .building.done { border-color: var(--grass); box-shadow: inset 4px 0 0 var(--grass); }
+  .building.redo { border-color: var(--redo); box-shadow: inset 4px 0 0 var(--redo); }
+  .head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .head h2 { margin: 0; font-size: 21px; }
+  .head .what { color: var(--muted); }
+  .head .size { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .variants { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 12px; }
+  .variant { display: flex; flex-direction: column; gap: 6px; border-radius: 8px; padding: 6px; border: 2px solid transparent; }
+  .variant.picked { border-color: var(--grass); background: #EEF2E4; }
+  .shot { position: relative; aspect-ratio: 16 / 9; background: #E4DCCB; border-radius: 6px; overflow: hidden; }
+  .shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .shot .none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 14px; }
+  .shot .num { position: absolute; left: 8px; top: 6px; background: rgba(43, 30, 20, 0.78); color: var(--end);
+               font-weight: 700; border-radius: 5px; padding: 1px 8px; }
+  .shot .close { position: absolute; right: 8px; bottom: 6px; background: rgba(43, 30, 20, 0.7); color: var(--end);
+                 font-size: 13px; border-radius: 5px; padding: 1px 7px; text-decoration: none; }
+  .src { font-size: 14px; color: var(--muted); }
+  .chosen-mark { font-size: 13px; font-weight: 700; color: var(--accent, #A8332A); margin-top: 4px; }
+  .facts { font-size: 13px; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .src b { color: var(--ink); font-weight: 600; }
+  .choose { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 12px; }
+  .choose label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; padding: 4px 10px;
+                  border-radius: 999px; border: 1px solid #D6C9B2; background: #FBF8F2; }
+  .choose label.on { background: var(--wood); color: var(--end); border-color: var(--wood); }
+  .choose label.redo.on { background: var(--redo); border-color: var(--redo); }
+  .choose input { accent-color: var(--wood); }
+  textarea.note { width: 100%; min-height: 38px; margin-top: 10px; resize: vertical; padding: 7px 9px; font: inherit;
+                  border: 1px solid #D6C9B2; border-radius: 6px; background: #FFFDF8; color: var(--ink); }
+  .sample .variants { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: center; }
+  .sample .note-text { color: var(--muted); }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(237, 230, 216, 0.97);
+           border-top: 2px solid var(--wood-light); padding: 10px 28px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer; background: var(--wood); color: var(--end); }
+  button.light { background: #E0D5C2; color: var(--ink); }
+  #count { color: var(--muted); }
+  #out { flex-basis: 100%; display: none; width: 100%; min-height: 52px; font: 14px/1.4 ui-monospace, Menlo, monospace;
+         padding: 8px; border-radius: 6px; border: 1px solid #D6C9B2; background: #FFFDF8; color: var(--ink); }
+  @media (max-width: 900px) { .variants, .sample .variants { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Облик построек — выбор</h1>
+  <div class="sub" id="sub">Три варианта по истории на каждую постройку. Выбери 1, 2, 3 или «ни один — переделать», заметку — по желанию. Выбор хранится в этом браузере; кнопка внизу собирает строку для ведущего.</div>
+</header>
+<main id="list"></main>
+<footer>
+  <button id="copy">Скопировать выбор</button>
+  <button id="clear" class="light">Очистить выбор</button>
+  <span id="count"></span>
+  <textarea id="out" readonly></textarea>
+</footer>
+<!-- Постройки, варианты и пути картинок — в buildings.js рядом (его пишет сборка крыла, art/README.md). -->
+<script src="buildings.js"></script>
+<script>
+(function () {
+  "use strict";
+  var DATA = window.BUILDINGS || { items: [] };
+  var READY = window.BUILDING_VARIANTS || {};
+  DATA.items.forEach(function (b) { if (!b.sample && READY[b.id]) b.variants = READY[b.id]; });
+  var KEY = "votchina-buildings-choice-v1";
+  var state = {};
+  try { state = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { state = {}; }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* без хранилища — выбор живёт до закрытия */ } }
+  function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+  if (DATA.wave) document.getElementById("sub").textContent += " Волна: " + DATA.wave + (DATA.updated ? ", обновлено " + DATA.updated : "") + ".";
+
+  function shot(v, num) {
+    var box = el("div", "shot");
+    if (v && v.img) {
+      var img = el("img"); img.loading = "lazy"; img.alt = num ? "вариант " + num : "образец"; img.src = v.img;
+      img.onerror = function () { box.removeChild(img); box.appendChild(el("div", "none", "превью ещё нет")); };
+      box.appendChild(img);
+    } else { box.appendChild(el("div", "none", "превью ещё нет")); }
+    if (num) box.appendChild(el("span", "num", String(num)));
+    if (v && v.close) { var a = el("a", "close", "крупно"); a.href = v.close; a.target = "_blank"; box.appendChild(a); }
+    return box;
+  }
+
+  function render() {
+    var list = document.getElementById("list"); list.innerHTML = "";
+    DATA.items.forEach(function (b) {
+      var card = el("section", "building" + (b.sample ? " sample" : "")); card.id = b.id;
+      var head = el("div", "head"); head.appendChild(el("h2", null, b.name));
+      if (b.what) head.appendChild(el("span", "what", b.what));
+      if (b.size) head.appendChild(el("span", "size", b.size));
+      card.appendChild(head);
+      var grid = el("div", "variants");
+      if (b.sample) {
+        grid.appendChild(shot(b.variants && b.variants[0]));
+        grid.appendChild(el("div", "note-text", b.note || "Образец: выбрана владельцем, не переделывается."));
+        card.appendChild(grid); list.appendChild(card); return;
+      }
+      var pick = state[b.id] && state[b.id].pick;
+      (b.variants || []).forEach(function (v, i) {
+        var col = el("div", "variant" + (pick === i + 1 ? " picked" : ""));
+        col.appendChild(shot(v, i + 1));
+        var src = el("div", "src"); if (v.title) { src.appendChild(el("b", null, v.title + ". ")); }
+        src.appendChild(document.createTextNode(v.src || "источник — будет"));
+        col.appendChild(src);
+        if (v.facts) col.appendChild(el("div", "facts", v.facts));
+        if (v.chosen) { col.className += " chosen"; col.appendChild(el("div", "chosen-mark", "выбран владельцем")); }
+        grid.appendChild(col);
+      });
+      card.appendChild(grid);
+      var row = el("div", "choose");
+      [[1, "вариант 1"], [2, "вариант 2"], [3, "вариант 3"], [0, "ни один — переделать"]].forEach(function (o) {
+        var lab = el("label", o[0] === 0 ? "redo" : ""); var r = el("input"); r.type = "radio"; r.name = "pick-" + b.id;
+        r.value = String(o[0]); r.checked = pick === o[0]; if (r.checked) lab.className += " on";
+        r.onchange = function () { state[b.id] = state[b.id] || {}; state[b.id].pick = o[0]; save(); render(); };
+        lab.appendChild(r); lab.appendChild(document.createTextNode(o[1])); row.appendChild(lab);
+      });
+      card.appendChild(row);
+      var note = el("textarea", "note"); note.placeholder = "Заметка: что поправить, что нравится";
+      note.value = (state[b.id] && state[b.id].note) || "";
+      note.oninput = function () { state[b.id] = state[b.id] || {}; state[b.id].note = note.value; save(); };
+      card.appendChild(note);
+      if (pick === 0) card.className += " redo"; else if (pick) card.className += " done";
+      list.appendChild(card);
+    });
+    var total = DATA.items.filter(function (b) { return !b.sample; }).length;
+    var done = DATA.items.filter(function (b) { return !b.sample && state[b.id] && state[b.id].pick != null; }).length;
+    document.getElementById("count").textContent = "выбрано " + done + " из " + total;
+  }
+
+  function line() {
+    var parts = [];
+    DATA.items.forEach(function (b) {
+      if (b.sample) return;
+      var s = state[b.id]; if (!s || (s.pick == null && !(s.note || "").trim())) return;
+      var t = b.name + " — " + (s.pick == null ? "не выбран" : s.pick === 0 ? "ни один, переделать" : String(s.pick));
+      var n = (s.note || "").trim(); if (n) t += " (" + n.replace(/\s+/g, " ") + ")";
+      parts.push(t);
+    });
+    return parts.length ? "Облик построек, волна " + (DATA.wave || "") + ": " + parts.join("; ") : "";
+  }
+
+  document.getElementById("copy").onclick = function () {
+    var out = document.getElementById("out"); var s = line();
+    out.style.display = "block"; out.value = s || "Пока ничего не выбрано.";
+    if (!s) return;
+    out.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(s).then(function () { document.getElementById("count").textContent = "строка скопирована — пришли её ведущему"; },
+        function () { if (!ok) document.getElementById("count").textContent = "скопируй строку из поля вручную"; });
+    } else if (ok) { document.getElementById("count").textContent = "строка скопирована — пришли её ведущему"; }
+    else { document.getElementById("count").textContent = "скопируй строку из поля вручную"; }
+  };
+  document.getElementById("clear").onclick = function () {
+    if (!confirm("Очистить весь выбор и заметки на этой странице?")) return;
+    state = {}; save(); document.getElementById("out").style.display = "none"; render();
+  };
+  render();
+})();
+</script>
+</body>
+</html>

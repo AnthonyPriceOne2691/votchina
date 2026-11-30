@@ -1,0 +1,24 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://art/shaders/tree_wind.gdshader" id="1_shader"]
+
+[resource]
+resource_name = "tree_spruce"
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/bend = 0.007
+shader_parameter/sway_hz = 0.25
+shader_parameter/sway_share = 0.40
+shader_parameter/branch_m = 0.025
+shader_parameter/branch_hz = 0.5
+shader_parameter/flutter_m = 0.003
+shader_parameter/flutter_hz = 2.5
+shader_parameter/shimmer = 0.02
+shader_parameter/backlight = 0.12
+shader_parameter/shimmer_far_m = 50.0
+shader_parameter/gust_size_m = 36.0
+shader_parameter/gust_share = 0.6
+shader_parameter/roughness_leaf = 0.82
+shader_parameter/roughness_bark = 0.92
+shader_parameter/specular_val = 0.35
+shader_parameter/snow = 0.0

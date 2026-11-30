@@ -40,8 +40,9 @@ public static class DocTables
     public static readonly IReadOnlyDictionary<Type, (string[] Shown, string[] Skipped)> Fields = new Dictionary<Type, (string[], string[])>
     {
         // id — внутреннее имя, в таблице — name; ref — ссылка на сам документ
+        // дерево — в таблицу построек следом (UnlockedBy, Line; согласие программиста стенда 30.11)
         [typeof(Building)] = (["Name", "Size", "Cost", "Kuna", "BuildHours", "Workers", "Recipes", "Effects", "Upkeep", "Field", "Place", "Places",
-            "Storage", "Herd", "Radius", "NeedHouses", "UpgradeOf", "Stage", "St", "Note"], ["Id", "Ref"]),
+            "Storage", "Herd", "Radius", "NeedHouses", "UpgradeOf", "Stage", "St", "Note"], ["Id", "Ref", "UnlockedBy", "Line"]),
         [typeof(Recipe)] = (["In", "Out", "Kuna", "Hours", "Per", "Season", "Rotate", "When", "Stage", "Note"], ["Id"]),
         [typeof(Worker)] = (["Role", "N", "Max"], []),
         [typeof(TradeLevel)] = (["Building", "VisitDays", "Toll", "Sells", "Stage", "St", "Note"], ["Ref"]),
@@ -55,8 +56,7 @@ public static class DocTables
     {
         "seasons" => b.Entries.Where(e => e.Path.StartsWith("seasons.", StringComparison.Ordinal) && e is not PS and not SeasonList)
             .Select(e => $"{e.Path} ({e.GetType().Name})").ToList(),
-        "start-stock" => b.Entries.Where(e => (e.Path.StartsWith("start.stock.", StringComparison.Ordinal) || e.Path.StartsWith("start.field.", StringComparison.Ordinal)) && e is not PS)
-            .Select(e => $"{e.Path} ({e.GetType().Name})").ToList(),
+        "start-stock" => StartUnshown(b),
         "buildings" => b.Buildings.Buildings.SelectMany(x => Unshown(x, $"buildings.{x.Id}")
             .Concat(x.Recipes.SelectMany(r => Unshown(r, $"buildings.{x.Id}.recipes.{r.Id}")))
             .Concat(x.Workers.SelectMany(w => Unshown(w, $"buildings.{x.Id}.workers.{w.Role}")))).ToList(),
@@ -103,12 +103,21 @@ public static class DocTables
 
     // ---------- механика §5: запас на старте (start.json, stock и field) ----------
 
-    static List<string> StartStock(BalanceData b)
+    /// <summary>Строки таблицы запаса: запас по товарам и спелые делянки. «Не показано» сверяется с ними, а не с видом записи.</summary>
+    static List<(PS P, string Title)> StartRows(BalanceData b) =>
+    [
+        .. b.Start.Stock.Goods.Select(kv => (kv.Value, kv.Value.Name ?? b.Good(kv.Key)?.Name ?? kv.Key)),
+        (b.Start.Field.RipePlots, b.Start.Field.RipePlots.Title),
+    ];
+
+    static List<string> StartStock(BalanceData b) => [SeasonHead, SeasonRule, .. StartRows(b).Select(r => SeasonRow(r.P, r.Title))];
+
+    /// <summary>Записи start.stock и start.field, которых нет в строках таблицы, — любого вида, и числа по сезону тоже.</summary>
+    static List<string> StartUnshown(BalanceData b)
     {
-        var rows = new List<string> { SeasonHead, SeasonRule };
-        foreach (var (id, p) in b.Start.Stock.Goods) rows.Add(SeasonRow(p, p.Name ?? b.Good(id)?.Name ?? id));
-        rows.Add(SeasonRow(b.Start.Field.RipePlots, b.Start.Field.RipePlots.Title));
-        return rows;
+        var shown = StartRows(b).Select(r => (object)r.P).ToHashSet(ReferenceEqualityComparer.Instance);
+        return b.Entries.Where(e => (e.Path.StartsWith("start.stock.", StringComparison.Ordinal) || e.Path.StartsWith("start.field.", StringComparison.Ordinal)) && !shown.Contains(e))
+            .Select(e => $"{e.Path} ({e.GetType().Name})").ToList();
     }
 
     static string SeasonRow(PS p, string title) =>

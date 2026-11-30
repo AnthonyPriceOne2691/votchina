@@ -39,13 +39,20 @@ func _init() -> void:
 				var lo := 1e9
 				var hi := -1e9
 				var off := 0.0
+				var stake_verts := 0
+				var stake_pieces := {}
 				for t in uv2:
 					lo = min(lo, t.x)
 					hi = max(hi, t.x)
 					off = max(off, abs(t.x - round(t.x)))
+					if t.y < 0.5:           # колышек: UV2.y = 0 (у постоянных частей 1)
+						stake_verts += 1
+						stake_pieces[int(round(t.x))] = true
 				info["piece_min"] = lo
 				info["piece_max"] = hi
 				info["piece_off_integer_max"] = off
+				info["stake_vertices"] = stake_verts
+				info["stake_pieces"] = stake_pieces.keys()
 			if info["has_color"]:
 				var on_255 := 0
 				var total := 0

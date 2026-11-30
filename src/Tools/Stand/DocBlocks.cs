@@ -6,7 +6,8 @@ namespace Votchina.Tools.Stand;
 
 /// <summary>
 /// Собранный блок. Fresh — содержимое совпало со сборкой из таблиц; Diff — первое расхождение;
-/// Unshown — что есть в данных, а таблица показать не умеет (такой блок свежим не считается: в документе не всё).
+/// Unshown — что есть в данных, а таблица не показывает. Свежести блока это не касается: непоказанное идёт
+/// отдельной находкой К4 (…:unshown), а ./stand.sh docs его не добавит — таблицу учат показывать поле.
 /// </summary>
 public sealed record DocBlock(string Name, int Line, bool Fresh, string Diff, IReadOnlyList<string> Unshown);
 
