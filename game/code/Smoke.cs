@@ -43,10 +43,13 @@ public partial class Smoke : Node3D
     /// <summary>Тела кровли построек сцены; нет — дым идёт как раньше, сквозь всё (и охрана скажет «мимо»).</summary>
     public Roofs? Roofs { get; set; }
 
+    /// <summary>Высота земли в точке (x, z): комок не ниже земли плюс радиус — на подъёме по ветру шлейф не уходит в склон.</summary>
+    public Func<float, float, float>? Ground { get; set; }
+
     /// <summary>Подсадка upwind: дым сносит против ветра — проверка «дым по ветру» обязана поймать.</summary>
     public bool FaultUpwind { get; set; }
 
-    /// <summary>Подсадка roof: столкновения с кровлей нет — охрана «дым не сквозь кровлю» обязана поймать.</summary>
+    /// <summary>Подсадка roof: столкновения с постройками и землёй нет — охрана «дым не сквозь постройки» обязана поймать.</summary>
     public bool FaultNoRoof { get; set; }
 
     readonly List<SmokeSource> sources = [];
@@ -76,13 +79,13 @@ public partial class Smoke : Node3D
     }
 
     /// <summary>
-    /// Охрана «дым не сквозь кровлю»: сколько комков заходят в треугольники кровли и всего, что выше стен (глубже 1 см),
+    /// Охрана «дым не сквозь постройки и землю»: сколько комков заходят в треугольники построек (глубже 1 см),
     /// насколько глубже всего, сколько касаний кровли было за прогон, сколько построек с телом кровли и сколько комков
-    /// сейчас под кровлей и сколько дольше всех пробыл под ней подряд (не застрял ли дым под стрехой).
+    /// сейчас под кровлей, сколько дольше всех пробыл под ней подряд (не застрял ли дым под стрехой) и сколько в земле.
     /// </summary>
-    public (int Crossing, float Depth, int Touches, int Bodies, int Under, float UnderAge) RoofCheck()
+    public (int Crossing, float Depth, int Touches, int Bodies, int Under, float UnderAge, int InGround) RoofCheck()
     {
-        int crossing = 0, under = 0;
+        int crossing = 0, under = 0, inGround = 0;
         float worst = 0f, oldest = 0f;
         if (Roofs is not null)
             foreach (var p in puffs)
@@ -91,12 +94,14 @@ public partial class Smoke : Node3D
                 if (d > RoofTolerance)
                     crossing++;
                 worst = MathF.Max(worst, d);
+                if (Ground is not null && p.At.Y - Radius(p) < Ground(p.At.X, p.At.Z) - RoofTolerance)
+                    inGround++;
                 if (!Roofs.Under(p.At, Radius(p)))
                     continue;
                 under++;
                 oldest = MathF.Max(oldest, p.Below);
             }
-        return (crossing, worst, touches, Roofs?.Count ?? 0, under, oldest);
+        return (crossing, worst, touches, Roofs?.Count ?? 0, under, oldest, inGround);
     }
 
     /// <summary>Источник — и до показа, и в партии (новая изба): запас пачки растёт вместе с числом источников.</summary>
@@ -264,6 +269,8 @@ public partial class Smoke : Node3D
         p.Touch = Roofs.Collide(ref p.At, ref p.Flow, r, src.Normal);
         if (p.Touch.Any)
             touches++;
+        if (Ground is not null)
+            p.At.Y = MathF.Max(p.At.Y, Ground(p.At.X, p.At.Z) + r);
     }
 
     /// <summary>

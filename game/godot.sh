@@ -156,13 +156,14 @@ case "${1:-help}" in
     for fault in angle transpose height from bspline unclamped seam upwind; do
       caught "$fault" "окно ≠ ядро" "$godot" --headless --path . -- --check 5 --fault "$fault"
     done
-    # Дым и кровли (правило физики 1): после прогрева ни один комок не заходит в кровлю ни у одной постройки — 3 м/с днём
-    # (прогон check выше), штиль утром, 8,5 м/с утром под 37°; постройки под углами 37, 90, 180, 271 — в каждом прогоне.
-    # Подсадка roof — дым без столкновения: проверка обязана сказать «дым сквозь кровлю».
+    # Дым и постройки (правило физики 1): после прогрева ни один комок не заходит ни в одну постройку и не ниже земли —
+    # 3 м/с днём (прогон check выше), штиль утром, 8,5 м/с утром под 37°; постройки под углами 37, 90, 180, 271.
+    # Подсадка roof — дым без столкновения: «дым сквозь постройки»; при 8,5 м/с — и «в земле» (прижатый дым за избой).
     _limit=300; strict roof-calm "$godot" --headless --path . -- --check 5 --hour 8 --wind 270 0
     _limit=300; strict roof-strong "$godot" --headless --path . -- --check 5 --hour 8 --wind 37 2
-    grep -h "дым и кровли" "$log_dir/check.log" "$log_dir/roof-calm.log" "$log_dir/roof-strong.log"
-    caught roof "дым сквозь кровлю" "$godot" --headless --path . -- --check 5 --hour 8 --wind 270 0 --fault roof
+    grep -h "дым и постройки" "$log_dir/check.log" "$log_dir/roof-calm.log" "$log_dir/roof-strong.log"
+    caught roof "дым сквозь постройки" "$godot" --headless --path . -- --check 5 --hour 8 --wind 270 0 --fault roof
+    caught roof-strong "дым сквозь постройки: .* в земле [1-9]" "$godot" --headless --path . -- --check 5 --hour 8 --wind 37 2 --fault roof
     # Подсадка dishonest: первое зерно будто без честной карты — окно обязано сказать игроку и открыть карту по другому зерну.
     _limit=300; strict dishonest "$godot" --headless --path . -- --check 30 --fault dishonest
     if ! grep -q "игроку: По зерну 1 честной карты нет — карта по зерну 2" "$log_dir/dishonest.log" \
@@ -183,7 +184,7 @@ case "${1:-help}" in
       windline="нет экрана — ветер не проверен"
       echo "$windline" >&2
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в кровле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, roof пойманы, нечестное зерно заменено" ;;
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, roof пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate

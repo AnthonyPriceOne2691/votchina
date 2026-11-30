@@ -54,6 +54,7 @@ public static class SceneParts
                 Name = "Smoke", Wind = w, Clock = clock, Frozen = launch.Snap is not null || launch.CheckFrames > 0,
                 FaultUpwind = launch.Fault == "upwind",
                 Roofs = new Roofs(scene.Roofs),
+                Ground = scene.Ground.HeightAt,
                 FaultNoRoof = launch.Fault == "roof",
             };
             foreach (var source in scene.Smoke)

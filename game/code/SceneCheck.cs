@@ -17,8 +17,8 @@ namespace Votchina.Game;
 /// - середина клетки воды не под водой или середина клетки суши не над ней;
 /// - по шву края карты у куска карты и у каймы разные высота или нормаль;
 /// - «откуда дует» не по числам; дым после прогрева сносит не по ветру, или дыма нет;
-/// - после прогрева шар хоть одного комка заходит глубже 1 см в треугольники кровли, конька, причелин, слег, фронтона
-///   или всего, что выше стен, у любой постройки (правило физики 1; прогоны — штиль, 3 и 8,5 м/с, постройки под углами).
+/// - после прогрева шар хоть одного комка заходит глубже 1 см в треугольники любой постройки (кровля, сруб с выпусками
+///   на углах, фронтон, крыльцо) или в землю (правило физики 1; прогоны — штиль, 3 и 8,5 м/с, постройки под углами).
 /// Подсадки angle, transpose, height, from, bspline, unclamped, seam, upwind, roof — проверка обязана сказать «мимо».
 /// </summary>
 public static class SceneCheck
@@ -206,13 +206,13 @@ public static class SceneCheck
             bad.Add($"дыма нет: комков {count}, непрозрачность {alpha:0.###}");
         else if (drift.Length() < 0.5f || drift.Normalized().Dot(wind.Dir) < 0.7f)
             bad.Add($"дым сносит не по ветру: снос {drift}, ветер на {wind.Dir}");
-        var (crossing, depth, touches, bodies, under, underAge) = smoke.RoofCheck();
+        var (crossing, depth, touches, bodies, under, underAge, inGround) = smoke.RoofCheck();
         GD.Print(string.Create(CultureInfo.InvariantCulture,
-            $"дым и кровли: тел кровли {bodies}, касаний за прогрев {touches}, комков в кровле {crossing} из {count} (глубже всего {depth:0.###} м), под кровлей {under}, дольше всех там {underAge:0.#} с"));
+            $"дым и постройки: тел {bodies}, касаний за прогрев {touches}, комков в постройках {crossing} из {count} (глубже всего {depth:0.###} м), в земле {inGround}, под кровлей {under}, дольше всех там {underAge:0.#} с"));
         if (bodies == 0)
-            bad.Add("дым сквозь кровлю не проверить: тел кровли нет, а дым есть");
-        else if (crossing > 0)
-            bad.Add(string.Create(CultureInfo.InvariantCulture, $"дым сквозь кровлю: {crossing} комков из {count}, глубже всего {depth:0.##} м"));
+            bad.Add("дым сквозь постройки не проверить: тел построек нет, а дым есть");
+        else if (crossing > 0 || inGround > 0)
+            bad.Add(string.Create(CultureInfo.InvariantCulture, $"дым сквозь постройки: {crossing} комков из {count}, глубже всего {depth:0.##} м; в земле {inGround}"));
         return bad;
     }
 }

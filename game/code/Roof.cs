@@ -15,9 +15,10 @@ public sealed record RoofPlace(RoofBody Body, Transform3D At);
 /// стройки (номер куска — UV2.x, стадии — json стадий), пока техарт не дал размеры кровли в json:
 /// - скат — коробка в осях ската (вдоль конька, вдоль ската, по нормали) вокруг всего тёса ската;
 /// - причелины — коробками в осях своего ската; конёк, слеги и концы брёвен фронтона, что выходят за сруб, — коробками;
-/// - сруб с фронтонами — выпуклое тело: стены по брёвнам середины стен, сверху — низ скатов.
+/// - сруб с фронтонами — выпуклое тело: стены по брёвнам середины стен, сверху — низ скатов; выпуски брёвен на углах
+///   («в обло») — столбами-коробками на каждом углу; крыльцо — коробкой.
 /// Комок — шар: задел тело — выходит по нормали ближней грани, скорость внутрь грани снята, касательная осталась.
-/// Для охраны в check — треугольники кусков кровли и всего, что выше стен: комок не должен их задевать.
+/// Для охраны в check — треугольники всей постройки, кроме колышков стройки: комок не должен их задевать.
 /// </summary>
 public sealed class RoofBody
 {
@@ -27,7 +28,7 @@ public sealed class RoofBody
     /// </summary>
     readonly record struct Box(Vector3 Center, Basis Axes, Vector3 Half, float Reach, bool Plate = false);
 
-    enum Part { Other, Roof, Ridge, Barge, Slega, Gable, Wall }
+    enum Part { Other, Roof, Ridge, Barge, Slega, Gable, Wall, Porch, Mark }
 
     readonly List<Box> boxes = [];
     readonly List<Plane> house = [];
@@ -81,7 +82,9 @@ public sealed class RoofBody
         foreach (var p in ridge.Concat(of.GetValueOrDefault(Part.Slega) ?? []))
             body.boxes.Add(Fit(p.Points, Basis.Identity));
         body.AddHouse(of.GetValueOrDefault(Part.Wall) ?? [], of.GetValueOrDefault(Part.Gable) ?? []);
-        body.AddShell(pieces, partOf, of.GetValueOrDefault(Part.Wall) ?? []);
+        if (of.GetValueOrDefault(Part.Porch) is { Count: > 0 } porch)
+            body.boxes.Add(Fit(porch.SelectMany(p => p.Points), Basis.Identity));   // крыльцо низкое — одной коробкой
+        body.AddShell(pieces, partOf);
         var bounds = AabbOf(body.boxes.SelectMany(Corners));
         if (body.house.Count > 0)
             bounds = bounds.Merge(new Aabb(new Vector3(body.footLo.X, body.baseY, body.footLo.Y),
@@ -117,23 +120,18 @@ public sealed class RoofBody
             if (gb.Position.X < footLo.X - 0.02f || gb.End.X > footHi.X + 0.02f || gb.Position.Z < footLo.Y - 0.02f || gb.End.Z > footHi.Y + 0.02f)
                 boxes.Add(Fit(g.Points, Basis.Identity));
         }
+        // выпуски брёвен на углах: всё, что за плоскостями стен, — по четвертям вокруг середины, столбом на угол
+        var ends = all.Where(p => p.X < footLo.X - 0.02f || p.X > footHi.X + 0.02f || p.Z < footLo.Y - 0.02f || p.Z > footHi.Y + 0.02f);
+        foreach (var corner in ends.GroupBy(p => (p.X > c.X, p.Z > c.Z)).OrderBy(g => g.Key.Item1).ThenBy(g => g.Key.Item2))
+            boxes.Add(Fit(corner, Basis.Identity));
     }
 
-    /// <summary>Для охраны: треугольники кусков кровли, конька, причелин, слег, фронтона — и всего прочего, что выше стен.</summary>
-    void AddShell(Dictionary<int, (List<Vector3> Points, List<Vector3> Tris)> pieces, Func<int, Part> partOf, List<(List<Vector3> Points, List<Vector3> Tris)> walls)
+    /// <summary>Для охраны: треугольники всей постройки — кровли, сруба, фронтона, крыльца, двери, окон; без колышков стройки.</summary>
+    void AddShell(Dictionary<int, (List<Vector3> Points, List<Vector3> Tris)> pieces, Func<int, Part> partOf)
     {
-        float wallTop = walls.Count > 0 ? walls.SelectMany(p => p.Points).Max(p => p.Y) : 0f;
         foreach (var (n, piece) in pieces.OrderBy(kv => kv.Key))
-        {
-            var part = partOf(n);
-            bool roofish = part is Part.Roof or Part.Ridge or Part.Barge or Part.Slega or Part.Gable;
-            var tris = new List<Vector3>();
-            for (int k = 0; k + 2 < piece.Tris.Count; k += 3)
-                if (roofish || (part != Part.Wall && MathF.Max(piece.Tris[k].Y, MathF.Max(piece.Tris[k + 1].Y, piece.Tris[k + 2].Y)) > wallTop + 0.05f))
-                    tris.AddRange([piece.Tris[k], piece.Tris[k + 1], piece.Tris[k + 2]]);
-            if (tris.Count > 0)
-                shell.Add((AabbOf(tris), tris.ToArray()));
-        }
+            if (partOf(n) != Part.Mark && piece.Tris.Count > 0)
+                shell.Add((AabbOf(piece.Tris), piece.Tris.ToArray()));
     }
 
     /// <summary>Скат: ось вдоль конька, вдоль ската (вниз наружу) и нормаль (вверх наружу) — уклон по тёсу наименьшими квадратами.</summary>
@@ -209,6 +207,8 @@ public sealed class RoofBody
         "slegi" => Part.Slega,
         "gable" => Part.Gable,
         "base" => Part.Wall,
+        "porch" => Part.Porch,
+        "mark" => Part.Mark,
         _ when key.StartsWith("roof", StringComparison.Ordinal) => Part.Roof,
         _ when key.StartsWith("course", StringComparison.Ordinal) => Part.Wall,
         _ => Part.Other,
@@ -453,7 +453,7 @@ public sealed class RoofBody
         return true;
     }
 
-    /// <summary>Насколько шар заходит в треугольники кровли и всего, что выше стен (0 — не задевает).</summary>
+    /// <summary>Насколько шар заходит в треугольники постройки (0 — не задевает).</summary>
     public float Depth(Vector3 c, float r)
     {
         float worst = 0f;
@@ -575,7 +575,7 @@ public sealed class Roofs
         return gap;
     }
 
-    /// <summary>Для охраны: насколько шар заходит в треугольники кровли ближних построек (0 — не задевает).</summary>
+    /// <summary>Для охраны: насколько шар заходит в треугольники ближних построек (0 — не задевает).</summary>
     public float Depth(Vector3 at, float r)
     {
         if (!grid.TryGetValue((Cell(at.X), Cell(at.Z)), out var cell))
