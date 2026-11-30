@@ -7,8 +7,9 @@ namespace Votchina.Tests;
 
 /// <summary>
 /// Команды ядра у стенда (заявка ядра «карты, скорость, вход»): play — вход ботов и агентов, speed — замер скорости.
-/// Это не проверки — «мимо» не говорят, поэтому без подсадок. Тест держит устройство: те же зерно, размер, сезон и
-/// команды — та же партия, что у ядра напрямую; файл и стандартный вход — один хэш; плохие аргументы — отказ с кодом 2.
+/// Тест держит устройство: те же зерно, размер, сезон и команды — та же партия, что у ядра напрямую; файл и вход — одни
+/// строки «строка N…» и один хэш; ответ на каждую строку входа — с рамкой; плохие аргументы и таблицы — код 2. speed
+/// говорит «мимо» только про нечестную карту — у этого подсадка (временная копия таблиц с недостижимым порогом).
 /// </summary>
 public static class CoreCommandsTests
 {
@@ -77,7 +78,8 @@ public static class CoreCommandsTests
                      (["семь"], "play <зерно>"),
                      (["1", "huge"], "нет размера карты «huge»"),
                      (["1", "small", "осенью"], "нет сезона «осенью»"),
-                     (["1", "small", "spring", "нет-такого-файла.txt"], "не прочитать"),
+                     (["1", "small", "spring", "нет-такого-файла.txt"], "нет файла команд нет-такого-файла.txt"),
+                     (["1", "small", "spring", "docs"], "файл команд docs — папка, а не файл"),
                      (["1", "small", "spring", "a", "b"], "play <зерно>"),
                  })
         {
@@ -113,11 +115,160 @@ public static class CoreCommandsTests
         {
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
-        foreach (string[] bad in new[] { new[] { "0" }, ["x"], ["1", "-1"], ["1", "1", "1"] })
+        foreach (string[] bad in new[] { new[] { "0" }, ["x"], ["1", "-1"], ["1", "1", "0"], ["1", "1", "1", "1"] })
         {
             using var e = new StringWriter();
             Assert.Equal(2, SpeedCommand.Run(Repo.Root, bad, TextWriter.Null, e, null), string.Join(' ', bad));
             Assert.Contains("./stand.sh speed", e.ToString(), "подсказка, как звать");
         }
     }
+
+    /// <summary>Временный корень: копия balance/ и плана; patch портит её, как нужно подсадке.</summary>
+    static void InRoot(Action<string> patch, Action<string> act)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "votchina корень " + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "balance"));
+            foreach (string f in Directory.GetFiles(Repo.Balance, "*.json")) File.Copy(f, Path.Combine(root, "balance", Path.GetFileName(f)));
+            Directory.CreateDirectory(Path.Combine(root, "docs"));
+            File.Copy(Path.Combine(Repo.Root, "docs", "план.md"), Path.Combine(root, "docs", "план.md"));
+            patch(root);
+            act(root);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    static (int Code, string Out, string Err) Speed(string root, params string[] args)
+    {
+        using var o = new StringWriter();
+        using var e = new StringWriter();
+        int code = SpeedCommand.Run(root, args, o, e, null);
+        return (code, o.ToString(), e.ToString());
+    }
+
+    [Test("проверка 30.11: play со входа — ответ на каждую строку, в конце ответа рамка")]
+    public static void Play_answers_every_line()
+    {
+        var r = Play(["1"], "# начало\nwait 1h\n\n   \n# ещё\ncheat give log 1\n");
+        Assert.Equal(0, r.Code, r.Err);
+        Assert.True(r.Out.StartsWith($"партия: зерно 1, карта normal {B.Map.Size.Normal.Value.Whole32}×", StringComparison.Ordinal), "stdout начинается шапкой, по умолчанию обычная карта: " + r.Out.Split('\n')[0]);
+        Assert.Contains("весна", r.Out.Split('\n')[0], "по умолчанию — весна");
+        var lines = r.Out.Split('\n').Where(l => l.StartsWith("строка ", StringComparison.Ordinal)).ToList();
+        Assert.Equal(6, lines.Count, "ответ на каждую из шести строк: " + string.Join(" | ", lines));
+        Assert.Equal("строка 1: заметка", lines[0], "заметка");
+        Assert.True(lines[1].StartsWith("строка 2: wait 1h → тик ", StringComparison.Ordinal), lines[1]);
+        Assert.Equal("строка 3: пусто", lines[2], "пустая строка");
+        Assert.Equal("строка 4: пусто", lines[3], "строка из пробелов");
+        Assert.Equal("строка 5: заметка", lines[4], "номер после пустых — свой");
+        Assert.True(lines[5].StartsWith("строка 6, тик ", StringComparison.Ordinal) && lines[5].Contains("cheat give log 1 → ок", StringComparison.Ordinal), lines[5]);
+        var all = r.Out.Split('\n').ToList();
+        foreach (string l in lines)
+        {
+            int at = all.IndexOf(l);
+            int frame = all.FindIndex(at, x => x == PlayCommand.Frame);
+            int next = all.FindIndex(at + 1, x => x.StartsWith("строка ", StringComparison.Ordinal));
+            Assert.True(frame > at && (next < 0 || frame < next), $"«{l}» — ответ кончается рамкой до следующей строки");
+        }
+        Assert.Equal(6, Count(r.Out, PlayCommand.Frame), "рамка — по одной на строку входа");
+        Assert.True(r.Out.TrimEnd().Split('\n')[^1].StartsWith("хэш: ", StringComparison.Ordinal), "после конца входа — хэш");
+        Assert.Contains(PlayCommand.Frame, PlayCommand.Usage, "протокол описан в подсказке");
+    }
+
+    [Test("проверка 30.11: play — файл и вход дают одни и те же строки «строка N…»")]
+    public static void Play_file_and_input_give_the_same_lines()
+    {
+        const string text = "# проба\nwait 2h\n\ncheat give log 10\n# между\nbuild house 30 31\nwait 1d\n";
+        InTemp(text, file =>
+        {
+            static List<string> Lines(string output) => output.Split('\n').Where(l => l.StartsWith("строка ", StringComparison.Ordinal)).ToList();
+            var fromFile = Play(["3", "small", "winter", file]);
+            var fromInput = Play(["3", "small", "winter"], text);
+            Assert.Equal(0, fromFile.Code, fromFile.Err);
+            Assert.Equal(7, Lines(fromFile.Out).Count, "семь строк файла — семь ответов: " + fromFile.Out);
+            Assert.Equal(string.Join("\n", Lines(fromFile.Out)), string.Join("\n", Lines(fromInput.Out)), "те же строки, в том же порядке");
+        });
+    }
+
+    [Test("проверка 30.11: размеры карт — из таблицы map.json")]
+    public static void Core_sizes_are_the_tables()
+    {
+        Assert.Equal(B.Map.Size.Small.Value.Whole32, CoreArgs.Size(B, "small"), "small");
+        Assert.Equal(B.Map.Size.Normal.Value.Whole32, CoreArgs.Size(B, "normal"), "normal");
+        Assert.Equal(B.Map.Size.War.Value.Whole32, CoreArgs.Size(B, "war"), "war");
+        Assert.Equal(0, CoreArgs.Size(B, "huge"), "нет такого — 0");
+    }
+
+    [Test("проверка 30.11: speed — сутки и повторы как заданы, порог — строкой из плана")]
+    public static void Speed_takes_days_repeats_and_the_plan_line()
+    {
+        var r = Speed(Repo.Root, "1", "2", "1");
+        Assert.Equal(0, r.Code, r.Err);
+        Assert.Contains("1 карта × 2 суток на размер, одна нить, лучшее из 1 повтора", r.Out, "несимметричные карты и сутки, один повтор");
+        Assert.Contains("порог плана: ", r.Out, "строка порога");
+        Assert.Contains("(план, «Скорость ядра», этапы ", r.Out, "строка найдена в плане, а не вписана в код");
+        InRoot(root => File.WriteAllText(Path.Combine(root, "docs", "план.md"), "# план без таблицы\n"), root =>
+            Assert.Contains("порог плана: не найден", Speed(root, "1", "1", "1").Out, "нет строки в плане — так и сказано"));
+    }
+
+    [Test("проверка 30.11: speed берёт лучший повтор — наименьшее общее время")]
+    public static void Speed_takes_the_best_repeat()
+    {
+        static SpeedCommand.Sample S(double gen, double run) => new(TimeSpan.FromSeconds(gen), TimeSpan.FromSeconds(run), 100);
+        var best = SpeedCommand.Best([S(0.3, 0.3), S(0.1, 0.2), S(0.2, 0.4)]);
+        Assert.Equal(TimeSpan.FromSeconds(0.3), best.Gen + best.Run, "из 0,6, 0,3 и 0,6 с — 0,3");
+        Assert.Equal(TimeSpan.FromSeconds(0.1), SpeedCommand.Best([S(0.3, 0.05), S(0.1, 0.1)]).Gen, "по общему времени (0,35 и 0,2 с), а не по одному ходу (0,05 и 0,1 с)");
+    }
+
+    [Test("проверка 30.11: битые таблицы — play и speed отказывают с кодом 2")]
+    public static void Broken_tables_refuse_play_and_speed() => InRoot(
+        root => File.WriteAllText(Path.Combine(root, "balance", "buildings.json"), "{"),
+        root =>
+        {
+            using var e = new StringWriter();
+            Assert.Equal(2, PlayCommand.Run(root, ["1"], new StringReader(""), TextWriter.Null, e), "play");
+            Assert.Contains("buildings.json", e.ToString(), "сказано, какой файл");
+            var s = Speed(root, "1", "1", "1");
+            Assert.Equal(2, s.Code, "speed");
+            Assert.Contains("buildings.json", s.Err, "сказано, какой файл");
+        });
+
+    [Probe("speed")]
+    [Test("проверка 30.11: нечестная карта в замере — «мимо» и код 1, а не тихий пропуск")]
+    public static void Speed_says_miss_on_a_dishonest_map() => InRoot(
+        root =>
+        {
+            string map = Path.Combine(root, "balance", "map.json");
+            var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(map))!;
+            node["honest"]!["trees"]!["v"] = 1_000_000; // столько деревьев рядом со стартом не бывает
+            File.WriteAllText(map, node.ToJsonString());
+        },
+        root =>
+        {
+            var s = Speed(root, "1", "1", "1");
+            Assert.Equal(1, s.Code, "нечестная карта — код 1: " + s.Err);
+            Assert.Contains("мимо: карта по зерну 1, ", s.Out, "с зерном и размером");
+            using var e = new StringWriter();
+            Assert.Equal(2, PlayCommand.Run(root, ["1"], new StringReader(""), TextWriter.Null, e), "партия на нечестной карте не начинается");
+            Assert.Contains("партия не началась: карта по зерну 1", e.ToString(), "сказано почему");
+        });
+
+    [Test("проверка 30.11: последний замер скорости — строками в owner.md")]
+    public static void Owner_report_shows_the_last_speed_run() => InRoot(
+        root =>
+        {
+            Directory.CreateDirectory(Path.Combine(root, "reports", "latest"));
+            File.WriteAllText(Path.Combine(root, "reports", "latest", "speed.txt"), "скорость ядра · 30.11.2026 20:00 · проба\n  small 64×64: 0,25 с\n");
+        },
+        root =>
+        {
+            Report.Write(root, Layer0.Run(Repo.Root));
+            string owner = File.ReadAllText(Path.Combine(root, "reports", "latest", "owner.md"));
+            Assert.Contains("## Скорость ядра — последний замер", owner, "раздел есть");
+            Assert.Contains("- скорость ядра · 30.11.2026 20:00 · проба", owner, "шапка замера с датой");
+            Assert.Contains("- small 64×64: 0,25 с", owner, "строки размеров");
+        });
 }

@@ -85,7 +85,8 @@ public static class Report
         string owner = Path.Combine(dir, "owner.md");
         string json = Path.Combine(dir, "layer0.json");
         File.WriteAllText(digest, Digest(r) + "\n");
-        File.WriteAllText(owner, Owner(r));
+        string speed = Path.Combine(dir, "speed.txt"); // последний замер ./stand.sh speed — строкой владельцу
+        File.WriteAllText(owner, Owner(r) + (File.Exists(speed) ? Speed(File.ReadAllLines(speed)) : ""));
         File.WriteAllText(json, JsonSerializer.Serialize(new
         {
             tables = r.TablesHash,
@@ -96,6 +97,10 @@ public static class Report
         }, JsonOut));
         return [digest, owner, json];
     }
+
+    /// <summary>Последний замер скорости ядра (reports/latest/speed.txt): шапка с датой, порог плана, строки размеров.</summary>
+    static string Speed(string[] lines) =>
+        lines.Length == 0 ? "" : "\n## Скорость ядра — последний замер\n\n" + string.Join("\n", lines.Where(l => l.Trim().Length > 0).Select(l => "- " + l.Trim())) + "\n";
 
     static string Owner(Layer0Result r)
     {

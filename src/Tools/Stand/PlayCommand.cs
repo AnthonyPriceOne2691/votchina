@@ -1,19 +1,29 @@
 using System.Globalization;
 using Votchina.Core;
+using Votchina.Core.Maps;
 using Votchina.Core.Sim;
 
 namespace Votchina.Tools.Stand;
 
 /// <summary>
 /// Вход ботов и ИИ-агентов (план, «Стенд»: видят только сводку, действуют только командами; заявка ядра «карты,
-/// скорость, вход»): партия по зерну, размеру карты и сезону. С файлом команд — CommandScript.Run целиком: итог каждой
-/// строки, в конце сводка и хэш. Без файла — построчно со стандартного входа: строка → итог и сводка; в конце — хэш.
-/// Ошибка в строке со входа — строкой в вывод, партия идёт дальше; ошибка в файле — отказ с кодом 2.
+/// скорость, вход»): партия по зерну, размеру карты и сезону.
+/// Протокол (проверка 30.11: агент, что ждёт ответа на строку, не должен повиснуть):
+/// - на каждую строку — ответ «строка N…»: заметка «#…» — «строка N: заметка», пустая — «строка N: пусто»,
+///   команда — итог (тик, «ок» или отказ с кодом) и сводка, ошибка в строке — она сама и сводка;
+/// - со входа ответ на строку кончается строкой <see cref="Frame"/>; после конца входа — «хэш: …»;
+/// - с файлом команд — те же строки «строка N…» подряд, в конце сводка и хэш; ошибка в файле — отказ с кодом 2.
 /// </summary>
 public static class PlayCommand
 {
-    public const string Usage = "./stand.sh play <зерно> [small|normal|war] [spring|summer|autumn|winter] [файл команд] — " +
-                                "путь от корня проекта; без файла — команды со стандартного входа, по строке";
+    /// <summary>Конец ответа на строку входа: агент читает до неё.</summary>
+    public const string Frame = "конец ответа";
+
+    public const string Usage =
+        "./stand.sh play <зерно> [размер: small, normal, war — по умолчанию normal] [сезон: spring, summer, autumn, winter " +
+        "или по-русски — по умолчанию spring] [файл команд от корня проекта]\n" +
+        "без файла — команды со входа по строке: на каждую строку ответ «строка N…», в конце ответа строка «" + Frame + "»; " +
+        "после конца входа — «хэш: …»";
 
     public static int Run(string root, IReadOnlyList<string> args, TextReader input, TextWriter output, TextWriter error)
     {
@@ -37,21 +47,35 @@ public static class PlayCommand
             return 2;
         }
         string? script = null;
-        if (args.Count > 3)
+        if (args.Count > 3 && (script = Script(root, args[3], error)) is null) return 2;
+        Game g;
+        try { g = Game.New(b, new Settings(seed, cells, season)); }
+        catch (DishonestMapException e)
         {
-            try { script = File.ReadAllText(Path.Combine(root, args[3])); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                error.WriteLine($"файл команд {args[3]} не прочитать: {e.Message}");
-                return 2;
-            }
+            error.WriteLine($"партия не началась: карта по зерну {seed} ({sizeName}) нечестная — {e.Message}");
+            return 2;
         }
-        var g = Game.New(b, new Settings(seed, cells, season));
         output.WriteLine($"партия: зерно {seed}, карта {sizeName} {cells}×{cells}, {season.Ru()}; таблицы {b.Fingerprint}");
-        return script is null ? Lines(g, input, output) : Script(g, script, args[3], output, error);
+        return script is null ? Lines(g, input, output) : FromFile(g, script, args[3], output, error);
     }
 
-    static int Script(Game g, string text, string file, TextWriter output, TextWriter error)
+    /// <summary>Файл команд по пути от корня; нет его или это папка — строка по-русски, null.</summary>
+    static string? Script(string root, string file, TextWriter error)
+    {
+        string path = Path.Combine(root, file);
+        string shown = Path.IsPathRooted(file) && !Path.GetFullPath(path).StartsWith(Path.GetFullPath(root), StringComparison.Ordinal)
+            ? file : Path.GetRelativePath(root, Path.GetFullPath(path));
+        if (Directory.Exists(path)) error.WriteLine($"файл команд {shown} — папка, а не файл");
+        else if (!File.Exists(path)) error.WriteLine($"нет файла команд {shown}");
+        else
+        {
+            try { return File.ReadAllText(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { error.WriteLine($"файл команд {shown} не прочитать: {e.Message}"); }
+        }
+        return null;
+    }
+
+    static int FromFile(Game g, string text, string file, TextWriter output, TextWriter error)
     {
         ScriptResult r;
         try { r = CommandScript.Run(g, text); }
@@ -60,7 +84,12 @@ public static class PlayCommand
             error.WriteLine($"файл команд {file}: {e.Message}");
             return 2;
         }
-        foreach (var l in r.Lines) output.WriteLine(Show(l));
+        // те же строки «строка N…», что со входа: заметки и пустые — из текста, команды — из итога файла
+        var done = r.Lines.ToDictionary(l => l.Line);
+        string[] all = text.Split('\n');
+        int count = text.EndsWith('\n') ? all.Length - 1 : all.Length; // перевод строки в конце — не строка
+        for (int i = 1; i <= count; i++)
+            output.WriteLine(done.TryGetValue(i, out var l) ? Show(l) : Quiet(i, all[i - 1]));
         output.WriteLine(g.Observe().ToText());
         output.WriteLine($"хэш: {r.Hash}");
         return 0;
@@ -73,23 +102,30 @@ public static class PlayCommand
         {
             n++;
             string text = line.Trim();
-            if (text.Length == 0 || text.StartsWith('#')) continue;
-            try
+            if (text.Length == 0 || text.StartsWith('#')) output.WriteLine(Quiet(n, line));
+            else
             {
-                foreach (var l in CommandScript.Run(g, text).Lines) output.WriteLine(Show(l with { Line = n }));
+                try
+                {
+                    foreach (var l in CommandScript.Run(g, text).Lines) output.WriteLine(Show(l with { Line = n }));
+                }
+                catch (Exception e) when (e is FormatException or OverflowException)
+                {
+                    // у файла из одной строки номер всегда 1 — ставим номер строки входа
+                    string why = e.Message.StartsWith("строка 1: ", StringComparison.Ordinal) ? e.Message["строка 1: ".Length..] : e.Message;
+                    output.WriteLine($"строка {n}: {why}");
+                }
+                output.WriteLine(g.Observe().ToText());
             }
-            catch (Exception e) when (e is FormatException or OverflowException)
-            {
-                // у файла из одной строки номер всегда 1 — ставим номер строки входа
-                string why = e.Message.StartsWith("строка 1: ", StringComparison.Ordinal) ? e.Message["строка 1: ".Length..] : e.Message;
-                output.WriteLine($"строка {n}: {why}");
-            }
-            output.WriteLine(g.Observe().ToText());
+            output.WriteLine(Frame);
             output.Flush();
         }
         output.WriteLine($"хэш: {g.Hash()}");
         return 0;
     }
+
+    /// <summary>Строка без команды: заметка или пустая.</summary>
+    static string Quiet(int n, string line) => line.Trim().Length == 0 ? $"строка {n}: пусто" : $"строка {n}: заметка";
 
     /// <summary>Итог строки: «wait» — до какого тика дошли; команда — тик, «ок» или отказ с кодом.</summary>
     static string Show(ScriptLine l) => l.Outcome switch
