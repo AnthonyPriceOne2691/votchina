@@ -51,7 +51,7 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 cp art/out/bld_barn_s1.glb art/out/bld_barn_s1_props.glb art/out/bld_barn_s1_stages.json game/art/models/
 # общий вид — кусок деревни (после изб, barn.py и piles.py): art/previews/village_28.png и village_14.png
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/village.py -- --out art/out/village --previews art/previews
-# дым по ветру (vsmoke.py): проба — кадры штиль, 3 и 6 м/с, art/previews/smoke_probe.png и числа art/out/smoke
+# дым по ветру (vsmoke.py): проба — изба по-чёрному, штиль, обычный день, сильный ветер, art/previews/smoke_probe.png и числа art/out/smoke
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/smoke_probe.py -- --out art/out/smoke --previews art/previews
 # дорога с колеёй, огород и поле, тропы «как в жизни», мелкий слой земли (vtown.py): art/previews/road_probe.png
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/road_probe.py -- --out art/out/road --previews art/previews
@@ -59,6 +59,8 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/trees.py -- --out art/out/trees --game game/art/models
 # проба деревьев: породы, сезоны, кадры с 70, 28 и 14 м → art/previews/trees_look.png
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/trees_look.py -- --out art/out/trees --previews art/previews
+# фотофактуры земли для окна: массивы текстур и материал → game/art/models/tex/ground_*.jpg, materials/ground.tres
+blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/ground_tex.py
 # пучки травы для игры с весами ветра → game/art/models/grass_tuft_a..c.glb, числа art/out/grass/grass.json
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/grass.py -- --out art/out/grass --game game/art/models
 # проба плотности изб (после главной команды избы): превью art/previews/density_probe.png и числа
@@ -103,8 +105,8 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 | art/blender/vprops.py | предметы у входа: кули с зерном (складки, шов, перехват), кучка кулей на рогоже, кадь (клёпки, обручи, зерно горкой), поленница торцами наружу; ткань — в сетку mb.cloth, дерево — в mb.wood |
 | art/blender/vcloth.py | лист фактуры ткани кодом: рогожа (полотняное переплетение лыковых лент 1,9 см) и холст; раскладка как у листа дерева, 2,3 мм на точку, среднее 0,80 |
 | art/blender/village.py | общий вид (слово владельца 30.11): кусок деревни по правилу плотности — изба, двойня, изба передом к камере, через улицу 6 м изба задом; улица с куском мостовой, тропы от дверей, луг с травой, лес за деревней, три фигурки аниматора; колея, огород и дым — если в vtown есть ключи roads и fields и есть vsmoke. Кадры art/previews/village_28.png и village_14.png |
-| art/blender/vsmoke.py | дым курной избы объёмом EEVEE (агент техарта, 30.11): клубы «кочанами» 0,5→1,5 м, у устья плотнее, выше тают, рвутся только в хвосте, низ темнее; ветер один на сцену (`set_wind`), `plume` — дымник, `window_smoke` — волоковое окно, `eevee_volumes` — настройка объёмов под дальность камеры |
-| art/blender/smoke_probe.py | проба дыма: изба, штиль, 3 и 6 м/с, кадры с 28 и 14 м; числа струи (высота, длина по ветру, ширина, клубов) и время кадра с дымом и без |
+| art/blender/vsmoke.py | дым курной избы объёмом EEVEE: клубы «кочанами» 0,5→1,5 м, у устья плотнее, выше тают, низ темнее. Изба по-чёрному (слово владельца 30.11): `izba_smoke` ставит дым по json стадий — волоковые окна и дверь, дымника нет. Ветер у дыма — полевой × 0,45 × (z/10)^α (α 0,35 днём, 0,6 утром, вечером, зимой; разведка docs/research/2026-11-30-дым-курной-избы.md): в штиль столбом, в обычный день гнётся, в сильный стелется; за домом на ветру тянет вниз, наветренный проём молчит, утром — крышка инверсии. Правило — стиль §12 «Дым на ветру» |
+| art/blender/smoke_probe.py | проба дыма: изба по-чёрному (окна и дверь), полевой ветер 0,5 / 3 / 8 м/с — штиль, обычный день, сильный; кадры с 28 и 14 м; числа струи; пороги: в штиль наклон у двери до 20°, в сильный ветер больше 50°, с ветром наклон растёт; лист «до» — smoke_probe_before.png |
 | art/blender/road_probe.py | проба дороги и пашни (агент техарта, 30.11): колея телеги и санный след, огород грядами и поле бороздами, тропы «как в жизни» (ключ `real`), стройка (`sites`), валун на тропе (`obstacles`); глубины колеи, чёткость до и после мелкого слоя |
 | art/blender/vtrees.py | деревья в настоящий рост (агент техарта, 30.11): берёза, сосна, ель, рябина, куст; комья на концах ветвей с просветами, кора по породам, сухие сучья, плакучие пряди; весна, лето, осень, зима (голые ветви); веса ветра `mb.wind` — sway с ростом дерева, flutter, phase по комьям |
 | art/blender/vbark.py | лист коры и листвы кодом: семь полос (берёза, комель берёзы, низ и верх сосны, ель, листва, хвоя), 3 мм на точку, среднее 0,80 |
@@ -367,6 +369,8 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 | game/art/shaders/props_lupa.gdshader, materials/interior_vcol.tres | убранство изб (аниматор): цвет вершин в sRGB и вырез лупы; models/int_izba_s1..3.glb — копии art/anim/out/interior, пересобирать после каждой пересборки избы |
 | game/art/shaders/lupa_glow_card.gdshader, materials/lupa_glow_card.tres | отсвет печи в проёме двери у закрытой постройки (аниматор) |
 | game/art/tools/check_materials.gd | у каждой сетки каждого GLB в art/models материал — из art/materials, не встроенный; `--fault` — подсадка. Ловушка: Godot отрезает от имени материала «-vcol» и «_vcol», ключ в `_subresources` — без них |
+| game/art/shaders/ground.gdshader, materials/ground.tres | земля окна с фотофактурами: цвет вершин GroundShape × рисунок фото со средним 1 (в основном светлотой, оттенок — hue_k), нормали фото; доли — CUSTOM0 = (дорога и тропа, пашня, лес, луг), двор — остальное; мировые x, z, две выборки под 37° против повтора |
+| game/art/models/tex/ground_col.jpg, ground_nrm.jpg | массивы текстур земли (Texture2DArray, 5 слоёв стопкой): цвет 2K, нормали 1K; собирает `art/blender/ground_tex.py` из art/textures/ground; видеопамять ~33 МиБ |
 | game/art/tools/check_wind.gd | веса ветра: CUSTOM0 есть, sway растёт с высотой и у земли 0, у листвы есть дрожь; после импорта CUSTOM0 цел и материал на шейдере ветра; подсадки ловит сама. `game/godot.sh tool res://art/tools/check_wind.gd [файлы]` |
 | game/art/look/summer.tscn | свет игры: профиль «день» из `vlook.py`, собирается командой — руками не править |
 | game/art/tools/check_look.gd | проверка света числами: узлы, силы и цвета в единицах Blender; нет солнца — провал |

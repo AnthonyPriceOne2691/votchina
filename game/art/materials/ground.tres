@@ -1,0 +1,22 @@
+[gd_resource type="ShaderMaterial" load_steps=4 format=3]
+
+[ext_resource type="Shader" path="res://art/shaders/ground.gdshader" id="1_shader"]
+[ext_resource type="Texture2DArray" path="res://art/models/tex/ground_col.jpg" id="2_col"]
+[ext_resource type="Texture2DArray" path="res://art/models/tex/ground_nrm.jpg" id="3_nrm"]
+
+[resource]
+resource_name = "ground"
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/col_tex = ExtResource("2_col")
+shader_parameter/nrm_tex = ExtResource("3_nrm")
+shader_parameter/mean0 = Vector3(0.20168, 0.13707, 0.05333)
+shader_parameter/tile0 = 3.00
+shader_parameter/mean1 = Vector3(0.13768, 0.10452, 0.06460)
+shader_parameter/tile1 = 3.00
+shader_parameter/mean2 = Vector3(0.19835, 0.12449, 0.05946)
+shader_parameter/tile2 = 1.30
+shader_parameter/mean3 = Vector3(0.08277, 0.04973, 0.00893)
+shader_parameter/tile3 = 2.00
+shader_parameter/mean4 = Vector3(0.35664, 0.23519, 0.14817)
+shader_parameter/tile4 = 2.00
