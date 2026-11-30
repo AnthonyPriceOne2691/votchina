@@ -7,7 +7,8 @@
                                на кости Prop; скелет 24 кости (23 по профилю гуманоида Godot и Prop); клипы 30 к/с:
                                петли ходьбы и «стоит» (-loop, на месте: человека двигает игра), «поднимает» и «кладёт»;
   art/anim/out/chr_man.json  — числа: кости, треугольники, шаг, события (шаг; захват и отпускание ноши с местом Prop),
-                               проверки по сетке из GLB, время сборки, хэш файла;
+                               проверки по сетке из GLB, хэш файла — от пересборки к пересборке тот же;
+  art/anim/out/chr_man_build.json — время сборки (меняется каждый раз);
   art/anim/previews/<клип>_side.png и _game.png — лента кадров сбоку и с камеры игры (55°).
 Ключи: --clips; --no-render (без картинок, для проверки повтора побайтно); --frames-side 8;
 --probe — подсадка: каждая проверка обязана сказать «мимо» хотя бы раз.
@@ -639,8 +640,12 @@ def main():
             stats["previews"][short + "_game"] = g.compose_png(pg, 6, os.path.join(A.previews, short + "_game.png"))
         stats["seconds"]["render"] = round(time.perf_counter() - t5, 2)
     stats["seconds"]["total_in_blender"] = round(time.perf_counter() - T0, 2)
+    secs = stats.pop("seconds")          # время сборки — в отдельный отчёт: файл данных от пересборки к пересборке тот же
     with open(os.path.join(A.out, "chr_man.json"), "w") as fh:
         json.dump(stats, fh, indent=1, ensure_ascii=False)
+    with open(os.path.join(A.out, "chr_man_build.json"), "w") as fh:
+        json.dump(dict(seconds=secs, glb_sha256=sha), fh, indent=1, ensure_ascii=False)
+    stats["seconds"] = secs
     short = {n: dict(verdict=c["verdict"], bad=[k for k, ok in c["checks"].items() if not ok]) for n, c in chk["clips"].items()}
     print("CLIPS", json.dumps(dict(skeleton=chk["skeleton"], clips=short, seconds=stats["seconds"],
                                    tris=stats["figure"]["triangles_total"], sha=sha[:16]), ensure_ascii=False))
