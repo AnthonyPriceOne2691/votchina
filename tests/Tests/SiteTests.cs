@@ -117,6 +117,19 @@ public static class SiteTests
         Assert.True(g.Submit("build house 2100 4200").Ok, "на 1 м дальше клетка входа свободна");
     }
 
+    [Probe("закладка: вход")]
+    [Test("14.5")]
+    public static void Entry_may_not_fall_on_a_cell_of_another_building()
+    {
+        var g = Fresh();
+        Assert.True(g.Submit("build house 2100 4100").Ok, "изба ниже: клетки x 6–7, y 12–14");
+        string before = g.Hash();
+        var o = g.Submit("build house 2100 3200"); // стены в 3 м, а точка входа (2100, 3700) — в клетке (7, 12) нижней избы
+        Assert.Equal("entry_blocked", o.Code, o.Text);
+        Assert.Contains("(7, 12)", o.Text, "отказ называет клетку входа");
+        Assert.Equal(before, g.Hash(), "отказ ничего не меняет");
+    }
+
     [Test("14.5")]
     public static void Sine_table_matches_the_real_sine_on_every_degree()
     {
@@ -142,7 +155,8 @@ public static class SiteTests
         Assert.False(Footprint.Overlap(square, new Footprint(520, 520, 45, 2, 2), Cell, 0),
             "ромб у угла квадрата: по сторонам квадрата тени перекрыты, разделяет только сторона ромба");
         Assert.True(Footprint.Overlap(square, new Footprint(480, 480, 45, 2, 2), Cell, 0), "на 40 см ближе — пересекаются");
-        Assert.False(Footprint.Overlap(new Footprint(int.MaxValue - 1000, 0, 0, 2, 2), new Footprint(int.MinValue + 1000, 0, 0, 2, 2), Cell, 0),
+        // в int разность середин переполнилась бы и вышла 201 см — «рядом»
+        Assert.False(Footprint.Overlap(new Footprint(int.MaxValue - 100, 0, 0, 2, 2), new Footprint(int.MinValue + 100, 0, 0, 2, 2), Cell, 0),
             "на разных краях int — 43 тыс. км друг от друга, а не рядом");
     }
 
