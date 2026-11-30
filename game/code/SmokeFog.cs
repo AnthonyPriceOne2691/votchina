@@ -48,7 +48,7 @@ public partial class SmokeFog : Node3D
     /// <summary>Объёмы — вдоль шлейфа по нынешнему ветру; дальность тумана — чтобы дым у цели камеры был внутри.</summary>
     void Place()
     {
-        World.Environment.VolumetricFogLength = Rig.Distance * 1.6f + 40f;
+        World.Environment.VolumetricFogLength = Rig.Distance + 40f;   // слоёв по глубине 64: длиннее — грубее (совет техарта)
         float strength = Wind.Strength;
         float length = Mathf.Lerp(9f, 26f, strength), width = Mathf.Lerp(3.5f, 6f, strength);
         var drift = new Vector3(Wind.Dir.X, 0f, Wind.Dir.Y) * Mathf.Lerp(0.3f, 2.2f, strength);

@@ -54,7 +54,7 @@ public partial class Smoke : Node3D
             UseCustomData = true,
             InstanceCount = Math.Max(1, sources.Count * PerSource),
             VisibleInstanceCount = 0,
-            Mesh = new QuadMesh { Size = Vector2.One, Material = Placeholder() },
+            Mesh = new QuadMesh { Size = Vector2.One, Material = Look() },
         };
         AddChild(new MultiMeshInstance3D { Name = "puffs", Multimesh = multi, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });
         if (Frozen)
@@ -71,6 +71,12 @@ public partial class Smoke : Node3D
             Simulate(Math.Min((float)delta, 0.1f));
         Upload();   // и на снимке: порядок комков — от камеры, а она могла сдвинуться
     }
+
+    /// <summary>Вид комка техарта (smoke_puff.tres: к камере, свет шаром, край по шуму), а пока его нет — заглушка.</summary>
+    static Material Look() =>
+        ResourceLoader.Exists(PuffMaterial) ? GD.Load<Material>(PuffMaterial) : Placeholder();
+
+    const string PuffMaterial = "res://art/materials/smoke_puff.tres";
 
     /// <summary>
     /// Заглушка вида до шейдера техарта: серый круглый комок к камере, мягкий к краю (круговой градиент),
