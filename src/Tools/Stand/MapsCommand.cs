@@ -40,9 +40,14 @@ public static class MapsCommand
         }
         if (CoreArgs.Tables(root, error) is not { } b) return 2;
         var regions = b.Regions.Regions.Select(r => r.Id).ToList();
+        if (regions.Count == 0)
+        {
+            error.WriteLine("в balance/regions.json нет краёв — карт не построить, проверять нечего (проверка 30.11: пустой список давал «в норме»)");
+            return 2;
+        }
         bool many = regions.Count > 1;
         var sb = new StringBuilder();
-        sb.Append(CultureInfo.InvariantCulture, $"{Runs.Maps.Title} · {DateTime.Now:dd.MM.yyyy HH:mm} · таблицы {b.Fingerprint} · ")
+        sb.Append(Runs.Header(Runs.Maps, b.Fingerprint))
           .Append(CultureInfo.InvariantCulture, $"{RuWords.Count(seeds, "зерно", "зерна", "зёрен")} на размер, {(many ? "края" : "край")} {string.Join(", ", regions)}\n");
         var misses = new List<string>();
         int done = 0;
@@ -58,7 +63,8 @@ public static class MapsCommand
             }
         foreach (string m in misses.Take(ShowMisses)) sb.Append("  мимо: ").Append(m).Append('\n');
         if (misses.Count > ShowMisses) sb.Append(CultureInfo.InvariantCulture, $"  мимо: и ещё {misses.Count - ShowMisses}\n");
-        bool ok = full; // каждое зерно каждого размера — честная карта: нечестная или пропущенная — «мимо»
+        // каждое зерно каждого края и размера — честная карта: нечестная, пропущенная или ни одной — «мимо»
+        bool ok = full && done > 0 && done == regions.Count * CoreArgs.Sizes(b).Count * seeds;
         string verdict = !ok ? "мимо" : seeds < Promise ? $"в норме (проба, не {Promise} зёрен)" : "в норме";
         sb.Append(CultureInfo.InvariantCulture, $"итог: карт {done}, нечестных {misses.Count} — {verdict}\n");
         output.Write(sb);

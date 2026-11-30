@@ -167,15 +167,21 @@ public static class StandScriptTests
         foreach (string cmd in new[] { "maps", "speed" })
             InPlayDir((dir, psi) =>
             {
-                psi.Environment["FAKE_SLEEP"] = "3";
-                Directory.CreateDirectory(Path.Combine(dir, "tmp", "stand-play.999999")); // мёртвая копия другой команды
+                psi.Environment["FAKE_SLEEP"] = "1";
+                string tmp = Path.Combine(dir, "tmp");
+                string[] dead = ["stand-play.999999", "stand-maps.999998", "stand-speed.999997"]; // копии мёртвых (kill -9 или упавший cp)
+                foreach (string d in dead) Directory.CreateDirectory(Path.Combine(tmp, d));
+                string live = $"stand-maps.{Environment.ProcessId}"; // TMPDIR общий у всех сессий: копию живого не трогать
+                Directory.CreateDirectory(Path.Combine(tmp, live));
                 using var p = Process.Start(psi)!;
                 var sw = Stopwatch.StartNew();
                 string calls = Path.Combine(dir, "calls.txt");
                 while (!File.ReadAllText(calls).Contains("stand.dll", StringComparison.Ordinal) && sw.ElapsedMilliseconds < 10_000) Thread.Sleep(20);
                 Assert.Contains($"{Path.Combine(dir, "tmp")}/stand-{cmd}.{p.Id}/stand.dll", File.ReadAllText(calls), $"{cmd} идёт из своей копии");
                 Assert.False(Directory.Exists(Path.Combine(dir, ".stand.lock")), $"{cmd}: замок снят, пока прогон идёт");
-                Assert.False(Directory.Exists(Path.Combine(dir, "tmp", "stand-play.999999")), $"{cmd}: мёртвая копия другой команды убрана");
+                Assert.False(p.HasExited, $"{cmd}: замок проверен, пока прогон ещё шёл");
+                foreach (string d in dead) Assert.False(Directory.Exists(Path.Combine(tmp, d)), $"{cmd}: мёртвая копия {d} убрана");
+                Assert.True(Directory.Exists(Path.Combine(tmp, live)), $"{cmd}: копия живого процесса цела");
                 Assert.Equal(0, Finish(p, 15_000), cmd);
             }, cmd);
     }
