@@ -197,6 +197,61 @@ public static class MeetTests
     }
 
     [Test("13.5")]
+    public static void Abreast_from_counts_inclusive()
+    {
+        // ширина под обоими — ровно 120 см (165 проходов: 40 + 160 × 135 / 270): плечом; на проход меньше — 119 см, узко
+        foreach (var (passes, kind) in new[] { (165, "встреча плечом"), (164, "уступил") })
+        {
+            var g = Trail(60);
+            var (a, b) = Pair(g, 2, 19);
+            Assert.True(g.Submit($"cheat walk {a.Id} 19 {Row}").Ok, "первый");
+            Assert.True(g.Submit($"cheat walk {b.Id} 2 {Row}").Ok, "второй");
+            var events = new List<GameEvent>();
+            for (int t = 0; t < 2000 && !events.Any(e => e.Kind == "встреча скоро"); t++)
+            {
+                g.Tick();
+                events.AddRange(g.DrainEvents());
+            }
+            Assert.True(g.W.Tick % g.Clock.HourTicks < g.Clock.HourTicks - 12, "до встречи часового распада не будет");
+            for (int x = 1; x <= 22; x++) g.W.Map.Wear[g.W.Map.Index(x, Row)] = passes * 1000; // ступень — та же «тропа»
+            for (int t = 0; t < 12; t++)
+            {
+                g.Tick();
+                events.AddRange(g.DrainEvents());
+            }
+            var met = events.Where(e => e.Kind is "встреча плечом" or "уступил").ToList();
+            Assert.Equal(kind, met.Single().Kind, $"{passes} проходов, {g.TrackWidthCm(met[0].X, met[0].Y)} см");
+        }
+    }
+
+    [Test("13.5")]
+    public static void Forecast_counts_the_wait_of_the_one_already_yielding()
+    {
+        // второй уступает первому; третий идёт за первым в 4 клетках — второй встретит его, ещё стоя в обочине или только
+        // тронувшись: предсказание за 10 тиков должно знать, сколько ему ещё стоять
+        var g = Trail(60);
+        var (a, b) = Pair(g, 2, 19);
+        var c = g.W.Residents[2];
+        (c.X, c.Y) = (1, Row);
+        Assert.True(g.Submit($"cheat walk {a.Id} 21 {Row}").Ok, "первый");
+        Assert.True(g.Submit($"cheat walk {b.Id} 1 {Row}").Ok, "второй");
+        var events = new List<(long Tick, GameEvent E)>();
+        for (int t = 1; t <= 3000 && events.Count(x => x.E.Kind is "уступил" or "встреча плечом") < 2; t++)
+        {
+            if (t == 4 * 24) Assert.True(g.Submit($"cheat walk {c.Id} 21 {Row}").Ok, "третий — следом");
+            long tick = g.W.Tick;
+            g.Tick();
+            foreach (var e in g.DrainEvents()) events.Add((tick, e));
+        }
+        var yields = events.Where(x => x.E.Kind == "уступил").ToList();
+        Assert.Equal(2, yields.Count, "две уступки: " + string.Join("; ", events.Select(x => $"{x.Tick} {x.E}")));
+        var second = yields[1];
+        var soon = events.Where(x => x.E.Kind == "встреча скоро" && x.E.At == second.Tick).ToList();
+        Assert.Equal(1, soon.Count, "вторую встречу видно заранее, тик в тик: " + string.Join("; ", events.Select(x => $"{x.Tick} {x.E}")));
+        Assert.Equal(second.Tick - Meet10, soon[0].Tick, "ровно за 10 тиков");
+    }
+
+    [Test("13.5")]
     public static void Side_is_left_when_water_is_on_the_right()
     {
         // второй идёт на запад: справа от него север (ряд 9)
