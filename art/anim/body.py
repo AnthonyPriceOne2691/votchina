@@ -10,7 +10,7 @@
 """
 import math
 
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 import skel as S
 
@@ -212,7 +212,9 @@ def torso_weights(p, J, k):
     if y < hips_y + 0.03 * k:
         # подол идёт за бёдрами: тем сильнее, чем ниже; левая и правая половины — за своей ногой
         t = smooth(hips_y + 0.03 * k, 0.56 * k, y)
-        leg = 0.90 * t
+        front = (smooth(0.02 * k, 0.12 * k, p.z) * smooth(hips_y + 0.03 * k, hips_y - 0.06 * k, y)
+                 * smooth(0.02 * k, 0.07 * k, abs(p.x)))     # середина полы между ног висит с тазом
+        leg = 0.90 * t + 0.55 * (1 - t) * front       # передняя пола ложится на бедро и в глубоком приседе
         side = smooth(-0.5, 0.5, p.x / (0.19 * k))
         w = {"LeftUpperLeg": leg * side, "RightUpperLeg": leg * (1 - side), "Hips": 1.0 - leg}
         return w
@@ -536,66 +538,118 @@ def make_object(mb, arm_ob, mat):
 
 
 # ---------------------------------------------------------------- ноша (реквизит на кости)
-PROP_COL = {"bark": "#6E4E33", "end": "#D9B07C", "sack": "#C2B08E", "sack_dark": "#A8956F"}
+PROP_COL = {"bark": "#6E4E33", "end": "#D9B07C", "sack": "#C2B08E", "sack_dark": "#A8956F", "seam": "#A89470"}
 
 
-def prop_log(k=1.0, length=2.0, radius=0.072):
-    """Короткое бревно на правом плече: ось вдоль хода, передний конец на 8° выше; кость RightShoulder.
-    Возвращает (сетка, кость, хваты): хват — (точка на коре, нормаль ладони внутрь бревна, пальцы) в исходной позе."""
+class Prop:
+    """Ноша: сетка в своих осях (glTF: Y вверх, начало — середина низа, как она лежит на земле; ответ клиента 29.11),
+    вся на кости Prop с весом 1. Хваты — в осях ноши: (точка, нормаль ладони, пальцы). Масса и центр масс — для
+    проверки равновесия. carry — как ноша сидит на теле в ходьбе: (кость, Matrix 4×4 ноши в осях кости в позе)."""
+
+    def __init__(self, name, mb, grips, mass, com, size, carry=None, symmetric_yaw=False):
+        self.name, self.mb, self.grips, self.mass, self.com, self.size = name, mb, grips, mass, com, size
+        self.carry = carry
+        self.symmetric_yaw = symmetric_yaw
+
+
+W_PROP = {"Prop": 1.0}
+
+
+def prop_log(length=2.0, radius=0.072):
+    """Короткое бревно (2 м, около 26 кг): ось вдоль Z, лежит на земле; начало — середина бревна снизу.
+    В ходьбе — на правом плече, передний конец на 8° выше (как было на кости RightShoulder)."""
     mb = MeshW("prop_log")
-    c = Vector((-0.168 * k, 1.478 * k, -0.02 * k))
-    a = math.radians(8.0)
-    d = Vector((0.0, math.sin(a), math.cos(a)))
-    up = Vector((0.0, math.cos(a), -math.sin(a)))
-    r = radius * k
+    r = radius
     n = 12
-    p0, p1 = c - d * (length * 0.47 * k), c + d * (length * 0.53 * k)
-    _, u, w = perp_frame(d)
-    w_bone = {"RightShoulder": 1.0}
+    d, u, w = Vector((0, 0, 1)), Vector((0, 1, 0)), Vector((-1, 0, 0))     # кольца против часовой вокруг +Z
+    c0 = Vector((0, r, 0))
+    p0, p1 = c0 - d * (length / 2), c0 + d * (length / 2)
     rings = []
     for cc, rr, col in ((p0 + d * 0.004, r * 0.86, PROP_COL["end"]), (p0 + d * 0.012, r, PROP_COL["bark"]),
-                        (c - d * 0.3, r * 1.02, PROP_COL["bark"]), (c + d * 0.35, r * 0.99, PROP_COL["bark"]),
+                        (c0 - d * 0.36, r * 1.02, PROP_COL["bark"]), (c0 + d * 0.29, r * 0.99, PROP_COL["bark"]),
                         (p1 - d * 0.012, r * 0.97, PROP_COL["bark"]), (p1 - d * 0.004, r * 0.83, PROP_COL["end"])):
+        ids = [mb.v(cc + (u * math.cos(TAU * j / n) + w * math.sin(TAU * j / n)) * rr, col, W_PROP) for j in range(n)]
+        rings.append(ids)
+    loft(mb, rings, mb.v(p0, PROP_COL["end"], W_PROP), mb.v(p1, PROP_COL["end"], W_PROP))
+    # прежняя посадка на плечо (исходная поза, рост 1,70): ось бревна через c, вперёд и на 8° вверх
+    a = math.radians(8.0)
+    dw = Vector((0.0, math.sin(a), math.cos(a)))
+    up = Vector((0.0, math.cos(a), -math.sin(a)))
+    c = Vector((-0.168, 1.478, -0.02))
+    M = Matrix((up.cross(dw), up, dw)).transposed().to_4x4()                # оси ноши -> мир
+    M.translation = c + dw * (0.03 * length) - up * r                       # середина бревна снизу
+    carry = ("RightShoulder", S.rest_world()["RightShoulder"].inverted() @ M)
+    g_pt = Vector((-0.60 * r, r - 0.80 * r, 0.30))                         # снизу справа, на 36 см впереди плеча
+    palm = Vector((0.60, 0.80, 0.0)).normalized()                            # ладонь вверх и к оси бревна
+    grips = {"RightHand": (g_pt, palm, Vector((0.0, 0.0, 1.0)))}
+    vol = math.pi * r * r * length
+    return Prop("log", mb, grips, mass=round(vol * 800.0, 1), com=Vector((0, r, 0)), size=(2 * r, 2 * r, length),
+                carry=carry, symmetric_yaw=True)
+
+
+# мешок: сечения снизу вверх — (высота, полуширина X, полутолщина Z, сдвиг центра по Z, показатель суперэллипса)
+SACK = [(0.000, 0.150, 0.088, 0.000, 2.2), (0.012, 0.196, 0.118, 0.000, 2.4), (0.045, 0.226, 0.134, 0.000, 2.6),
+        (0.140, 0.240, 0.142, 0.000, 2.7), (0.360, 0.244, 0.143, 0.000, 2.7), (0.600, 0.238, 0.138, 0.004, 2.6),
+        (0.720, 0.228, 0.124, 0.014, 2.5), (0.790, 0.216, 0.090, 0.040, 2.3), (0.835, 0.207, 0.056, 0.068, 2.2),
+        (0.862, 0.200, 0.032, 0.088, 2.1), (0.878, 0.192, 0.016, 0.100, 2.0)]
+SACK_TOP = (0.886, 0.106)        # шов наверху: высота, сдвиг по Z
+SACK_EARS = ((0.188, 0.868, 0.098), (0.226, 0.902, 0.122))     # ушко: от угла шва — наружу, вверх, к +Z
+
+
+def sack_section(y):
+    for a, b in zip(SACK[:-1], SACK[1:]):
+        if y <= b[0]:
+            t = (y - a[0]) / (b[0] - a[0])
+            return tuple(a[i] + (b[i] - a[i]) * t for i in range(1, 5))
+    return SACK[-1][1:]
+
+
+def prop_sack():
+    """Мешок зерна или муки: 4 меры = 4 пуда, около 64 кг (механика ядра §1 и 13.6). Стоит на дне; верх зашит, край
+    шва завален к стороне +Z, по углам шва — ушки, за них берут через плечи. Объём ~0,085 м³ при насыпной плотности
+    зерна ~750 кг/м³. Носят на спине: сторона +Z прижата к спине, ушки у плеч, корпус вперёд."""
+    mb = MeshW("prop_sack")
+    n = 20
+    rings = []
+    for (y, A, B, zc, pw) in SACK:
         ids = []
         for j in range(n):
-            t = TAU * j / n
-            ids.append(mb.v(cc + (u * math.cos(t) + w * math.sin(t)) * rr, col, w_bone))
+            t = TAU * j / n                         # против часовой, если смотреть сверху вниз по ходу +Y: x=cos, z=-sin
+            cx, sz = math.cos(t), -math.sin(t)
+            x = A * math.copysign(abs(cx) ** (2.0 / pw), cx)
+            z = zc + B * math.copysign(abs(sz) ** (2.0 / pw), sz)
+            col = PROP_COL["sack_dark"] if y < 0.05 else (PROP_COL["seam"] if y > 0.85 else PROP_COL["sack"])
+            ids.append(mb.v((x, y, z), col, W_PROP))
         rings.append(ids)
-    loft(mb, rings, mb.v(p0, PROP_COL["end"], w_bone), mb.v(p1, PROP_COL["end"], w_bone))
-    g_pt = c + d * (0.34 * k) + up * r
-    fingers = (d * 0.55 + Vector((-0.55, 0.0, 0.0))).normalized()
-    grips = {"RightHand": (g_pt, -up, fingers)}
-    return mb, "RightShoulder", grips
-
-
-def prop_sack(k=1.0):
-    """Мешок на спине, кость UpperChest: тело мешка поперёк спины, два угла через плечи в кулаки."""
-    mb = MeshW("prop_sack")
-    wb = {"UpperChest": 1.0}
-    c = Vector((0.0, 1.24 * k, -0.222 * k))
-    r = (0.245 * k, 0.205 * k, 0.125 * k)
-
-    def flat(p, s, a):           # к спине мешок прилегает: передняя половина сплюснута
-        if p.z > c.z:
-            p = Vector((p.x, p.y, c.z + (p.z - c.z) * 0.55))
-        return p
-
-    def col(p):
-        return PROP_COL["sack_dark"] if p.y < c.y - 0.12 * k else PROP_COL["sack"]
-
-    ellipsoid(mb, c, r, 16, 10, col, wb, flat)
+    bottom = mb.v((0, 0, 0), PROP_COL["sack_dark"], W_PROP)
+    top = mb.v((0, SACK_TOP[0], SACK_TOP[1]), PROP_COL["seam"], W_PROP)
+    loft(mb, rings, bottom, top)
     grips = {}
     for sx, hand in ((1, "LeftHand"), (-1, "RightHand")):
-        root = Vector((sx * 0.170 * k, 1.385 * k, -0.175 * k))
-        tip = Vector((sx * 0.200 * k, 1.365 * k, 0.078 * k))       # кулак перед плечевым суставом, не у подбородка
-        mid = Vector((sx * 0.192 * k, 1.448 * k, -0.045 * k))      # через верх плеча
-        capsule(mb, root, mid, [(0, 0.045 * k), (1, 0.034 * k)], 8, PROP_COL["sack"], lambda p, t: wb, cap0=2, cap1=2)
-        capsule(mb, mid, tip, [(0, 0.034 * k), (1, 0.030 * k)], 8, PROP_COL["sack"], lambda p, t: wb, cap0=2, cap1=2)
-        palm = Vector((0.0, -0.35, -1.0)).normalized()              # ладонь к себе, на угол мешка
-        fingers = Vector((sx * -0.25, 1.0, -0.15)).normalized()
-        grips[hand] = (tip + Vector((0, 0, 0.012 * k)), palm, fingers)
-    return mb, "UpperChest", grips
+        (x0, y0, z0), (x1, y1, z1) = SACK_EARS
+        capsule(mb, (sx * x0, y0, z0), (sx * x1, y1, z1), [(0, 0.024), (1, 0.015)], 8, PROP_COL["seam"],
+                lambda p, t: W_PROP, cap0=2, cap1=2)
+        gp = Vector((sx * 0.212, 0.886, 0.112))                     # кулак на ушке
+        fing = Vector((-sx * 0.10, -0.62, -0.78)).normalized()      # пальцы через плечо назад и вниз
+        palm = Vector((0, -1.0, 0.35))
+        palm = (palm - fing * palm.dot(fing)).normalized()           # ладонью вниз, на ушко
+        grips[hand] = (gp, palm, fing)
+    # объём и центр масс по сечениям (площадь суперэллипса 4AB·Γ(1+1/p)²/Γ(1+2/p))
+    vol, my, mz = 0.0, 0.0, 0.0
+    ys = [i * 0.886 / 400 for i in range(401)]
+    for a, b in zip(ys[:-1], ys[1:]):
+        y = 0.5 * (a + b)
+        A, B, zc, pw = sack_section(y)
+        area = 4 * A * B * math.gamma(1 + 1 / pw) ** 2 / math.gamma(1 + 2 / pw)
+        vol += area * (b - a)
+        my += area * (b - a) * y
+        mz += area * (b - a) * zc
+    mass = 64.0
+    return Prop("sack", mb, grips, mass=mass, com=Vector((0, my / vol, mz / vol)), size=(0.488, 0.886, 0.286),
+                symmetric_yaw=False), vol
 
 
-def props(k=1.0):
-    return {"log": prop_log(k), "sack": prop_sack(k)}
+def props():
+    sack, vol = prop_sack()
+    sack.volume = vol
+    return {"log": prop_log(), "sack": sack}

@@ -16,9 +16,27 @@ public sealed record Layer0Result(List<Finding> Findings, Paper? Paper, string T
     public IEnumerable<Finding> Gate(string stage) => Findings.Where(x => x.UpTo(stage));
     /// <summary>Находки, которые держат этап: этапы до ворот включительно.</summary>
     public IEnumerable<Finding> InGate => Gate(GateStage);
-    /// <summary>Красный стенд: таблицы сломаны (А1–А4) или порядок данных нарушен на ближайших этапах (А5, А7).</summary>
+    /// <summary>
+    /// Красный стенд: таблицы сломаны (А1–А4), порядок данных нарушен на ближайших этапах (А5, А7) или шаг проверки упал (Т0):
+    /// стенд что-то не досчитал, а код выхода 0 выдал бы это за проверенное (проверка 30.11: null в списке давал Т0 и 0).
+    /// </summary>
     public bool DataBroken => Findings.Any(x => x.Verdict == Verdict.Miss &&
-        (x.Check is "А1" or "А2" or "А3" or "А4" || (x.Check is "А5" or "А7" && x.UpTo(GateStage))));
+        (x.Check is "А1" or "А2" or "А3" or "А4" or "Т0" || (x.Check is "А5" or "А7" && x.UpTo(GateStage))));
+}
+
+/// <summary>
+/// Остальной репозиторий для слоя 0: есть ли файл (путь от корня; решения судьи у законов) и какие подсадки [Probe("…")]
+/// есть в тестах (законы с подсадкой). Тесты на чтении в памяти его не дают — тогда это не сверяется, и сводка так и пишет.
+/// </summary>
+public sealed record RepoView(Func<string, bool> Exists, Func<IReadOnlySet<string>> Probes)
+{
+    static readonly System.Text.RegularExpressions.Regex ProbeRx = new(@"\[Probe\(""([^""]+)""\)\]");
+
+    public static RepoView Of(string root) => new(
+        path => File.Exists(Path.Combine(root, path)),
+        () => Directory.EnumerateFiles(Path.Combine(root, "tests"), "*.cs", SearchOption.AllDirectories)
+            .SelectMany(f => ProbeRx.Matches(File.ReadAllText(f)).Select(m => m.Groups[1].Value))
+            .ToHashSet(StringComparer.Ordinal));
 }
 
 /// <summary>Слой 0 стенда: сверка таблиц и бумажная модель. Секунды, без запуска ядра.</summary>
@@ -27,17 +45,19 @@ public static class Layer0
     public static Layer0Result Run(string root) =>
         Run(name => File.ReadAllText(Path.Combine(root, "balance", name + ".json")),
             name => File.ReadAllText(Path.Combine(root, "stand", name + ".json")),
-            name => File.Exists(Path.Combine(root, "docs", name)) ? File.ReadAllLines(Path.Combine(root, "docs", name)) : null);
+            name => File.Exists(Path.Combine(root, "docs", name)) ? File.ReadAllLines(Path.Combine(root, "docs", name)) : null,
+            RepoView.Of(root));
 
-    /// <summary>Тесты подменяют чтение файлов и подсаживают ошибки. Без readDoc сверка слов в документах не идёт.</summary>
-    public static Layer0Result Run(Func<string, string> readBalance, Func<string, string> readStand, Func<string, string[]?>? readDoc = null)
+    /// <summary>Тесты подменяют чтение файлов и подсаживают ошибки. Без readDoc сверка слов в документах не идёт, без repo — законы.</summary>
+    public static Layer0Result Run(Func<string, string> readBalance, Func<string, string> readStand, Func<string, string[]?>? readDoc = null, RepoView? repo = null)
     {
         var sw = Stopwatch.StartNew();
         var findings = new List<Finding>();
         var load = BalanceLoader.Load(readBalance);
         Schema(findings, load.Errors, "");
-        var (sd, checks, sdErrors) = StandDataLoader.Load(readStand);
+        var (sd, checks, sdErrors) = StandDataLoader.Load(readStand, repo?.Exists);
         Schema(findings, sdErrors, "stand/");
+        if (sd is not null) findings.Add(Laws(sd.Laws, repo));
 
         Paper? paper = null;
         if (load.Data is { } b)
@@ -81,13 +101,27 @@ public static class Layer0
         Steps.Run(findings, "К", "таблицы в документах", () => findings.AddRange(DocChecks.Run(b, readDoc, lv)));
     }
 
+    /// <summary>
+    /// Законы в сводке (пожелание судьи 30.11): запись закона легко принять за проверку, поэтому видно, у скольких есть
+    /// подсадка [Probe("закон N")] в тестах — а она проходит, только если код закона краснеет на нарушении.
+    /// </summary>
+    static Finding Laws(LawsFile laws, RepoView? repo)
+    {
+        var probes = repo?.Probes();
+        var bare = probes is null ? [] : laws.Laws.Where(l => !probes.Contains($"закон {l.N}")).OrderBy(l => l.N).ToList();
+        string text = $"законов {laws.Laws.Length}" + (probes is null
+            ? "; подсадки в тестах не сверялись"
+            : $", с подсадкой в тестах {laws.Laws.Length - bare.Count}" + (bare.Count > 0 ? $" (без кода и подсадки: {string.Join(", ", bare.Select(l => l.N))})" : ""));
+        return new("З", "З", Verdict.Info, "0а", "законы stand/laws.json", text);
+    }
+
     /// <summary>Строка «проверено» («Контур»: сводка пишет, сколько проверено).</summary>
     static string Coverage(BalanceData? d, StandData? sd, Paper? paper, List<Finding> findings) => d is null
         ? "таблицы не загрузились"
         : $"таблиц {BalanceLoader.Files.Length}, чисел {d.Entries.Count}, товаров {d.Goods.Goods.Length}, ролей {d.Roles.Roles.Length}, построек {d.Buildings.Buildings.Length}" +
           (sd is null ? "" : $"; ориентиров {sd.Targets.Targets.Length}, выводов документов {sd.Claims.Claims.Length}") +
           (paper is null ? "" : $"; метрик {paper.Metrics.Count}") +
-          Info(findings, "К3", "слова в документах") + Info(findings, "К4", "таблицы в документах");
+          Info(findings, "К3", "слова в документах") + Info(findings, "К4", "таблицы в документах") + Info(findings, "З", "законы");
 
     /// <summary>Таблицы сломаны так, что считать по ним нельзя: схема и ссылки (А1–А4), неизвестный этап, сбой проверок А и Б.</summary>
     static bool Structural(List<Finding> findings) => findings.Any(x => x.Verdict == Verdict.Miss &&

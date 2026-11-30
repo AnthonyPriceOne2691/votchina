@@ -605,10 +605,12 @@ def make_material_tex(name, col_path, nrm_path, rough=0.85):
     return m
 
 
-def glb_textures(path, uris, nrm_scale=1.0):
+def glb_textures(path, uris, nrm_scale=1.0, by_material=None):
     """Переписывает GLB: картинки — внешними файлами (uris: лист цвета и нормалей, пути от GLB), в материалах —
     baseColorTexture и normalTexture на них, байты картинок из GLB убираются. Так все постройки делят один лист:
-    Godot грузит внешние картинки как ресурсы, одна текстура на всех. Порядок и байты — без случайности."""
+    Godot грузит внешние картинки как ресурсы, одна текстура на всех. Порядок и байты — без случайности.
+    by_material={имя материала: (лист цвета, лист нормалей)} — свои листы у материалов (предметы: дерево и ткань);
+    материалы не из списка остаются без картинок (цвет вершин)."""
     with open(path, "rb") as fh:
         data = fh.read()
     jl = struct.unpack("<I", data[12:16])[0]
@@ -633,18 +635,30 @@ def glb_textures(path, uris, nrm_scale=1.0):
             a["bufferView"] = remap[a["bufferView"]]
     js["bufferViews"] = views
     js["buffers"] = [{"byteLength": len(out)}]
+    if by_material:
+        uris = [u for k in sorted(by_material) for u in by_material[k]]
     js["images"] = [{"name": os.path.splitext(os.path.basename(u))[0], "uri": u} for u in uris]
     js["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
     js["textures"] = [{"sampler": 0, "source": i} for i in range(len(uris))]
     for m in js.get("materials", []):
         pbr = m.setdefault("pbrMetallicRoughness", {})
         pbr.pop("metallicRoughnessTexture", None)
+        if by_material:                                  # свои листы: прежние ссылки снять (порядок ключей — как был)
+            pbr.pop("baseColorTexture", None)
+            m.pop("normalTexture", None)
         m.pop("occlusionTexture", None)
         m.pop("emissiveTexture", None)
         for ek in [k for k, ev in m.get("extensions", {}).items() if any("Texture" in x for x in ev)]:
             del m["extensions"][ek]
-        pbr["baseColorTexture"] = {"index": 0}
-        m["normalTexture"] = {"index": 1, "scale": nrm_scale}
+        if by_material:
+            if m.get("name") not in by_material:
+                continue
+            k = sorted(by_material).index(m["name"])
+            pbr["baseColorTexture"] = {"index": 2 * k}
+            m["normalTexture"] = {"index": 2 * k + 1, "scale": nrm_scale}
+        else:
+            pbr["baseColorTexture"] = {"index": 0}
+            m["normalTexture"] = {"index": 1, "scale": nrm_scale}
     jb = json.dumps(js, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     jb += b" " * (-len(jb) % 4)
     total = 12 + 8 + len(jb) + 8 + len(out)

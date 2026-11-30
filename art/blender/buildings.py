@@ -31,6 +31,7 @@ sys.path.insert(0, HERE)
 import bpy            # noqa: E402
 
 import vbuild         # noqa: E402
+import vcloth         # noqa: E402
 import vgeo as g      # noqa: E402
 import woodtex as wt  # noqa: E402
 
@@ -41,6 +42,7 @@ TEX = ("wood_g050_col.png", "wood_g050_nrm.png")
 YARD = "#9C7C58"                           # земля и дорога (визуальный стиль): двор — бурая земля
 MAX_PNG = 220_000
 LOT_TOL, LOW_Z = 0.8, 1.2
+CLOTH = {}
 
 
 def yard(lot, margin=0.5):
@@ -76,16 +78,19 @@ def build_variant(bid, mod, i, var, seed, page_dir, render):
     g.fresh_scene()
     rng = random.Random(seed * 1000 + i * 17 + 5)
     wood, props = g.MB(salt=seed * 100 + i), g.MB(salt=seed * 100 + i + 50)
+    props.cloth, props.wood = g.MB(salt=seed * 100 + i + 70), wood      # ткань и деревянные предметы (vprops)
+    cloth = props.cloth
     t0 = time.perf_counter()
     info = var["build"](rng, wood, props)
     name = "%s_v%d" % (bid, i + 1)
     facts = re.sub(r"(\d)\.(\d)", r"\1,\2", info.get("facts", ""))     # дроби по-русски, с запятой
     rep = dict(title=var["title"], src=var["src"], facts=facts,
-               tris_wood=wood.tris(), tris_props=props.tris(),
-               bad_edges=[g.manifold_errors(wood), g.manifold_errors(props) if props.V else 0])
+               tris_wood=wood.tris(), tris_props=props.tris() + cloth.tris(),
+               bad_edges=[g.manifold_errors(wood), (g.manifold_errors(props) if props.V else 0)
+                          + (g.manifold_errors(cloth) if cloth.V else 0)])
     if info.get("vol_est"):
         rep["vol_ratio"] = round(g.signed_volume(wood) / info["vol_est"], 3)
-    bw, bp = bbox(wood, LOW_Z), bbox(props)
+    bw, bp = bbox(wood, LOW_Z), bbox(props) or bbox(cloth)
     rep["low_bbox_m"] = [round(x, 2) for x in bw] if bw else None
     rep["props_bbox_m"] = [round(x, 2) for x in bp] if bp else None
     rep["top_m"] = round(max(v.z for v in wood.V), 2)
@@ -95,16 +100,21 @@ def build_variant(bid, mod, i, var, seed, page_dir, render):
               "seni_open_h_m", "deck_m", "steps", "porch", "shegla_m", "vymostka_planks"):
         if info.get(k) is not None:
             rep[k] = info[k]
-    groups = [wood, props] if props.V else [wood]
-    ao = g.bake_ao(groups, samples=24, max_dist=1.1)
-    g.apply_ao(wood, ao[0], floor=0.42, grad=0.10, zref=5.0)
-    if props.V:
-        g.apply_ao(props, ao[1], floor=0.50, grad=0.0, zref=2.0)
+    groups = [m for m in (wood, props, cloth) if m.V]
+    ao = dict(zip([id(m) for m in groups], g.bake_ao(groups, samples=24, max_dist=1.1)))
+    g.apply_ao(wood, ao[id(wood)], floor=0.42, grad=0.10, zref=5.0)
+    for m in (props, cloth):
+        if m.V:
+            g.apply_ao(m, ao[id(m)], floor=0.50, grad=0.0, zref=2.0)
     wood.C = [tuple(x / wt.MEAN for x in c) for c in wood.C]       # лист фактуры в среднем — MEAN
+    cloth.C = [tuple(x / vcloth.MEAN for x in c) for c in cloth.C]
     mat = g.make_material_tex("mat_wood_grain", os.path.join(TEX_DIR, TEX[0]), os.path.join(TEX_DIR, TEX[1]))
     g.make_object(name + "_wood", wood, mat, uv=True)
     if props.V:
         g.make_object(name + "_props", props, g.make_material("mat_props"))
+    if cloth.V:
+        sh = CLOTH["bast"]
+        g.make_object(name + "_cloth", cloth, g.make_material_tex("mat_cloth_bast", sh["col"], sh["nrm"]), uv=True)
     yard(mod.LOT)
     fx, fy, frot = info.get("figure", (-mod.LOT[0] / 2 + 0.8, -mod.LOT[1] / 2 - 0.6, -25.0))
     vbuild.figure((fx, fy, 0.0), rot_deg=frot)
@@ -156,6 +166,7 @@ def main():
     for t in TEX:
         if not os.path.exists(os.path.join(TEX_DIR, t)):
             raise SystemExit("нет листа фактуры %s — собрать главной командой избы (art/README.md)" % t)
+    CLOTH["bast"] = vcloth.build_sheet(TEX_DIR, "bast")                # лист рогожи для кулей
     ids = [x for x in A.only.split(",") if x] or ORDER
     os.makedirs(A.out, exist_ok=True)
     verdict = []

@@ -6,7 +6,8 @@
 Оси костей в исходной позе — ровно как в SkeletonProfileHumanoid (art/anim/godot_humanoid_profile.json, снято из
 самого Godot 4.7.2): тогда при импорте с картой костей Godot нечего «чинить», а движения переносятся с тела на тело.
 Кости 23: двадцать из совета разведки 08 и ещё UpperChest (в профиле от неё растут шея и ключицы) и Toes —
-без пальцев стопа не перекатывается через носок и проскальзывает.
+без пальцев стопа не перекатывается через носок и проскальзывает. 24-я — Prop, кость ноши вне профиля: дочь Root,
+исходная поза — как у Root; на ней висит реквизит, клип ведёт её (поднял с земли — на спину, положил — обратно).
 """
 import json
 import math
@@ -27,9 +28,13 @@ BONES = [
     ("LeftUpperLeg", "Hips"), ("LeftLowerLeg", "LeftUpperLeg"), ("LeftFoot", "LeftLowerLeg"), ("LeftToes", "LeftFoot"),
     ("RightUpperLeg", "Hips"), ("RightLowerLeg", "RightUpperLeg"), ("RightFoot", "RightLowerLeg"),
     ("RightToes", "RightFoot"),
+    ("Prop", "Root"),
 ]
 PARENT = dict(BONES)
 NAMES = [b for b, _ in BONES]
+# Prop — кость ноши, вне профиля гуманоида (заявка «кость реквизита», ответ клиента 29.11): весь реквизит висит на ней
+# с весом 1, клип ведёт её от земли на спину и обратно; без ноши стоит у Root. Карта костей Godot её не трогает.
+EXTRA = ("Prop",)
 
 # Суставы мужчины ростом 1,70 м (разведка 4 — 02: мужчина 1,70, женщина 1,58), система glTF, метры.
 # Доли роста — по антропометрии (Drillis, Contini): бедро 0,242 H, голень 0,244 H, плечо 0,174 H, предплечье 0,144 H.
@@ -49,11 +54,12 @@ JOINTS_170 = {
     "LeftUpperLeg": (0.088, 0.902, 0.0),
     "LeftLowerLeg": (0.088, 0.490, 0.0),      # колено: бедро 0,412
     "LeftFoot": (0.088, 0.075, 0.0),          # голеностоп: голень 0,415, высота над подошвой 0,075
+    "Prop": (0.0, 0.0, 0.0),
     "LeftToes": (0.088, 0.003, 0.135),        # сгиб у плюсны: у самой подошвы (3 мм), 13,5 см вперёд — так подошва под
                                               # сгибом не едет по земле; мягкая туфля и гнётся у подошвы
 }
 # длина кости для показа в Blender (в glTF длины нет: Godot видит только суставы)
-SHOW_LEN = {"Root": 0.10, "Head": 0.20, "LeftHand": 0.17, "LeftToes": 0.08, "LeftFoot": 0.135, "Neck": 0.09}
+SHOW_LEN = {"Prop": 0.15, "Root": 0.10, "Head": 0.20, "LeftHand": 0.17, "LeftToes": 0.08, "LeftFoot": 0.135, "Neck": 0.09}
 
 
 def mirror_name(b):
@@ -88,6 +94,10 @@ def load_profile(path=None):
     def g(name):
         if name in glob:
             return glob[name]
+        if name not in by:                       # кость вне профиля (Prop): оси как у родителя
+            m = g(PARENT[name]).copy()
+            glob[name] = m
+            return m
         b = by[name]
         m = Matrix((b["basis_x"], b["basis_y"], b["basis_z"])).transposed()   # столбцы — оси
         if b["parent"]:
@@ -189,6 +199,22 @@ class Pose:
         self.RL = rest_local(height)
         self.G = {}            # кость -> Matrix 3×3 мировой поворот в позе
         self.hips_pos = self.RW["Hips"].translation.copy()
+        self.prop_pos = self.RW["Prop"].translation.copy()   # ноша: место начала модели (середина низа) в мире
+
+    FREE = ("Hips", "Prop")     # кости, у которых в клипе едет и место, а не только поворот
+
+    def set_prop(self, M4):
+        """Ноша в мире: Matrix 4×4 (поворот и место начала модели)."""
+        self.G["Prop"] = M4.to_3x3().normalized()
+        self.prop_pos = M4.translation.copy()
+
+    def prop_world(self):
+        m = self.G.get("Prop", self.G["Root"]).to_4x4()
+        m.translation = self.prop_pos
+        return m
+
+    def _free_pos(self, b):
+        return self.hips_pos if b == "Hips" else self.prop_pos
 
     # поворот кости относительно родителя «как если бы родитель стоял в исходной позе»: Q в мировых осях исходной позы
     def set_delta(self, b, Q):
@@ -205,20 +231,21 @@ class Pose:
         p = PARENT[b]
         if p is None:
             return self.RW[b].translation.copy()
-        if b == "Hips":
-            return self.hips_pos.copy()
+        if b in self.FREE:
+            return self._free_pos(b).copy()
         return self.pos(p) + self.G[p] @ self.RL[b][1]
 
     def world(self):
         """Мировые 4×4 всех костей: сдвиги суставов от родителя — из исходной позы (кроме Hips)."""
         W = {}
+        self.G.setdefault("Prop", self.G["Root"].copy())
         for b in NAMES:
             p = PARENT[b]
             m = self.G[b].to_4x4()
             if p is None:
                 m.translation = self.RW[b].translation
-            elif b == "Hips":
-                m.translation = self.hips_pos
+            elif b in self.FREE:
+                m.translation = self._free_pos(b)
             else:
                 off = self.RL[b][1]                               # сдвиг в осях родителя (исходная поза)
                 m.translation = W[p].translation + self.G[p] @ off
@@ -228,11 +255,12 @@ class Pose:
     def locals(self):
         """(поворот, сдвиг) каждой кости относительно родителя — то, что ляжет в дорожки glTF."""
         out = {}
+        self.G.setdefault("Prop", self.G["Root"].copy())
         for b in NAMES:
             p = PARENT[b]
             q = (self.G[b] if p is None else self.G[p].transposed() @ self.G[b]).to_quaternion().normalized()
-            if b == "Hips":
-                t = self.G[p].transposed() @ (self.hips_pos - self.RW[p].translation)
+            if b in self.FREE:
+                t = self.G[p].transposed() @ (self._free_pos(b) - self.RW[p].translation)
             else:
                 t = self.RL[b][1].copy()
             out[b] = (q, t)

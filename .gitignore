@@ -29,3 +29,5 @@ docs/research/pdf/
 
 # Замок сборки стенда (stand.sh)
 .stand.lock/
+# исходники фотофактур крупнее 2K — не в git (docs/лицензии.md)
+art/textures/src/

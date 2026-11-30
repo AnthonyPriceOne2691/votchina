@@ -112,7 +112,8 @@ public static class StandDataLoader
     /// Все файлы стенда. Checks отдельно: уровни находок и ворота этапа нужны проверкам таблиц и реестров,
     /// даже когда сломан другой файл стенда и бумажная модель не считается.
     /// </summary>
-    public static (StandData? Data, ChecksFile? Checks, List<LoadError> Errors) Load(Func<string, string> read)
+    /// <param name="exists">Есть ли файл (путь от корня проекта): решения судьи у законов. null — не сверяем (тесты на чтении в памяти).</param>
+    public static (StandData? Data, ChecksFile? Checks, List<LoadError> Errors) Load(Func<string, string> read, Func<string, bool>? exists = null)
     {
         var errors = new List<LoadError>();
         var assumptions = BalanceLoader.ReadFile<Assumptions>("assumptions", read, errors);
@@ -122,6 +123,11 @@ public static class StandDataLoader
         var checks = ReadChecks(read, errors);
         var laws = BalanceLoader.ReadFile<LawsFile>("laws", read, errors);
         foreach (string p in laws?.Problems() ?? []) errors.Add(new("laws.json", "", null, p));
+        if (laws is not null && exists is not null)
+            for (int i = 0; i < laws.Laws.Length; i++)
+                for (int j = 0; j < laws.Laws[i].Decisions.Length; j++)
+                    if (Law.IsDecision(laws.Laws[i].Decisions[j]) && !exists(laws.Laws[i].Decisions[j]))
+                        errors.Add(new("laws.json", $"$.laws[{i}].decisions[{j}]", null, $"закон {laws.Laws[i].N}: нет файла решения {laws.Laws[i].Decisions[j]}"));
         if (errors.Count > 0) return (null, checks, errors);
         EntryIndex.Build(assumptions!, "stand.assumptions");
         return (new StandData(assumptions!, targets!, claims!, accepted!, checks!, laws!), checks, errors);
