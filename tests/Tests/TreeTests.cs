@@ -147,7 +147,7 @@ public static class TreeTests
         var plain = Patched(a => Bld(a, "carpentry")["size"] = new JsonArray(1, 1));
         string cmd = $"build carpentry {12 * 300 + 150} {4 * 300 + 150}";
         Assert.True(New(plain).Submit(cmd).Ok, "то же место без линии годится");
-        Assert.Equal("line_not_ready", New(piece).Submit(cmd).Code, "тын ставят ломаной — правило этапа 6, пока честный отказ");
+        Assert.Equal("line_not_ready", New(piece).Submit(cmd).Code, "тын ставят ломаной — правило этапа 5, пока честный отказ");
     }
 
     static Game New(LoadResult r, MapData? map = null)
@@ -230,7 +230,8 @@ public static class TreeTests
     [Test("дерево построек")]
     public static void Circle_through_the_whole_table_is_found()
     {
-        // круг из всех построек держится на пределе шагов обхода: на шаг меньше — и круг не замечен (перепроверка 30.11)
+        // круг из всех N построек находится на шаге N − 1 — последнем, что делает обход: шагов на один меньше — и круг
+        // не замечен (перепроверка 30.11; порча на шаг меньше ловится этим тестом)
         var r = Patched(a =>
         {
             for (int i = 0; i < a.Count; i++) a[i]!["unlocked_by"] = (string?)a[(i + 1) % a.Count]!["id"];
@@ -260,7 +261,7 @@ public static class TreeTests
     [Test("дерево построек: места")]
     public static void Refusal_says_cells_in_good_russian()
     {
-        foreach (var (radius, words) in new[] { (1, "(1 клетка)"), (3, "(3 клетки)"), (10, "(10 клеток)"), (21, "(21 клетка)") })
+        foreach (var (radius, words) in new[] { (1, "(1 клетка)"), (3, "(3 клетки)"), (4, "(4 клетки)"), (10, "(10 клеток)"), (21, "(21 клетка)") })
         {
             var t = Patched(a => { var c = Bld(a, "carpentry"); c["place"] = Building.PlaceClay; c["radius"] = radius; });
             var o = Game.New(t.Data!, new Settings(1, 32, Season.Summer), TestWorld.Map()).Submit(Carpentry(12, 4));

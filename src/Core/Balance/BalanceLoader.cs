@@ -186,7 +186,7 @@ public static class BalanceLoader
         int first = Array.IndexOf(all, start);
         var path = new List<string> { start.Id };
         var cur = start;
-        for (int step = 0; step <= all.Length; step++)
+        for (int step = 0; step < all.Length; step++) // круг из N построек находится на шаге N − 1
         {
             if (cur.UnlockedBy is not { } parent || data.Building(parent) is not { } next || Array.IndexOf(all, next) < first) return null;
             path.Add(next.Id);

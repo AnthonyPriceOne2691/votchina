@@ -47,10 +47,29 @@ internal static class LoadChecks
         return null;
     }
 
-    /// <summary>Дробные числа в полях с пометкой «целое» — по всем файлам таблиц.</summary>
+    /// <summary>
+    /// Дробные числа в полях с пометкой «целое» — по всем файлам таблиц: только свойства-файлы (TimeFile, MapFile…), без
+    /// вычисляемых AllBuildings, AllGoods, AllRoles — иначе на одну дробь две ошибки, вторая про несуществующий файл.
+    /// И правила множителей шага, без которых игра падает при создании, а не при загрузке.
+    /// </summary>
     public static void Whole(BalanceData data, List<LoadError> errors)
     {
-        foreach (var (name, value, _) in Fields(data)) Whole(value, name, name + ".json", errors);
+        foreach (var p in typeof(BalanceData).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (p.PropertyType.Namespace != typeof(BalanceData).Namespace || p.GetValue(data) is not { } file) continue;
+            string name = JsonNamingPolicy.SnakeCaseLower.ConvertName(p.Name);
+            Whole(file, name, name + ".json", errors);
+        }
+        Walk(data.Time.Walk, errors);
+    }
+
+    /// <summary>Шаг и его множители — больше нуля; шаг вне сети при выборе пути — не дешевле шага по сети (×1 и больше).</summary>
+    static void Walk(WalkSection w, List<LoadError> errors)
+    {
+        foreach (var (name, p) in new (string, P?)[] { ("speed", w.Speed), ("road_mult", w.RoadMult), ("forest_mult", w.ForestMult), ("path_mult", w.PathMult) })
+            if (p is { V: { } v } && v.Raw <= 0) errors.Add(new("time.json", $"time.walk.{name}", null, $"{v}: шаг и множители шага — больше нуля"));
+        if (w.OffnetCost is { V: { } off } && off.Raw < Fx.Scale)
+            errors.Add(new("time.json", "time.walk.offnet_cost", null, $"{off}: шаг вне сети при выборе пути не дешевле шага по сети — от 1"));
     }
 
     static void Whole(object node, string path, string file, List<LoadError> errors)
@@ -67,12 +86,18 @@ internal static class LoadChecks
             string at = $"{path}.{name}";
             // постройки, товары, края — по ключу: «buildings.house.places», как в остальных ошибках загрузчика
             if (whole is null) Whole(value, value is Array { Length: > 0 } a && a.GetValue(0) is { } first && KeyOf(first) is not null ? path : at, file, errors);
+            else if (value is not (Fx or P or PR or PS))
+                errors.Add(new(file, at, null, $"пометка «целое» на поле типа {value.GetType().Name} — проверка его не умеет: пометка ничего бы не проверила"));
             else
                 foreach (var (sub, x) in Numbers(value))
+                {
                     if (x.Raw * whole.Scale % Fx.Scale != 0)
                         errors.Add(new(file, at + sub, null, whole.Scale == 1
                             ? $"нужно целое число, а не {x}: ядро берёт его целым"
                             : $"нужно целое число сантиметров, а не {x} м: ядро считает закладку в сантиметрах"));
+                    else if (x.Raw / Fx.Scale * whole.Scale is < int.MinValue or > int.MaxValue)
+                        errors.Add(new(file, at + sub, null, $"{x} — слишком большое число: ядро берёт его целым, в int"));
+                }
         }
     }
 
