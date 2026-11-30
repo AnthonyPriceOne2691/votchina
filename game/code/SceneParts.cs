@@ -73,7 +73,7 @@ public static class SceneParts
     {
         var wind = AddWind(parent, launch);
         var smoke = AddSmoke(parent, launch, scene, wind, clock, rig);
-        AddLupa(parent, launch, scene, clock);
+        AddLupa(parent, launch, scene, clock, wind);
         RenderModes.Apply(parent.GetViewport(), launch.Aa);
         parent.AddChild(new ViewPanel
         {
@@ -88,11 +88,16 @@ public static class SceneParts
     }
 
     /// <summary>Лупа: кнопка и клавиша L; у каждой постройки с моделью — свой вырез; --lupa-open — первая изба открыта.</summary>
-    internal static Lupa AddLupa(Node parent, Launch launch, Scenery scene, SunClock clock)
+    internal static Lupa AddLupa(Node parent, Launch launch, Scenery scene, SunClock clock, Wind wind)
     {
         var lupa = new Lupa { Name = "Lupa", Clock = clock };
+        bool frozen = launch.Snap is not null || launch.CheckFrames > 0;
         foreach (var cut in scene.Placed.Select(p => p.Lupa).OfType<LupaCut>())
+        {
+            cut.Time = () => wind.Clock;
+            cut.Frozen = frozen;
             lupa.Add(cut);
+        }
         if (launch.LupaOpen)
             lupa.Pinned = scene.Placed.FirstOrDefault(p => p.Type == "house" && p.Lupa is not null)?.Lupa;
         parent.AddChild(lupa);

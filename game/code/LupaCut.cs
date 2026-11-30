@@ -26,6 +26,12 @@ public partial class LupaCut : Node3D
     public bool Hovered { get; set; }
     public bool Night { get; set; }
 
+    /// <summary>Часы огня — часы ветра (wind_time): на снимке стоят, и кадр повторяется (проба аниматора — так же).</summary>
+    public Func<float> Time { get; set; } = () => 0f;
+
+    /// <summary>Снимок и проверка: люди в избе стоят в позах.</summary>
+    public bool Frozen { get; set; }
+
     /// <summary>Рамка постройки в её осях — по ней лупа ловит луч через курсор.</summary>
     public Aabb Box { get; private set; }
 
@@ -104,7 +110,7 @@ public partial class LupaCut : Node3D
     public override void _Process(double delta)
     {
         float dt = (float)delta;
-        clock += delta;
+        clock = Time();
         doorGoal = Night ? 0f : 1f;
         sinceLeave = Hovered ? 0f : sinceLeave + dt;
         float goal = sinceLeave < CloseDelay ? 1f : 0f;
@@ -158,7 +164,7 @@ public partial class LupaCut : Node3D
     {
         if (interior is not null || interiorPath.Length == 0)
             return;
-        interior = new LupaInterior { Name = "interior" };
+        interior = new LupaInterior { Name = "interior", Frozen = Frozen };
         AddChild(interior);
         interior.Build(interiorPath, interiorInfo);
     }
