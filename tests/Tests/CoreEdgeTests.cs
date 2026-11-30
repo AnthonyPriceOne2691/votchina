@@ -119,6 +119,18 @@ public static class CoreEdgeTests
         Assert.Equal(before, g.Hash(), "отказы ничего не поменяли");
         Assert.Throws<FormatException>(() => CommandScript.Run(g, "wait 9223372036854775807d"), "ожидание на 9·10¹⁸ суток");
         Assert.Throws<FormatException>(() => CommandScript.Run(g, "wait 1001d"), "больше 1000 суток за раз");
+        var e = Assert.Throws<FormatException>(() => CommandScript.Run(g, "# проверка стенда\nwait 99999999999999999d"), "пример проверки стенда 30.11");
+        Assert.Contains("строка 2", e.Message, "с номером строки, по-русски — не OverflowException");
+        e = Assert.Throws<FormatException>(() => CommandScript.Run(g, "@9223372036854775807 cancel 1"), "команда через 9·10¹⁸ тиков");
+        Assert.Contains("не дальше 1000 суток", e.Message, "у «@» тот же потолок, что у wait");
+        Assert.Equal(before, g.Hash(), "отказы сценария тоже ничего не поменяли");
+        foreach (string line in new[] { "wait 5", "@100 cancel 1" })
+        {
+            var o = g.Submit(line);
+            Assert.Equal("bad_command", o.Code, line);
+            Assert.Contains("файла команд", o.Text, $"«{line}» игре: подсказка, что это строка сценария");
+        }
+        Assert.Contains("wait и @", g.Submit("dance").Text, "и в общей подсказке");
     }
 
     [Test("вопрос 8")]
