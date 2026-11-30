@@ -142,6 +142,13 @@ public static class BalanceLoader
         {
             var value = JsonSerializer.Deserialize<T>(text, Options);
             if (value is null) errors.Add(new(name + ".json", "$", null, "пустой файл"));
+            // Пометки «не пусто» у элементов списка System.Text.Json не сверяет: [null] проходил в данные и ронял проверки
+            // дальше (stand/laws.json, accepted.json, balance/goods.json; проверка 30.11). Пустой элемент — ошибка схемы.
+            else if (NullInList(JsonDocument.Parse(text).RootElement, "$") is { } at)
+            {
+                errors.Add(new(name + ".json", at, null, "пустой элемент списка (null)"));
+                return null;
+            }
             return value;
         }
         catch (JsonException e)
@@ -149,6 +156,27 @@ public static class BalanceLoader
             errors.Add(new(name + ".json", e.Path ?? "", e.LineNumber is { } l ? l + 1 : null, Translate(e.Message)));
             return null;
         }
+    }
+
+    /// <summary>Путь первого null внутри списка, в глубину; null — пустых элементов нет.</summary>
+    static string? NullInList(JsonElement e, string path)
+    {
+        if (e.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var p in e.EnumerateObject())
+                if (NullInList(p.Value, $"{path}.{p.Name}") is { } deeper) return deeper;
+        }
+        else if (e.ValueKind == JsonValueKind.Array)
+        {
+            int i = 0;
+            foreach (var x in e.EnumerateArray())
+            {
+                string at = $"{path}[{i++}]";
+                if (x.ValueKind == JsonValueKind.Null) return at;
+                if (NullInList(x, at) is { } deeper) return deeper;
+            }
+        }
+        return null;
     }
 
     /// <summary>Сообщения System.Text.Json — по-русски, чтобы владелец и сессия понимали сразу.</summary>
