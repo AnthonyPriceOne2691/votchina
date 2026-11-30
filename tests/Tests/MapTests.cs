@@ -69,7 +69,9 @@ public static class MapTests
                 var (map, report) = MapGen.Generate(Data, seed, size, North);
                 var h = Honesty.Check(map, Data);
                 maps++;
-                if (!h.Ok) misses.Add($"карта {size}, зерно {seed}: {h.Misses} (попыток {report.Attempts})");
+                // повторы прячут поломки починки: честна с первой попытки, и отчёт это знает
+                if (!h.Ok || report.Attempts != 1 || !report.Honest)
+                    misses.Add($"карта {size}, зерно {seed}: {h.Misses} (попыток {report.Attempts}, честна по отчёту: {report.Honest})");
             }
         Assert.Equal(150, maps, "карт проверено");
         Assert.True(misses.Count == 0, "нечестные карты: " + string.Join("; ", misses));
@@ -368,10 +370,11 @@ public static class MapTests
     {
         int war = Data.Map.Size.War.Value.Whole32;
         Make(1, war);
-        var sw = Stopwatch.StartNew();
+        // время процессора, а не настенные часы: под нагрузкой студии часы гейта плавали (как тест слоя 0 у стенда, 1b06321)
+        var cpu = Process.GetCurrentProcess().TotalProcessorTime;
         for (ulong seed = 2; seed <= 6; seed++) Make(seed, war);
-        long each = sw.ElapsedMilliseconds / 5;
-        Assert.True(each <= 50, $"карта {war} строится за {each} мс, предел 50");
+        long each = (long)(Process.GetCurrentProcess().TotalProcessorTime - cpu).TotalMilliseconds / 5;
+        Assert.True(each <= 50, $"карта {war} строится за {each} мс процессора, предел 50");
     }
 
     // ---------- подсадки: честная карта, нарочно сломанная по одной строке ----------

@@ -22,6 +22,9 @@
         "dependencies": {
           "GodotSharp": "4.7.2"
         }
+      },
+      "Votchina.Core": {
+        "type": "Project"
       }
     }
   }

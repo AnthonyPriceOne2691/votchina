@@ -9,8 +9,8 @@ public abstract record Command
 {
     public int Settlement { get; init; } = 1;
 
-    /// <summary>Заложить стройку: левый верхний угол (x, y), поворот — четверти оборота по часовой (0–3).</summary>
-    public sealed record Build(string Type, int X, int Y, int Rot = 0) : Command;
+    /// <summary>Заложить стройку: середина (x, y) в сантиметрах от угла карты, угол — целые градусы 0–359 (механика 14.5).</summary>
+    public sealed record Build(string Type, int X, int Y, int Angle = 0) : Command;
 
     /// <summary>Снять стройку, которую ещё не построили.</summary>
     public sealed record Cancel(int Id) : Command;
@@ -29,13 +29,15 @@ public sealed record Outcome(bool Ok, string Code, string Text, int Id = 0)
     public static Outcome No(string code, string text) => new(false, code, text);
 }
 
-/// <summary>Текст команды: «build house 30 31», «cancel 12», «cheat give log 10», «cheat take bread 2,5».</summary>
+/// <summary>Текст команды: «build house 9300 9300 30» (середина в см, угол), «cancel 12», «cheat give log 10», «cheat take bread 2,5».</summary>
 public static class CommandText
 {
     public static Command Parse(string line)
     {
         string[] w = line.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (w.Length == 0) throw new FormatException("пустая команда");
+        if (w[0] == "wait" || w[0].StartsWith('@'))
+            throw new FormatException($"«{w[0]}» — строка файла команд (wait <число>[h|d], @<тик> <команда>), а не команда игры: игре время не задают");
         return (w[0], w.Length) switch
         {
             ("build", 4) => new Command.Build(w[1], Int(w[2]), Int(w[3])),
@@ -43,13 +45,13 @@ public static class CommandText
             ("cancel", 2) => new Command.Cancel(Int(w[1])),
             ("cheat", 4) when w[1] == "give" => new Command.CheatGive(w[2], Amount(w[3])),
             ("cheat", 4) when w[1] == "take" => new Command.CheatTake(w[2], Amount(w[3])),
-            _ => throw new FormatException($"не понимаю команду «{line.Trim()}»: build <постройка> <x> <y> [поворот 0–3] · cancel <номер> · cheat give|take <товар> <сколько>"),
+            _ => throw new FormatException($"не понимаю команду «{line.Trim()}»: build <постройка> <x см> <y см> [угол 0–359] · cancel <номер> · cheat give|take <товар> <сколько>; wait и @ — только в файле команд"),
         };
     }
 
     public static string Show(Command c) => c switch
     {
-        Command.Build x => x.Rot == 0 ? $"build {x.Type} {x.X} {x.Y}" : $"build {x.Type} {x.X} {x.Y} {x.Rot}",
+        Command.Build x => x.Angle == 0 ? $"build {x.Type} {x.X} {x.Y}" : $"build {x.Type} {x.X} {x.Y} {x.Angle}",
         Command.Cancel x => $"cancel {x.Id}",
         Command.CheatGive x => $"cheat give {x.Good} {x.Amount.ToInvariant()}",
         Command.CheatTake x => $"cheat take {x.Good} {x.Amount.ToInvariant()}",
@@ -108,97 +110,15 @@ public sealed partial class Game
             int have = W.Buildings.Count(x => x.Settlement == c.Settlement && x.Built && B.BuildingOrThrow(x.Type).Effects.Contains(Effects.Housing));
             if (have < need.Whole32) return Outcome.No("needs_houses", $"«{def.Name}» можно строить от {need.Whole32} изб, а их {have}");
         }
-        if (c.Rot is < 0 or > 3) return Outcome.No("bad_rotation", $"поворот — 0, 1, 2 или 3 четверти, а не {c.Rot}");
-        int w = c.Rot % 2 == 0 ? def.Size[0] : def.Size[1], h = c.Rot % 2 == 0 ? def.Size[1] : def.Size[0];
-        var place = CheckPlace(def, c.X, c.Y, w, h, c.Rot) ?? CheckReach(c.Settlement, c.X, c.Y, w, h, c.Rot);
+        if (c.Angle is < 0 or > 359) return Outcome.No("bad_angle", $"угол — целые градусы от 0 до 359, а не {c.Angle}");
+        var site = MakeBuilding(NewIdPeek(), c.Settlement, def, c.X, c.Y, c.Angle);
+        var place = CheckSite(c.Settlement, def, site);
         if (place is not null) return place;
-        var site = new MapBuilding { Id = NewId(), Settlement = c.Settlement, Type = def.Id, X = c.X, Y = c.Y, W = w, H = h, Rot = c.Rot };
+        NewId();
         W.Buildings.Add(site);
-        Emit(new GameEvent("site_placed", site.Id, site.X, site.Y, def.Name));
+        Emit(new GameEvent("site_placed", site.Id, site.Entry.X, site.Entry.Y, def.Name));
         return Outcome.Done($"заложена стройка «{def.Name}» №{site.Id}", site.Id);
     }
-
-    /// <summary>Где можно строить: в карте, по виду земли, не на дереве (14.1), не поверх постройки, «у воды», «у леса».</summary>
-    Outcome? CheckPlace(Building def, int x, int y, int w, int h, int rot)
-    {
-        var map = W.Map;
-        if (!map.In(x, y) || !map.In(x + w - 1, y + h - 1))
-            return Outcome.No("out_of_map", $"«{def.Name}» {w}×{h} от ({x}, {y}) не помещается в карту {map.Size}×{map.Size}");
-        for (int yy = y; yy < y + h; yy++)
-            for (int xx = x; xx < x + w; xx++)
-            {
-                var land = map.LandAt(xx, yy);
-                if (!map.BuildableLand(xx, yy)) return Outcome.No(LandCode(land), $"клетка ({xx}, {yy}): {LandRu(land)} — здесь не строят");
-                if (map.HasTree(xx, yy)) return Outcome.No("tree", $"клетка ({xx}, {yy}): дерево — место сначала расчистят лесорубы (14.1)");
-            }
-        foreach (var o in W.Buildings)
-        {
-            if (o.Overlaps(x, y, w, h)) return Outcome.No("occupied", $"место занято: «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
-            var (ex, ey) = o.Entry;
-            if (ex >= x && ex < x + w && ey >= y && ey < y + h)
-                return Outcome.No("blocks_entry", $"постройка закрыла бы вход «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
-        }
-        var entry = EntryOf(x, y, w, h, rot);
-        if (!map.In(entry.X, entry.Y) || !map.Walkable(entry.X, entry.Y) || map.HasTree(entry.X, entry.Y)
-            || W.Buildings.Exists(o => o.Covers(entry.X, entry.Y)))
-            return Outcome.No("entry_blocked", $"перед входом ({entry.X}, {entry.Y}) должна быть суша без постройки и без дерева");
-        if (def.Place == Building.PlaceWater && !NearFishWater(x, y, w, h))
-            return Outcome.No("not_near_water", $"«{def.Name}» ставят у воды: хоть одна клетка должна граничить с водой, где есть рыба");
-        if (def.Place == Building.PlaceForest)
-        {
-            int need = B.Buildings.Construction.ForestPlaceTrees.Value.Whole32;
-            int have = TreesAround(x, y, w, h, def.Radius?.Whole32 ?? 0);
-            if (have < need) return Outcome.No("not_near_forest", $"«{def.Name}» ставят у леса: в радиусе работы деревьев {have}, нужно {need}");
-        }
-        return null;
-    }
-
-    bool NearFishWater(int x, int y, int w, int h)
-    {
-        var map = W.Map;
-        for (int yy = y - 1; yy <= y + h; yy++)
-            for (int xx = x - 1; xx <= x + w; xx++)
-            {
-                bool side = (xx >= x && xx < x + w) != (yy >= y && yy < y + h); // граница — по стороне, не по углу
-                if (side && map.In(xx, yy) && map.WaterAt(xx, yy) is { Fish.Raw: > 0 }) return true;
-            }
-        return false;
-    }
-
-    /// <summary>Деревья в радиусе работы от середины постройки (в полуклетках, без дробей).</summary>
-    int TreesAround(int x, int y, int w, int h, int r)
-    {
-        var map = W.Map;
-        int cx2 = 2 * x + w, cy2 = 2 * y + h, r2 = 4 * r * r, n = 0;
-        for (int yy = y - r - 1; yy <= y + h + r; yy++)
-            for (int xx = x - r - 1; xx <= x + w + r; xx++)
-                if (map.In(xx, yy) && map.HasTree(xx, yy) && MapData.Dist2(2 * xx + 1, 2 * yy + 1, cx2, cy2) <= r2) n++;
-        return n;
-    }
-
-    /// <summary>
-    /// До входа новой постройки можно дойти по суше от амбара, и закладка не запирает вход ни одной другой (заявка «тропы и дороги», 14.5).
-    /// Заливка от входа амбара — с новой постройкой на месте.
-    /// </summary>
-    Outcome? CheckReach(int settlement, int x, int y, int w, int h, int rot)
-    {
-        var barn = W.Buildings.Find(o => o.Settlement == settlement && o.Built && o.Stock is not null);
-        if (barn is null) return null;
-        var seen = Reach.From(W.Map, W.Buildings, barn.Entry, (x, y, w, h));
-        if (!Reach.Has(W.Map, seen, EntryOf(x, y, w, h, rot)))
-            return Outcome.No("unreachable", "до входа не дойти по суше от амбара");
-        foreach (var o in W.Buildings)
-            if (o.Settlement == settlement && !Reach.Has(W.Map, seen, o.Entry))
-                return Outcome.No("locks_entry", $"закладка заперла бы «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: к его входу не дойти от амбара");
-        return null;
-    }
-
-    static (int X, int Y) EntryOf(int x, int y, int w, int h, int rot) =>
-        new MapBuilding { Id = 0, Settlement = 0, Type = "", X = x, Y = y, W = w, H = h, Rot = rot }.Entry;
-
-    static string LandCode(Land l) => l switch { Land.Water => "water", Land.Bog => "bog", Land.Stone => "stone", _ => "land" };
-
-    static string LandRu(Land l) => l switch { Land.Water => "вода", Land.Bog => "болото", Land.Stone => "камень", _ => "земля" };
 
     Outcome Cancel(Command.Cancel c)
     {
@@ -207,15 +127,19 @@ public sealed partial class Game
         if (bl.Settlement != c.Settlement) return Outcome.No("not_yours", $"№{c.Id} — постройка чужого поселения");
         if (bl.Built) return Outcome.No("built", $"№{c.Id} уже построена — снос появится на этапе 1");
         W.Buildings.Remove(bl);
-        Emit(new GameEvent("site_cancelled", bl.Id, bl.X, bl.Y, B.BuildingOrThrow(bl.Type).Name));
+        Emit(new GameEvent("site_cancelled", bl.Id, bl.Entry.X, bl.Entry.Y, B.BuildingOrThrow(bl.Type).Name));
         return Outcome.Done($"стройка №{c.Id} снята", bl.Id);
     }
+
+    /// <summary>Чит берёт не больше стольких единиц за раз: дальше учёт в тысячных переполнился бы (проверка ядра 30.11).</summary>
+    const long CheatMax = 1_000_000;
 
     Outcome Cheat(int settlement, string goodId, Fx amount, bool give)
     {
         int good = Good(goodId);
         if (good < 0) return Outcome.No("unknown_good", $"нет такого товара «{goodId}»");
         if (amount.Raw <= 0) return Outcome.No("bad_amount", "сколько — больше нуля");
+        if (amount > Fx.Of(CheatMax)) return Outcome.No("too_much", $"чит — не больше {Ru.Num(CheatMax)} за раз");
         var store = W.Buildings.Find(x => x.Settlement == settlement && x.Built && x.Stock is not null);
         if (store is null) return Outcome.No("no_store", "нет амбара");
         string name = B.Goods.Goods[good].Name;

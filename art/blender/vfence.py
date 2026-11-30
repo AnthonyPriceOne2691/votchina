@@ -402,6 +402,9 @@ def _plaha(mb, cen, ax, ex, R, cc, zc, us, jit, cols, heart, slants, ch=0.014, d
     return _orient(mb, f0)
 
 
+WORN = (0.70, 0.66, 0.60)             # вытертое дерево посередине мостовой: светлее и серее
+
+
 def add_mostovaya(mb, pts, rng, width=2.2, smooth=True, closed=False, deck=0.18, plaha_r=(0.095, 0.12),
                   dl=0.08, yaw=1.2, lag_r=(0.09, 0.11), lag_len=(3.2, 4.8), lag_in=0.32, lag_out=0.12,
                   ch=0.014, segs=8):
@@ -449,7 +452,7 @@ def add_mostovaya(mb, pts, rng, width=2.2, smooth=True, closed=False, deck=0.18,
         if s_prev is None:
             sc = 0.004 + w / 2
         else:
-            sc = s_prev + (w_prev / 2 + w / 2) / max(0.75, 1.0 - hw * path.kappa(s_prev)) + rng.uniform(0.0, 0.008)
+            sc = s_prev + (w_prev / 2 + w / 2) / max(0.75, 1.0 - hw * path.kappa(s_prev)) + rng.uniform(0.004, 0.016)
         if sc + w / 2 > L - 0.002:
             break
         t = path.tan(sc)
@@ -460,7 +463,7 @@ def add_mostovaya(mb, pts, rng, width=2.2, smooth=True, closed=False, deck=0.18,
         Lt = width + rng.uniform(-dl, dl)
         shift = rng.uniform(-0.035, 0.035)
         cen = path.at(sc) + nn * shift
-        zc = lag_top - seat + R
+        zc = lag_top - seat + R + rng.uniform(-0.008, 0.006)      # плахи легли не вровень — стыки видны
         us = [-Lt / 2, -Lt / 2 + 0.05, -width / 4, 0.0, width / 4, Lt / 2 - 0.05, Lt / 2]
         jit = [(rng.uniform(-0.03, 0.03), rng.uniform(-0.004, 0.004), rng.uniform(-0.003, 0.003)) for _ in us]
         jit[0], jit[-1] = jit[1], jit[-2]               # торец — по соседнему кольцу
@@ -471,8 +474,8 @@ def add_mostovaya(mb, pts, rng, width=2.2, smooth=True, closed=False, deck=0.18,
         for u in us:
             ue = min(1.0, abs(u + shift) / hw)
             c = g.mixs(top, EARTH, 0.28 * ue ** 3)                 # у краёв улицы грязнее
-            if abs(u) < 0.01:
-                c = g.mixs(c, GRAY, 0.10)                          # посередине вытерта до серого
+            wear = math.exp(-((u + shift) / (0.28 * width)) ** 2)  # посередине ходят и ездят: вытерто до серого
+            c = g.mixs(c, WORN, 0.34 * wear)
             cols.append((c, endc))
         vols.append(_plaha(mb, cen, ax, ex, R, cc, zc, us, jit, cols, g.mixs(endc, dark, 0.35),
                            (rng.uniform(-0.15, 0.15), rng.uniform(-0.15, 0.15)), ch=ch))

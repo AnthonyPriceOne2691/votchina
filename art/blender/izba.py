@@ -521,8 +521,32 @@ def build_izba(A, seed, mat, name):
                   pos=[round(left_x * (inner + vpiles.LOGS_WIDTH / 2), 3), 0.0, 0.0], yaw_deg=0.0),
         planks=dict(glb="bld_pile_planks.glb", slots=6, per_slot="слой из 3 досок тёса",
                     pos=[round(-left_x * (inner + vpiles.PLANKS_WIDTH / 2), 3), 0.0, 0.0], yaw_deg=0.0))
+    # Дверь — точка входа (геймдизайнер 30.11, механика 14.5): середина двери в осях избы Godot (x, вверх, z; перед —
+    # +z) и сдвиг вдоль передней стены, если смотреть на дверь снаружи: плюс — вправо, минус — влево.
+    dcx = sum(v.x for v in dv) / len(dv)
+    dcy = sum(v.y for v in dv) / len(dv)
+    door = dict(center=[round(dcx, 3), round(min(v.z for v in dv), 3), round(-dcy, 3)],
+                offset_m=round(dcx * -dside, 3), width_m=A.door_w,
+                rule="середина двери на пороге, оси Godot; offset_m — вдоль передней стены, плюс — вправо, если "
+                     "смотреть на дверь снаружи")
+    # Источники дыма (клиент 30.11: комки дыма пачкой; вид комка — шейдер техарта): верх дымника и волоковое
+    # окно, середина в осях Godot; у окна normal — наружу из стены (дым сначала прижат к стене).
+    smoke = []
+    if "smoke" in S and S["smoke"].mb.V:
+        sv = S["smoke"].mb.V
+        zt = max(v.z for v in sv)
+        top = [v for v in sv if v.z > zt - 0.06]
+        smoke.append(dict(center=[round(sum(v.x for v in top) / len(top), 3), round(zt, 3),
+                                  round(-sum(v.y for v in top) / len(top), 3)], kind="дымник"))
+    if "window" in S and S["window"].mb.V:
+        wv = S["window"].mb.V
+        wx, wy, wz = (sum(v[i] for v in wv) / len(wv) for i in range(3))
+        nx, ny = (1.0 if wx > 0 else -1.0, 0.0) if abs(wx) > abs(wy) else (0.0, 1.0 if wy > 0 else -1.0)
+        smoke.append(dict(center=[round(wx, 3), round(wz, 3), round(-wy, 3)], kind="волоковое окно",
+                          normal=[nx, 0.0, -ny]))
     doc = dict(
-        model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof, piles=piles,
+        model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof, piles=piles, door=door,
+        smoke=smoke,
         rule=("Изба — одна сетка, у каждой вершины номер куска стройки: второй UV, u = n (glTF TEXCOORD_1, "
               "в Godot UV2.x). Куски идут по порядку n, как клали плотники. Кусок n открыт, когда сработано не "
               "меньше logs_share_after брёвен и boards_share_after тёса. Сначала все брёвна, потом тёс (механика "

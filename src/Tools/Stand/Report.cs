@@ -22,13 +22,15 @@ public static class Report
         return $"в норме {C(Verdict.Ok)} · на грани {C(Verdict.Edge)} · мимо {C(Verdict.Miss)} · нет числа {C(Verdict.NoNumber)} · справочно {C(Verdict.Info)} · принято {C(Verdict.Accepted)}";
     }
 
+    static string Thresholds(Layer0Result r) => r.ThresholdsLine.Length > 0 ? r.ThresholdsLine : "пороги: не сверялись";
+
     public static string Digest(Layer0Result r)
     {
         var sb = new StringBuilder();
         var gate = r.InGate.ToList();
         string upTo = UpTo(r);
         sb.AppendLine($"СТЕНД · слой 0 · {DateTime.Now:dd.MM.yyyy HH:mm} · таблицы {r.TablesHash} · {Ru.Num(r.Seconds, 2)} с ");
-        if (r.ThresholdsLine.Length > 0) sb.AppendLine(r.ThresholdsLine);
+        sb.AppendLine(Thresholds(r)); // пустая строка отпечатков — «не сверялись», а не молчание (проверка 30.11)
         sb.AppendLine($"проверено   {r.Coverage}");
         sb.AppendLine($"всего       {Counts(r.Findings)}");
         sb.AppendLine($"этапы {upTo}{new string(' ', Math.Max(1, 6 - upTo.Length))}{Counts(gate)}");
@@ -85,7 +87,8 @@ public static class Report
         string owner = Path.Combine(dir, "owner.md");
         string json = Path.Combine(dir, "layer0.json");
         File.WriteAllText(digest, Digest(r) + "\n");
-        File.WriteAllText(owner, Owner(r));
+        string speed = Path.Combine(dir, "speed.txt"); // последний замер ./stand.sh speed — строкой владельцу
+        File.WriteAllText(owner, Owner(r) + (File.Exists(speed) ? Speed(File.ReadAllLines(speed)) : ""));
         File.WriteAllText(json, JsonSerializer.Serialize(new
         {
             tables = r.TablesHash,
@@ -97,6 +100,10 @@ public static class Report
         return [digest, owner, json];
     }
 
+    /// <summary>Последний замер скорости ядра (reports/latest/speed.txt): шапка с датой, порог плана, строки размеров.</summary>
+    static string Speed(string[] lines) =>
+        lines.Length == 0 ? "" : "\n## Скорость ядра — последний замер\n\n" + string.Join("\n", lines.Where(l => l.Trim().Length > 0).Select(l => "- " + l.Trim())) + "\n";
+
     static string Owner(Layer0Result r)
     {
         var sb = new StringBuilder();
@@ -104,7 +111,7 @@ public static class Report
         string upTo = UpTo(r);
         sb.AppendLine($"# Стенд, слой 0 — {DateTime.Now:dd.MM.yyyy}");
         sb.AppendLine();
-        sb.AppendLine($"Таблицы `{r.TablesHash}`. Счёт за {Ru.Num(r.Seconds, 2)} с. {r.ThresholdsLine}.");
+        sb.AppendLine($"Таблицы `{r.TablesHash}`. Счёт за {Ru.Num(r.Seconds, 2)} с. {Thresholds(r)}.");
         sb.AppendLine();
         sb.AppendLine($"- Всего: {Counts(r.Findings)}.");
         sb.AppendLine($"- Этапы {upTo} (их «мимо» держит этап {r.CurrentStage}): {Counts(gate)}.");

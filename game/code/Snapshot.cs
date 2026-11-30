@@ -29,11 +29,13 @@ public partial class Snapshot : Node
     public CameraRig Rig { get; set; } = null!;
     public SunClock Clock { get; set; } = null!;
     public string ViewName { get; set; } = "mid";
-    public int Seed { get; set; }
+    /// <summary>Карта ядра: зерно, размер, попытки, отпечаток таблиц (CoreGame.Describe).</summary>
+    public JsonObject MapInfo { get; set; } = [];
     public string IzbaSource { get; set; } = "";
     public string LookSource { get; set; } = "";
     public Vector3 IzbaAt { get; set; }
     public string AaMode { get; set; } = "msaa4";
+    public Wind Wind { get; set; } = null!;
 
     int frame;
     int quiet;
@@ -114,7 +116,7 @@ public partial class Snapshot : Node
             ["кадров_до_снимка"] = frame,
             ["прогрет"] = settled,
             ["вид"] = ViewName,
-            ["зерно_земли"] = Seed,
+            ["карта"] = MapInfo.DeepClone(),
             ["изба"] = IzbaSource,
             ["свет"] = LookSource,
             ["изба_x"] = R(IzbaAt.X, 3),
@@ -135,6 +137,18 @@ public partial class Snapshot : Node
                 ["угол_град"] = CameraRig.FovDegrees,
                 ["ближняя_м"] = R(Rig.Camera.Near, 2),
                 ["дальняя_м"] = R(Rig.Camera.Far, 1),
+            },
+            ["ветер"] = new JsonObject
+            {
+                ["откуда_град"] = R(Wind.NowFrom, 1),
+                ["сила"] = R(Wind.NowForce, 2),
+                ["куда_x"] = R(Wind.Dir.X, 3),
+                ["куда_z"] = R(Wind.Dir.Y, 3),
+                ["сила_шейдера"] = R(Wind.Strength, 3),
+                ["скорость_м_с"] = R(Wind.Speed, 2),
+                ["порыв"] = R(Wind.Gust, 3),
+                ["часы_с"] = R(Wind.Clock, 3),
+                ["стоит"] = Wind.Frozen,
             },
             ["солнце"] = new JsonObject
             {

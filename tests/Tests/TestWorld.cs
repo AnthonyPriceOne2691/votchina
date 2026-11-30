@@ -12,8 +12,14 @@ namespace Votchina.Tests;
 /// </summary>
 public static class TestWorld
 {
-    public static BalanceData B { get; } = BalanceLoader.LoadDir(Repo.Balance).Data
-        ?? throw new InvalidOperationException("таблицы не загрузились");
+    /// <summary>Настоящие таблицы — только чистые: .Ok, а не .Data (данные с ошибками тесты мира не берут).</summary>
+    public static BalanceData B { get; } = Load();
+
+    static BalanceData Load()
+    {
+        var r = BalanceLoader.LoadDir(Repo.Balance);
+        return r.Ok ? r.Data! : throw new InvalidOperationException("таблицы не загрузились: " + string.Join("; ", r.Errors.Select(e => $"{e.File} {e.Path}: {e.Text}")));
+    }
 
     public static MapData Map()
     {
@@ -43,4 +49,13 @@ public static class TestWorld
 
     public static Game New(Season season = Season.Summer, ulong seed = 1) =>
         Game.New(B, new Settings(seed, 32, season), Map());
+
+    /// <summary>Команда стройки по клеткам: постройка без поворота, левый верхний угол — клетка (x, y); середина — в см.</summary>
+    public static string Build(string type, int x, int y, int angle = 0)
+    {
+        var def = B.BuildingOrThrow(type);
+        int cell = 300;
+        string a = angle == 0 ? "" : $" {angle}";
+        return $"build {type} {x * cell + def.Size[0] * cell / 2} {y * cell + def.Size[1] * cell / 2}{a}";
+    }
 }

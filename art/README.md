@@ -46,6 +46,15 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 
 # сруб и навес для облика построек — проверка числами (после правки vsrub.py)
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/srub_check.py
+# амбар для игры (двойня): GLB по кускам, предметы, json стадий → копии в game/art/models (как у избы)
+blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/barn.py -- --seed 1 --out art/out
+cp art/out/bld_barn_s1.glb art/out/bld_barn_s1_props.glb art/out/bld_barn_s1_stages.json game/art/models/
+# общий вид — кусок деревни (после изб, barn.py и piles.py): art/previews/village_28.png и village_14.png
+blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/village.py -- --out art/out/village --previews art/previews
+# проба плотности изб (после главной команды избы): превью art/previews/density_probe.png и числа
+blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/density_probe.py -- --izba art/out --out art/out/density --previews art/previews
+# облик построек — варианты и превью для страницы art/previews/buildings/index.html (лист фактуры — после избы)
+blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/buildings.py -- --only barn
 
 # мини-диорама (после главной команды избы и piles.py): шесть изб, кучи — в art/out/diorama, превью — art/previews
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/izba.py -- --seeds 1,2,3,4,5,6 --out art/out/diorama --previews art/out/diorama --no-render --stages ""
@@ -76,8 +85,15 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 | art/blender/vtown.py | земля уголка города: бурый гумус со щепой, тропы и следы, вымостки, луг, лесная подстилка, река с берегом, осокой и камешками; зимой снег и лёд (агент техарта) |
 | art/blender/town_probe.py | проба земли города: лето и зима, палитра по картинке, повтор |
 | art/blender/diorama.py | мини-диорама: шесть изб (одна строится, с кучами), тыны, мостовая, лес, земля, река; камера игры, четыре света |
-| art/blender/vbuild.py | облик построек: фигурка аниматора для масштаба (art/anim/out/chr_man.glb, поза «стоит») и пара кадров камерой игры (28 и 14 м) для страницы выбора |
-| art/blender/vsrub.py | сруб общего вида — изба, обобщённая на прямоугольный план: венцы «в обло», проёмы списком, фронтоны со стёсом, слеги, тёс, охлупень; без кровли — для подклета и пристроек; `lift` — на «стульях» (толстые вкопанные чурбаки под углами и стенами), `poval` — повал верхних венцов; `canopy()` — навес на столбах, односкатный или двускатный, прогоны вдоль, тёс вдоль ската |
+| art/blender/vbuild.py | облик построек: фигурка аниматора для масштаба (art/anim/out/chr_man.glb, поза «стоит») и пара кадров камерой игры (28 и 14 м, крупно — ближе ко входу) для страницы выбора |
+| art/blender/buildings.py | облик построек: три варианта на постройку из файлов bld_<id>.py → два кадра на вариант в art/previews/buildings/, числа в art/out/buildings/<id>.json, строки страницы в art/previews/buildings/data/<id>.js. Проверки «мимо»: рёбра, объём дерева, выход за участок, вес кадра |
+| art/blender/barn.py | амбар для игры — выбранная владельцем двойня (30.11): стройка по кускам, как у избы — одна сетка, номер куска во втором UV, колышки, json стадий (155 кусков, 17 стадий), кучи у торцов, вход — проём сеней; предметы у входа — отдельный GLB |
+| art/blender/bld_barn.py | амбар по разведке 7 — 01: клеть на лагах (дрань, шегла, вымостка), двойня (две клети и каркасные сени под одной кровлей), амбары на стульях с рундуками |
+| art/blender/vprops.py | предметы у входа: кули с зерном (складки, шов, перехват), кучка кулей на рогоже, кадь (клёпки, обручи, зерно горкой), поленница торцами наружу; ткань — в сетку mb.cloth, дерево — в mb.wood |
+| art/blender/vcloth.py | лист фактуры ткани кодом: рогожа (полотняное переплетение лыковых лент 1,9 см) и холст; раскладка как у листа дерева, 2,3 мм на точку, среднее 0,80 |
+| art/blender/village.py | общий вид (слово владельца 30.11): кусок деревни по правилу плотности — изба, двойня, изба передом к камере, через улицу 6 м изба задом; улица с куском мостовой, тропы от дверей, луг с травой, лес за деревней, три фигурки аниматора; колея, огород и дым — если в vtown есть ключи roads и fields и есть vsmoke. Кадры art/previews/village_28.png и village_14.png |
+| art/blender/density_probe.py | проба плотности (вопрос 12): 3×3 избы с зазором 3; 4,5 и 6 м камерой игры — по маскам Workbench доля видимой земли в зазорах и видимых крылец; превью art/previews/density_probe.png, числа art/out/density/density_probe.json |
+| art/blender/vsrub.py | сруб общего вида — изба, обобщённая на прямоугольный план: венцы «в обло», проёмы списком, фронтоны со стёсом, слеги, тёс, охлупень; без кровли — для подклета и пристроек; `lift` — на «стульях» (толстые вкопанные чурбаки под углами и стенами), `poval` — повал верхних венцов; `canopy()` — навес на столбах, односкатный или двускатный, прогоны вдоль, тёс вдоль ската; `gable_roof()` — общая кровля (тёс или дрань рядами), `dvoinya()` — две клети и каркасные сени, `porch()` — крыльцо или рундук со ступенями-колодами, `shegla()`, `vymostka()`; свес и выпуски с двух концов разные, проём без двери, поворот и сдвиг постройки |
 | art/blender/srub_check.py | проверка vsrub.py числами за секунды: 10 образцов (срубы, на стульях, с повалом, навесы) — рёбра, объём против оценки, повтор, просвет под прогоном ≥ 1,80 м, отпечатки против REF, подсадка |
 | art/previews/buildings/index.html | страница выбора облика построек: три варианта рядом, выбор и заметка в браузере, «Скопировать выбор»; без сети. Данные — buildings.js рядом |
 | art/scale.json | таблица размеров для доски масштаба: люди, постройки, деревья, звери, утварь — у каждого источник или «прикидка» |
@@ -309,7 +325,8 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 | game/art/models/bld_pile_logs.glb, bld_pile_planks.glb | кучи брёвен (8 мест) и тёса (6 мест): материал и шейдер избы, `pieces_open` = сколько нош лежит |
 | game/art/models/bld_log_carry.glb | бревно-ноша: 6 м, 23 см, вдоль z, ось в начале координат |
 | game/art/models/tex/ | лист фактуры: цвет, нормали, анизотропия |
-| game/art/materials/wood_izba.tres | материал дерева: ShaderMaterial |
+| game/art/materials/wood_izba.tres | материал дерева: ShaderMaterial; `pieces_open` и `stakes_until` — на экземпляр, из json стадий постройки (изба 59, амбар 113) |
+| game/art/materials/cloth_bast.tres, wood_props.tres, props_vcol.tres | предметы у входа (кули и рогожа, кадь, зерно): лист рогожи, лист дерева без стройки, цвет вершин в sRGB |
 | game/art/shaders/wood_build.gdshader | шейдер дерева и стройки по кускам |
 | game/art/tools/check_import.gd | проверка импорта числами: `game/godot.sh tool res://art/tools/check_import.gd [модель]` |
 | game/art/look/summer.tscn | свет игры: профиль «день» из `vlook.py`, собирается командой — руками не править |
