@@ -16,8 +16,10 @@ namespace Votchina.Game;
 /// - узел сетки 1 м вдали от воды выходит за высоты четырёх ближних середин — закон, без порога;
 /// - середина клетки воды не под водой или середина клетки суши не над ней;
 /// - по шву края карты у куска карты и у каймы разные высота или нормаль;
-/// - «откуда дует» не по числам; дым после прогрева сносит не по ветру, или дыма нет.
-/// Подсадки angle, transpose, height, from, bspline, unclamped, seam, upwind — проверка обязана сказать «мимо».
+/// - «откуда дует» не по числам; дым после прогрева сносит не по ветру, или дыма нет;
+/// - после прогрева шар хоть одного комка заходит глубже 1 см в треугольники кровли, конька, причелин, слег, фронтона
+///   или всего, что выше стен, у любой постройки (правило физики 1; прогоны — штиль, 3 и 8,5 м/с, постройки под углами).
+/// Подсадки angle, transpose, height, from, bspline, unclamped, seam, upwind, roof — проверка обязана сказать «мимо».
 /// </summary>
 public static class SceneCheck
 {
@@ -187,7 +189,10 @@ public static class SceneCheck
                 bad.Add($"ветер откуда {from}°: дует на {Wind.DirOf(from)}, а должен на {to}");
     }
 
-    /// <summary>Дым после прогрева: комки есть и видны, средний снос от устья — по ветру (угол меньше 45°).</summary>
+    /// <summary>
+    /// Дым после прогрева: комки есть и видны, средний снос от устья — по ветру (угол меньше 45°); ни один комок не
+    /// заходит в кровлю (тела кровли есть у построек с дымом).
+    /// </summary>
     public static List<string> SmokeDrift(Smoke smoke, Wind wind)
     {
         ArgumentNullException.ThrowIfNull(smoke);
@@ -201,6 +206,13 @@ public static class SceneCheck
             bad.Add($"дыма нет: комков {count}, непрозрачность {alpha:0.###}");
         else if (drift.Length() < 0.5f || drift.Normalized().Dot(wind.Dir) < 0.7f)
             bad.Add($"дым сносит не по ветру: снос {drift}, ветер на {wind.Dir}");
+        var (crossing, depth, touches, bodies, under, underAge) = smoke.RoofCheck();
+        GD.Print(string.Create(CultureInfo.InvariantCulture,
+            $"дым и кровли: тел кровли {bodies}, касаний за прогрев {touches}, комков в кровле {crossing} из {count} (глубже всего {depth:0.###} м), под кровлей {under}, дольше всех там {underAge:0.#} с"));
+        if (bodies == 0)
+            bad.Add("дым сквозь кровлю не проверить: тел кровли нет, а дым есть");
+        else if (crossing > 0)
+            bad.Add(string.Create(CultureInfo.InvariantCulture, $"дым сквозь кровлю: {crossing} комков из {count}, глубже всего {depth:0.##} м"));
         return bad;
     }
 }

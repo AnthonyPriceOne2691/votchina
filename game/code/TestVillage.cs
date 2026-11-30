@@ -16,12 +16,14 @@ public static class TestVillage
     ];
 
     public static int Build(
-        Node3D parent, Vector3 center, int count, Func<float, float, float> heightAt, Func<float, float, bool> free, List<SmokeSource> smoke)
+        Node3D parent, Vector3 center, int count, Func<float, float, float> heightAt, Func<float, float, bool> free, List<SmokeSource> smoke,
+        List<RoofPlace> roofs)
     {
         ArgumentNullException.ThrowIfNull(parent);
         ArgumentNullException.ThrowIfNull(heightAt);
         ArgumentNullException.ThrowIfNull(free);
         ArgumentNullException.ThrowIfNull(smoke);
+        ArgumentNullException.ThrowIfNull(roofs);
         var models = Models.Where(m => ResourceLoader.Exists(m)).ToList();
         var scenes = models.Select(m => GD.Load<PackedScene>(m)).ToList();
         if (scenes.Count == 0 || count <= 0)
@@ -45,7 +47,10 @@ public static class TestVillage
             izba.Position = new Vector3(x, heightAt(x, z), z);
             izba.RotationDegrees = new Vector3(0f, (k * 5 % 4) * 90f, 0f);
             parent.AddChild(izba);
-            smoke.AddRange(StartBuildings.SmokeOfModel(models[pick], izba.Transform));   // дым и у изб замера — худший случай
+            var roof = StartBuildings.RoofOf(models[pick], izba);
+            if (roof is not null)
+                roofs.Add(new RoofPlace(roof, izba.Transform));
+            smoke.AddRange(StartBuildings.SmokeOfModel(models[pick], izba.Transform, roof));   // дым и у изб замера — худший случай
         }
         return chosen.Count;
     }

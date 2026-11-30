@@ -7,9 +7,10 @@
 #                                       на подсадке dishonest (нечестное зерно) окно обязано взять другое зерно;
 #                                       потом окно на пару секунд: ветер доходит до шейдеров, подсадку wind ловит
 #   game/godot.sh snap ИМЯ [ключи]      снимок PNG: окно открывается, ждёт прогрева, сохраняет кадр и закрывается само
-#                                       ключи игры после имени: --view mid|izba|far|close  --at X Z  --hour 16  --seed 1  --map КЛЕТОК
+#                                       ключи игры после имени: --view mid|izba|far|close|near|eave  --at X Z  --hour 16  --seed 1  --map КЛЕТОК
 #                                       --wind ОТКУДА СИЛА (градусы от севера, 0–2; на снимке ветер стоит)
-#                                       --shadows 1|2|4  --aa РЕЖИМ  --yaw Г  --village N  --keep (малая копия в game/snapshots)
+#                                       --shadows 1|2|4  --aa РЕЖИМ  --yaw Г  --pitch Г (наклон: низкий вид сбоку)  --village N
+#                                       --view eave — у стрехи избы сбоку; --keep (малая копия в game/snapshots)
 #                                       --full сразу после имени — окно во весь экран, кадр в настоящих пикселях
 #   game/godot.sh compare A.png B.png   отличие двух снимков: среднеквадратичное и наибольшее, из 255
 #   game/godot.sh sheet ВЫХОД.png A.png B.png …   лист для владельца: середины снимков по два в ряд
@@ -155,6 +156,13 @@ case "${1:-help}" in
     for fault in angle transpose height from bspline unclamped seam upwind; do
       caught "$fault" "окно ≠ ядро" "$godot" --headless --path . -- --check 5 --fault "$fault"
     done
+    # Дым и кровли (правило физики 1): после прогрева ни один комок не заходит в кровлю ни у одной постройки — 3 м/с днём
+    # (прогон check выше), штиль утром, 8,5 м/с утром под 37°; постройки под углами 37, 90, 180, 271 — в каждом прогоне.
+    # Подсадка roof — дым без столкновения: проверка обязана сказать «дым сквозь кровлю».
+    _limit=300; strict roof-calm "$godot" --headless --path . -- --check 5 --hour 8 --wind 270 0
+    _limit=300; strict roof-strong "$godot" --headless --path . -- --check 5 --hour 8 --wind 37 2
+    grep -h "дым и кровли" "$log_dir/check.log" "$log_dir/roof-calm.log" "$log_dir/roof-strong.log"
+    caught roof "дым сквозь кровлю" "$godot" --headless --path . -- --check 5 --hour 8 --wind 270 0 --fault roof
     # Подсадка dishonest: первое зерно будто без честной карты — окно обязано сказать игроку и открыть карту по другому зерну.
     _limit=300; strict dishonest "$godot" --headless --path . -- --check 30 --fault dishonest
     if ! grep -q "игроку: По зерну 1 честной карты нет — карта по зерну 2" "$log_dir/dishonest.log" \
@@ -175,7 +183,7 @@ case "${1:-help}" in
       windline="нет экрана — ветер не проверен"
       echo "$windline" >&2
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind пойманы, нечестное зерно заменено" ;;
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в кровле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, roof пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate

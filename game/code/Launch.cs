@@ -11,11 +11,14 @@ public sealed class Launch
     /// <summary>--keep: малую копию снимка — в game/snapshots (для владельца, идёт в git).</summary>
     public bool Keep { get; private set; }
 
-    /// <summary>--view: точка камеры для снимка — mid, izba, far, close.</summary>
+    /// <summary>--view: точка камеры для снимка — mid, izba, far, close, near (лупа вблизи), eave (у стрехи сбоку).</summary>
     public string View { get; private set; } = "mid";
 
     /// <summary>--yaw ГРАДУСЫ: поворот камеры вместо поворота вида; 0 — на север, азимут взгляда = −поворот.</summary>
     public float? Yaw { get; private set; }
+
+    /// <summary>--pitch: наклон камеры от горизонта, градусы — только снимок и проверка (низкий вид сбоку: дым у стрехи, постройка на склоне).</summary>
+    public float? Pitch { get; private set; }
 
     /// <summary>--at X Z: камера смотрит на эту точку карты, м (x — восток, z — юг), а не на избу старта.</summary>
     public (float X, float Z)? At { get; private set; }
@@ -95,8 +98,8 @@ public sealed class Launch
     /// <summary>Второй снимок для --compare.</summary>
     public string? CompareB { get; private set; }
 
-    static readonly string[] Views = ["mid", "izba", "far", "close", "near"];
-    static readonly string[] Faults = ["pan", "zoom", "dishonest", "wind", "angle", "transpose", "height", "from", "bspline", "unclamped", "seam", "upwind"];
+    static readonly string[] Views = ["mid", "izba", "far", "close", "near", "eave"];
+    static readonly string[] Faults = ["pan", "zoom", "dishonest", "wind", "angle", "transpose", "height", "from", "bspline", "unclamped", "seam", "upwind", "roof"];
 
     /// <summary>Ключи со значением и без: таблица, а не ветвление, — разбор не растёт с каждым ключом.</summary>
     static readonly Dictionary<string, Action<Launch, Func<string>>> Keys = new(StringComparer.Ordinal)
@@ -106,6 +109,7 @@ public sealed class Launch
         ["--view"] = (l, next) => l.View = OneOf(next(), Views, "вид"),
         ["--hour"] = (l, next) => l.Hour = Float(next()),
         ["--yaw"] = (l, next) => l.Yaw = Float(next()),
+        ["--pitch"] = (l, next) => l.Pitch = Math.Clamp(Float(next()), 2f, 89f),
         ["--seed"] = (l, next) => l.Seed = Number(next(), "--seed", (string v, out ulong r) => ulong.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out r)),
         ["--map"] = (l, next) => l.MapCells = Int(next()),
         ["--at"] = (l, next) => l.At = (Float(next()), Float(next())),
