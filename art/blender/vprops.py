@@ -129,8 +129,20 @@ def sacks(mb, rng, center, n=5, yaw_deg=0.0, mat=True, z=0.0):
     return k
 
 
-def kad(mb, rng, pos, r=0.34, h=0.66):
-    """Кадь: 16 клёпок (щели между ними темнее и чуть внутрь), два обруча, зерно горкой вровень с краем."""
+def poly_area(r, segs):
+    """Сечение бревна-многогранника segs граней с вершинами на радиусе r (так строит add_log)."""
+    return 0.5 * segs * math.sin(2 * math.pi / segs) * r * r
+
+
+def _vol(info, v):
+    """Оценка объёма дерева для сверки с сеткой (buildings.py: vol_ratio) — то, что легло в сетку дерева."""
+    if info is not None:
+        info["vol_est"] = info.get("vol_est", 0.0) + v
+
+
+def kad(mb, rng, pos, r=0.34, h=0.66, info=None):
+    """Кадь: 16 клёпок (щели между ними темнее и чуть внутрь), два обруча, зерно горкой вровень с краем.
+    info — словарь постройки: в info["vol_est"] прибавится объём кади и обручей (они в сетке дерева)."""
     wm = wood_of(mb)
     x, y, z = pos
     n0 = len(wm.V)
@@ -138,6 +150,7 @@ def kad(mb, rng, pos, r=0.34, h=0.66):
               wobble=0.004, lump=0.0, taper=0.10, sag=0.0, col_side=g.mixs(WOOD_L, WOOD_D, 0.45),
               col_end=g.mixs(END, WOOD_D, 0.35), col_heart=g.mixs(END, WOOD_D, 0.35),
               col_ring=g.mixs(END, WOOD_D, 0.45), cap_rings=0, dome=0.0)
+    _vol(info, poly_area(r, 32) * (h + 0.02))
     n1 = len(wm.V)
     tones = [rng.uniform(0.30, 0.62) for _ in range(16)]
     gap = g.lin(g.mixs(WOOD_D, (0.15, 0.11, 0.08), 0.5))
@@ -157,6 +170,7 @@ def kad(mb, rng, pos, r=0.34, h=0.66):
         g.add_log(wm, (x, y, zz - 0.025), (x, y, zz + 0.025), rr, rng, segs=32, profile=((0.0, 1.0), (0.03, 1.0)),
                   wobble=0.0, lump=0.0, taper=0.0, sag=0.0, col_side=hoop, col_end=hoop, col_heart=hoop,
                   col_ring=hoop, cap_rings=0, dome=0.0)
+        _vol(info, poly_area(rr, 32) * 0.05)
     # зерно — горка внутри, чуть выше края (цвет вершин с крапом: зёрна темнее и светлее)
     rt = r * (1 + 0.10 * (0.5 - 1.0)) * 0.93
     n0 = len(mb.V)
@@ -168,10 +182,10 @@ def kad(mb, rng, pos, r=0.34, h=0.66):
         mb.C[i] = tuple(c * f for c in mb.C[i])
 
 
-def polennitsa(mb, rng, start, along, length=2.4, height=1.3, depth=0.5, r=(0.055, 0.085)):
+def polennitsa(mb, rng, start, along, length=2.4, height=1.3, depth=0.5, r=(0.055, 0.085), info=None):
     """Поленница вдоль стены: поленья depth м торцами наружу (кольца на торцах — лист дерева), рядами вплотную.
     start — угол у стены (x, y), along — направление вдоль стены (x, y); поленья лежат поперёк, от стены наружу —
-    по правую руку от along. Возвращает число поленьев."""
+    по правую руку от along. info — словарь постройки: туда ляжет оценка объёма поленьев. Возвращает число поленьев."""
     wm = wood_of(mb)
     a = Vector((along[0], along[1], 0.0)).normalized()
     out = Vector((a.y, -a.x, 0.0))                   # наружу от стены — вправо от направления вдоль
@@ -189,6 +203,7 @@ def polennitsa(mb, rng, start, along, length=2.4, height=1.3, depth=0.5, r=(0.05
             g.add_log(wm, p0, p1, rr, rng, segs=7, profile=((0.0, 0.9), (0.02, 1.0)), wobble=0.004, lump=0.06,
                       taper=0.0, sag=0.0, col_side=g.mixs(WOOD_L, WOOD_D, tint), col_end=END,
                       col_heart=g.mixs(WOOD_D, END, 0.45), col_ring=g.mixs(WOOD_D, END, 0.35), cap_rings=0, dome=0.01)
+            _vol(info, poly_area(rr, 7) * (depth - 0.02))
             s += 2 * rr * rng.uniform(0.98, 1.06)
             rmax = max(rmax, rr)
             n += 1
