@@ -26,6 +26,9 @@ public sealed class Launch
     /// <summary>--smoke puffs|fog|both|none: дым комками (по умолчанию), объёмным туманом Godot, тем и другим или без дыма.</summary>
     public string SmokeMode { get; private set; } = "puffs";
 
+    /// <summary>--lupa-open: первая изба открыта лупой (снимок и замер «изба открыта»).</summary>
+    public bool LupaOpen { get; private set; }
+
     /// <summary>--hour: местное солнечное время, часы.</summary>
     public float Hour { get; private set; } = 16f;
 
@@ -118,6 +121,7 @@ public sealed class Launch
         ["--panel"] = (l, _) => l.Panel = true,
         ["--village"] = (l, next) => l.Village = Int(next()),
         ["--still"] = (l, _) => l.Still = true,
+        ["--lupa-open"] = (l, _) => l.LupaOpen = true,
         ["--aa"] = (l, next) => l.Aa = OneOf(next(), RenderModes.All.Select(m => m.Key), "сглаживание"),
         ["--bench"] = (l, next) => l.BenchSeconds = Float(next()),
         ["--bench-name"] = (l, next) => l.BenchName = next(),

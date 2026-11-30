@@ -90,18 +90,7 @@ public partial class Main : Node3D
             Cascades = launch.Shadows,
         };
         AddChild(clock);
-        wind = SceneParts.AddWind(this, launch);
-        smoke = SceneParts.AddSmoke(this, launch, scene, wind, clock, rig);
-        RenderModes.Apply(GetViewport(), launch.Aa);
-        AddChild(new ViewPanel
-        {
-            Name = "ViewPanel",
-            AaMode = launch.Aa,
-            Clock = clock,
-            Wind = wind,
-            World = scene.Look.GetChildren().OfType<WorldEnvironment>().First(),
-            StartOpen = launch.Panel,
-        });
+        (wind, smoke) = SceneParts.AddLife(this, launch, scene, clock, rig);
         AddMode(scene, rig, clock);
         if (launch.CheckFrames > 0 && !SceneParts.CheckScene(scene))
             GetTree().Quit(1);

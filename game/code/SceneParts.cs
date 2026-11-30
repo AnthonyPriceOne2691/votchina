@@ -68,6 +68,37 @@ public static class SceneParts
         return puffs;
     }
 
+    /// <summary>Живое в сцене: ветер, дым, лупа, сглаживание и панель вида — одним вызовом из Main (связность Build).</summary>
+    internal static (Wind Wind, Smoke? Smoke) AddLife(Node3D parent, Launch launch, Scenery scene, SunClock clock, CameraRig rig)
+    {
+        var wind = AddWind(parent, launch);
+        var smoke = AddSmoke(parent, launch, scene, wind, clock, rig);
+        AddLupa(parent, launch, scene, clock);
+        RenderModes.Apply(parent.GetViewport(), launch.Aa);
+        parent.AddChild(new ViewPanel
+        {
+            Name = "ViewPanel",
+            AaMode = launch.Aa,
+            Clock = clock,
+            Wind = wind,
+            World = scene.Look.GetChildren().OfType<WorldEnvironment>().First(),
+            StartOpen = launch.Panel,
+        });
+        return (wind, smoke);
+    }
+
+    /// <summary>Лупа: кнопка и клавиша L; у каждой постройки с моделью — свой вырез; --lupa-open — первая изба открыта.</summary>
+    internal static Lupa AddLupa(Node parent, Launch launch, Scenery scene, SunClock clock)
+    {
+        var lupa = new Lupa { Name = "Lupa", Clock = clock };
+        foreach (var cut in scene.Placed.Select(p => p.Lupa).OfType<LupaCut>())
+            lupa.Add(cut);
+        if (launch.LupaOpen)
+            lupa.Pinned = scene.Placed.FirstOrDefault(p => p.Type == "house" && p.Lupa is not null)?.Lupa;
+        parent.AddChild(lupa);
+        return lupa;
+    }
+
     /// <summary>Самопроверка «окно = ядро» на картах зёрен 1…N: земля, старт и стройки под углами — во временном узле.</summary>
     public static int Sweep(Node parent, Launch launch)
     {

@@ -5,7 +5,7 @@ using Party = Votchina.Core.Sim.Game;
 namespace Votchina.Game;
 
 /// <summary>Постройка старта на сцене: тип из buildings.json, середина на земле, модель (пусто — модели нет), источники дыма.</summary>
-public sealed record Placed(string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke, Node3D? Node);
+public sealed record Placed(string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke, Node3D? Node, LupaCut? Lupa);
 
 /// <summary>
 /// Постройки старта из ядра — моделями техарта (механика 14.5). Начало модели — середина участка, она же середина постройки
@@ -56,6 +56,7 @@ public static class StartBuildings
             string model = Pick(b.Type, used);
             var smoke = new List<SmokeSource>();
             Node3D? node = null;
+            LupaCut? lupa = null;
             if (model.Length > 0)
             {
                 node = GD.Load<PackedScene>(model).Instantiate<Node3D>();
@@ -68,9 +69,14 @@ public static class StartBuildings
                 float stakes = stages?["stakes_until"] is { } su ? (float)su.GetValue<double>() : float.NaN;
                 int meshes = float.IsNaN(stakes) ? 0 : SetInstance(node, "stakes_until", stakes);
                 smoke.AddRange(SmokeOf(stages, node.Transform));
+                lupa = new LupaCut { Name = "lupa" };
+                node.AddChild(lupa);
+                string interior = model.Replace("/bld_", "/int_", StringComparison.Ordinal);
+                lupa.Setup(node, stages, Json(model.Replace(".glb", ".json", StringComparison.Ordinal)),
+                    ResourceLoader.Exists(interior) ? interior : "", Json(interior.Replace(".glb", ".json", StringComparison.Ordinal)));
                 GD.Print($"постройка {b.Type} {b.Id}: колышки до куска {stakes} (сеток {meshes}), точек дыма {smoke.Count}");
             }
-            placed.Add(new Placed(b.Type, at, model, smoke, node));
+            placed.Add(new Placed(b.Type, at, model, smoke, node, lupa));
         }
         return placed;
     }
@@ -79,11 +85,11 @@ public static class StartBuildings
     public static IEnumerable<SmokeSource> SmokeOfModel(string model, Transform3D t) => SmokeOf(Stages(model), t);
 
     /// <summary>Json стадий модели (bld_X.glb → bld_X_stages.json); нет — null.</summary>
-    static JsonNode? Stages(string model)
-    {
-        string path = model.Replace(".glb", "_stages.json", StringComparison.Ordinal);
-        return Godot.FileAccess.FileExists(path) ? JsonNode.Parse(Godot.FileAccess.GetFileAsString(path)) : null;
-    }
+    static JsonNode? Stages(string model) => Json(model.Replace(".glb", "_stages.json", StringComparison.Ordinal));
+
+    /// <summary>Json по пути res://; нет файла — null.</summary>
+    static JsonNode? Json(string path) =>
+        Godot.FileAccess.FileExists(path) ? JsonNode.Parse(Godot.FileAccess.GetFileAsString(path)) : null;
 
     /// <summary>Параметр экземпляра — только сеткам, чей шейдер его объявил (шейдер стройки техарта); ответ — скольким.</summary>
     static int SetInstance(Node node, string name, float value)
@@ -99,7 +105,8 @@ public static class StartBuildings
         return set;
     }
 
-    static bool Declares(GeometryInstance3D g, string name)
+    /// <summary>Шейдер сетки объявил параметр экземпляра name — ставить его можно.</summary>
+    public static bool Declares(GeometryInstance3D g, string name)
     {
         var materials = new List<Material?> { g.MaterialOverride };
         if (g is MeshInstance3D { Mesh: { } mesh })
