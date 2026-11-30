@@ -18,16 +18,31 @@ gate="$gitdir/stand-gate"
 # Замок: два коммита из одной рабочей копии разом папку гейта не делят. Это flock через lockf: замок держит процесс
 # lockf, его дети замок не наследуют (серверы сборки dotnet живут дольше гейта), а снимает его система, как только
 # держатель умер, даже от kill -9. Чужой замок никто не ломает, поэтому и гонки снятия нет. Файл замка остаётся.
-# Хук перезапускает себя под замком; STAND_GATE_LOCK — что этот запуск уже под ним (у вложенных копий путь свой).
+# Хук перезапускает себя под замком: STAND_GATE_LOCK — что этот запуск уже под ним (у вложенных копий путь свой),
+# STAND_GATE_HOLDER — pid держателя (после exec у lockf тот же pid). Без держателя или без файла замка гейт стоит: held.
+# Застрявший гейт снимать убийством самого bash …pre-commit или всей группы коммита (Ctrl-C), а не lockf и не .flock.
+# Программы — по полным путям: в PATH раньше /usr/bin стоят ~/.local/bin и /opt/homebrew/bin.
 lock="$gate.flock"
+LOCKF=/usr/bin/lockf
 if [ "${STAND_GATE_LOCK:-}" != "$lock" ]; then
-  command -v lockf >/dev/null || { echo "гейт: нет lockf (/usr/bin/lockf из macOS) — замок не взять" >&2; exit 1; }
+  [ -x "$LOCKF" ] || { echo "гейт: нет $LOCKF (он из macOS) — замок не взять" >&2; exit 1; }
   self="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")" || exit 1
-  lockf -k -s -t 0 "$lock" true
-  [ $? != 75 ] || echo "гейт занят другим коммитом — жду…" >&2
-  export STAND_GATE_LOCK="$lock"
-  exec lockf -k "$lock" bash "$self" "$@"
+  "$LOCKF" -k -s -t 0 "$lock" true
+  if [ $? = 75 ]; then
+    holder=$(/usr/sbin/lsof -t -- "$lock" 2>/dev/null | tr '\n' ' ')
+    holder=${holder% }
+    echo "гейт занят другим коммитом (держит pid ${holder:-?}) — жду…" >&2
+  fi
+  export STAND_GATE_LOCK="$lock" STAND_GATE_HOLDER=$$
+  exec "$LOCKF" -k "$lock" "$BASH" "$self" "$@"
 fi
+
+# Замок ещё наш: держатель (наш родитель lockf) жив и держит нынешний файл замка — его не убили, а .flock не удаляли
+# и не подменяли. Иначе второй коммит уже может быть в той же папке гейта — тогда ничего в ней не трогаем.
+held() { /usr/sbin/lsof -a -p "${STAND_GATE_HOLDER:-}" -- "$lock" >/dev/null 2>&1; }
+guard() {
+  held || { echo "гейт: замок потерян (убит lockf или удалён $(basename "$lock")) — стоп, папку гейта не трогаю" >&2; exit 1; }
+}
 
 # Репозиторий публичный: личные пути (папка пользователя, временные папки сессий) в коммит не идут.
 bad=""
@@ -71,24 +86,29 @@ for l in "$gate/.stand.lock" "$gate/game/.godot/run.lock"; do
   while o=$(cat "$l/pid" 2>/dev/null) && [ -n "$o" ] && kill -0 "$o" 2>/dev/null; do
     [ -n "${orphan:-}" ] || echo "гейт: в папке гейта ещё идёт прошлый прогон (pid $o) — жду…" >&2
     orphan=1
-    sleep 1
+    sleep 0.2
   done
 done
 
 # Папка гейта на снимке (checkout --detach: ветку не двигает никогда). Нет её, сломана, чужая — собирается заново.
+guard
 if ! { gate_ok && clean_env git -C "$gate" checkout -q --detach -f "$snap"; }; then
   echo "гейт: папка гейта $(basename "$gate") собирается заново — дольше обычного" >&2
+  guard
   rm -rf "$gate"
   clean_env git worktree add -q -f --detach "$gate" "$snap" && gate_ok || { echo "гейт: папку гейта не подготовить" >&2; exit 1; }
 fi
+guard
 clean_env git -C "$gate" clean -fdq || exit 1 # лишнее неигнорируемое; artifacts/ и .godot/ — кэш сборки, остаются
 
 cd "$gate" || exit 1
+guard
 clean_env ./stand.sh check || exit 1
 # Сборка C# окна — без импорта и кадров: их гоняет game/godot.sh check у программиста клиента.
 if [ -n "$game" ] && [ -x game/godot.sh ]; then
   if [ -d /Applications/Godot_mono.app ]; then
     echo "гейт: правка в game/ — сборка C# окна" >&2
+    guard
     clean_env game/godot.sh build || exit 1
   else
     echo "гейт: правка в game/, а Godot не стоит — сборку окна пропускаю" >&2

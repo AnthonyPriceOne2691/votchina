@@ -7,9 +7,14 @@ namespace Votchina.Tests;
 /// Подсадка — пробный репозиторий во временной папке (с пробелом и кириллицей в пути) со своим stand.sh: тот зелёный,
 /// только если a.txt — «ok» и есть need.txt. Настоящий стенд тут не гоняется, поэтому тест быстрый и не зовёт сам себя.
 /// </summary>
-public static class GateTests
+public static partial class GateTests
 {
-    const string FakeStand = "#!/bin/sh\ngrep -qx ok a.txt || { echo 'a.txt не ok' >&2; exit 1; }\ntest -f need.txt || { echo 'нет need.txt' >&2; exit 1; }\n";
+    // Стенд-подделка сам проверяет, что идёт под замком гейта (проверка 30.11: тест не ловил гейт без замка — сообщение
+    // «гейт занят» печатает проба до ожидания), и оставляет метку «стенд был» рядом с папкой гейта.
+    const string FakeStand = "#!/bin/sh\n" +
+        "/usr/bin/lockf -k -s -t 0 ../stand-gate.flock true; [ $? = 75 ] || { echo 'стенд не под замком гейта' >&2; exit 1; }\n" +
+        "touch ../stand-ran\n" +
+        "grep -qx ok a.txt || { echo 'a.txt не ok' >&2; exit 1; }\ntest -f need.txt || { echo 'нет need.txt' >&2; exit 1; }\n";
 
     static string Hooks => Path.Combine(Repo.Root, "tools", "git-hooks");
 
@@ -79,9 +84,13 @@ public static class GateTests
             string flock = gate + ".flock";
             using (var dead = Hold(dir, flock, 5))
             {
-                dead.Kill();
-                dead.WaitForExit();
-                Assert.Equal(0, Run(dir, null, "lockf", "-k", "-s", "-t", "0", flock, "true").Code, "держатель убит — замок свободен сразу");
+                try
+                {
+                    dead.Kill();
+                    dead.WaitForExit();
+                    Assert.Equal(0, Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", flock, "true").Code, "держатель убит — замок свободен сразу");
+                }
+                finally { dead.Kill(entireProcessTree: true); }
             }
             Write(dir, "e.txt", "e\n");
             Git(dir, "add", "e.txt");
@@ -89,6 +98,7 @@ public static class GateTests
 
             // Живой держатель: гейт ждёт и говорит об этом, чужой замок не ломает; держателя не стало — коммит прошёл.
             using (var live = Hold(dir, flock, 60))
+            try
             {
                 Write(dir, "f.txt", "f\n");
                 Git(dir, "add", "f.txt");
@@ -104,12 +114,13 @@ public static class GateTests
                 commit.BeginErrorReadLine();
                 var output = commit.StandardOutput.ReadToEndAsync();
                 Assert.True(waits.Task.Wait(15_000), "живой замок — гейт ждёт и говорит об этом: " + err);
-                Thread.Sleep(200);
+                Assert.Contains($"держит pid {live.Id}", err.ToString(), "в сообщении — кто держит замок");
                 Assert.False(commit.HasExited, "пока держатель жив, коммит ждёт, а не ломает замок");
                 live.Kill(entireProcessTree: true);
                 Assert.True(commit.WaitForExit(60_000), "держателя не стало — коммит дошёл");
                 Assert.Equal(0, commit.ExitCode, "коммит прошёл: " + err + output.Result);
             }
+            finally { live.Kill(entireProcessTree: true); }
             Assert.True(File.Exists(flock), "файл замка остаётся: без -k lockf его удаляет, и двое оказываются под замком разных файлов");
 
             Assert.Equal("bad\n", File.ReadAllText(Path.Combine(dir, "a.txt")), "правка в рабочей папке цела");
@@ -226,9 +237,9 @@ public static class GateTests
     /// <summary>Чужой держатель замка гейта: lockf на файле замка и sleep под ним; возвращается, когда замок взят.</summary>
     static Process Hold(string dir, string flock, int seconds)
     {
-        var p = Process.Start(Psi(dir, null, "lockf", "-k", flock, "sleep", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)))!;
+        var p = Process.Start(Psi(dir, null, "/usr/bin/lockf", "-k", flock, "sleep", seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)))!;
         var sw = Stopwatch.StartNew();
-        while (Run(dir, null, "lockf", "-k", "-s", "-t", "0", flock, "true").Code != 75)
+        while (Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", flock, "true").Code != 75)
         {
             Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2) && !p.HasExited, "держатель не взял замок за 2 с");
             Thread.Sleep(20);
