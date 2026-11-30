@@ -85,19 +85,26 @@ public sealed partial class Game
         Enqueue(r, W.Map.Index(b.Entry.X, b.Entry.Y), free, free ? 0 : b.Id);
 
     /// <summary>
-    /// Запрос в очередь. У жителя в очереди не больше одного запроса: новый встаёт на место прежнего (очередь не растёт
-    /// без предела, житель не теряет своё место).
+    /// Запрос в очередь. У жителя в очереди не больше одного запроса: новый встаёт на место прежнего с его номером —
+    /// очередь не растёт без предела, житель не теряет своё место, номера в очереди идут по возрастанию (сохранение их так
+    /// и проверяет; новый номер на старом месте ломал загрузку — проверка core/tracks 30.11). Поиск места — циклом: перезапрос
+    /// в тике ничего не выделяет.
     /// </summary>
     void Enqueue(Resident r, int to, bool free, int building)
     {
         r.Target = to;
         r.Free = free;
         r.TargetBuilding = building;
+        var queue = W.PathRequests;
+        for (int i = 0; i < queue.Count; i++)
+            if (queue[i].Resident == r.Id)
+            {
+                r.PathSeq = queue[i].Seq;
+                queue[i] = new PathRequest(r.PathSeq, r.Id, to, free, building);
+                return;
+            }
         r.PathSeq = W.NextSeq++;
-        var q = new PathRequest(r.PathSeq, r.Id, to, free, building);
-        int at = W.PathRequests.FindIndex(x => x.Resident == r.Id);
-        if (at >= 0) W.PathRequests[at] = q;
-        else W.PathRequests.Add(q);
+        queue.Add(new PathRequest(r.PathSeq, r.Id, to, free, building));
     }
 
     /// <summary>

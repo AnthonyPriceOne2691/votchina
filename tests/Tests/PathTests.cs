@@ -258,7 +258,13 @@ public static class PathTests
         Assert.True(g.Submit($"cheat walk {b.Id} 110 30").Ok, "второй через всю карту");
         Assert.True(g.Submit($"cheat walk {a.Id} 3 2").Ok, "первого передумали: в соседнюю клетку");
         Assert.Equal(2, g.W.PathRequests.Count, "у жителя в очереди один запрос: новый встал на место прежнего, очередь не растёт");
+        Assert.True(g.W.PathRequests[0].Seq < g.W.PathRequests[1].Seq, "номера в очереди по-прежнему по возрастанию: новый запрос — с номером прежнего");
+        // переслали ждущего — сохранение грузится и игра идёт так же (проверка core/tracks 30.11: падало «не по порядку»)
+        var loaded = Game.Load(T, g.Save());
+        Assert.Equal(g.Hash(), loaded.Hash(), "после загрузки — тот же хэш");
+        loaded.Tick();
         g.Tick();
+        Assert.Equal(g.Hash(), loaded.Hash(), "и тик спустя");
         Assert.Equal($"{2 * 128 + 3}", string.Join(" ", a.Path), "первый — первым и к новой цели: место в очереди за ним");
         Assert.True(b.Path.Count > 0, "дальний путь первого не считали — бюджет хватил и второму");
         Assert.Equal(0, g.W.PathRequests.Count, "очередь пуста");
@@ -302,6 +308,26 @@ public static class PathTests
         long bytes = Allocated(() => g.Advance(500));
         Assert.True(r.Path.Count > 0, "ещё идёт");
         Assert.Equal(0L, bytes, "шаг по пути ничего не выделяет");
+    }
+
+    [Test("разведка 03: ноль выделений в тике")]
+    public static void Sending_again_while_waiting_allocates_nothing()
+    {
+        // перезапрос в тике — команда игрока или путь перегородили (StepWalkers зовёт SendTo); прежде лямбда поиска места — 88 Б
+        var g = New(Meadow(64));
+        var (a, b) = (g.W.Residents[0], g.W.Residents[1]);
+        // Send — внутренний: зовём тем же делегатом, что и тик, без разбора команды (он выделяет сам по себе)
+        var send = typeof(Game).GetMethod("Send", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .CreateDelegate<Action<Resident, int, bool>>(g);
+        send(b, g.W.Map.Index(50, 50), false);
+        send(a, g.W.Map.Index(40, 40), false);
+        send(a, g.W.Map.Index(41, 40), false); // прогрев
+        long bytes = Allocated(() =>
+        {
+            for (int i = 0; i < 100; i++) send(a, g.W.Map.Index(30 + i % 20, 40), false);
+        });
+        Assert.Equal(2, g.W.PathRequests.Count, "у каждого по запросу");
+        Assert.Equal(0L, bytes, "перезапрос ждущего ничего не выделяет");
     }
 
     // ---------- поле к входу постройки ----------
