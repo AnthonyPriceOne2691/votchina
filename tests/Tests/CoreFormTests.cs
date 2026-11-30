@@ -61,6 +61,11 @@ public static class CoreFormTests
         Assert.Contains("Frozen", Only(typeof(Planted.UsesFrozen)), "FrozenSet");
         Assert.Contains("GetHashCode", Only(typeof(Planted.HashInLocalFunction)), "GetHashCode в локальной функции");
         Assert.Contains("Environment", Only(typeof(Planted.ThreadIdInLambda)), "номер потока в лямбде");
+        Assert.Contains("Environment", Only(typeof(Planted.ThreadIdInIterator)), "номер потока в теле итератора — это наш код");
+        Assert.Contains("Hashtable", Only(typeof(Planted.UsesHashtable)), "Hashtable — порядок от хэша процесса");
+        Assert.Contains("StringDictionary", Only(typeof(Planted.UsesStringMap)), "StringDictionary");
+        Assert.Contains("HybridDictionary", Only(typeof(Planted.UsesHybridMap)), "HybridDictionary");
+        Assert.Contains("Shuffle", Only(typeof(Planted.UsesShuffle)), "Enumerable.Shuffle — Random.Shared");
     }
 
     [Test("разведка 03, приложение В")]
@@ -70,6 +75,9 @@ public static class CoreFormTests
         Assert.Equal(0, CodeScan.Scan([typeof(Planted.RecordStructPair)]).Count, "и у записи-структуры");
         Assert.Equal(0, CodeScan.Scan([typeof(Planted.Iterator)]).Count, "номер потока в машине итератора — можно: " + string.Join("; ", CodeScan.Scan([typeof(Planted.Iterator)])));
         Assert.Equal(0, CodeScan.Scan([typeof(Planted.OrderedCollections)]).Count, "ImmutableArray, HashSet и Dictionary — можно");
+        // у безымянного типа Equals и GetHashCode тоже от компилятора, но он не запись: хэш его строки — от процесса
+        string anon = string.Join("; ", CodeScan.Scan([Planted.AnonymousPair.Make().GetType()]));
+        Assert.Contains("GetHashCode", anon, "безымянный тип — не запись, его хэш считается");
     }
 
     [Test("разведка 03, приложение В")]
@@ -127,6 +135,7 @@ public static class CodeScan
         "System.Environment.get_TickCount", "System.Environment.get_TickCount64",
         "System.String.GetHashCode", "System.Object.GetHashCode",
         "System.IO.Path.GetRandomFileName", "System.IO.Path.GetTempFileName", "System.IO.Path.GetTempPath",
+        "System.Linq.Enumerable.Shuffle",
     };
 
     public static int MethodsSeen(IEnumerable<Type> types) => WithNested(types).Sum(t => Methods(t).Count());
@@ -175,7 +184,7 @@ public static class CodeScan
         foreach (var local in body.LocalVariables)
             if (IsFloat(local.LocalType)) found.Add($"{where}: дробное — локальная {local.LocalType.Name}");
         byte[]? il = body.GetILAsByteArray();
-        if (il is not null) ScanIl(t, m, il, where, found, generated: IsRecordMember(t, m), machine: IsIterator(t));
+        if (il is not null) ScanIl(t, m, il, where, found, generated: IsRecordMember(t, m), machine: IsIteratorSetup(t, m));
     }
 
     /// <summary>Члены записи (record), что пишет компилятор: им можно звать GetHashCode полей. Локальным функциям и лямбдам — нельзя.</summary>
@@ -188,8 +197,13 @@ public static class CodeScan
         m.IsDefined(typeof(CompilerGeneratedAttribute), false) && RecordMembers.Contains(m.Name)
         && t.GetMethod("PrintMembers", All) is { } pm && pm.IsDefined(typeof(CompilerGeneratedAttribute), false);
 
-    /// <summary>Машина состояний итератора (yield): тип компилятора, который сам перечисляет. Замыкание лямбды — не она.</summary>
-    static bool IsIterator(Type t) => t.IsDefined(typeof(CompilerGeneratedAttribute), false) && typeof(IEnumerator).IsAssignableFrom(t);
+    /// <summary>
+    /// Машина состояний итератора (yield) — тип компилятора, который сам перечисляет (замыкание лямбды — не она), —
+    /// и только её конструктор и GetEnumerator: там компилятор спрашивает номер потока. В MoveNext — наш код, его проверяем.
+    /// </summary>
+    static bool IsIteratorSetup(Type t, MethodBase m) =>
+        t.IsDefined(typeof(CompilerGeneratedAttribute), false) && typeof(IEnumerator).IsAssignableFrom(t)
+        && (m is ConstructorInfo || m.Name.EndsWith("GetEnumerator", StringComparison.Ordinal));
 
     static void ScanIl(Type t, MethodBase m, byte[] il, string where, List<string> found, bool generated, bool machine)
     {
@@ -244,20 +258,24 @@ public static class CodeScan
         if (owner is null) return;
         string full = owner.IsGenericType ? owner.GetGenericTypeDefinition().FullName ?? "" : owner.FullName ?? "";
         string ns = owner.Namespace ?? "";
-        if (BannedTypes.Contains(full) || BannedByClass(ns, owner.Name, full)) found.Add($"{where}: запрещено — {full}");
+        if (BannedTypes.Contains(full) || BannedByClass(owner, ns, full)) found.Add($"{where}: запрещено — {full}");
         else if (member.Length > 0 && BannedMembers.Contains($"{full}.{member}")) found.Add($"{where}: запрещено — {full}.{member}");
     }
 
     /// <summary>
     /// Запреты классами, а не списком (проверка ядра 30.11: список пропустил 4 из 5): всё про потоки, всякий генератор
     /// «Random», переменные среды и часы процесса, диагностика (кроме атрибутов анализа). И коллекции, чей порядок обхода
-    /// идёт от хэша процесса: ImmutableHashSet, ImmutableDictionary, Frozen, Concurrent (вторая проверка 30.11).
-    /// HashSet и Dictionary можно: без хэша процесса в порядке — их порядок задают вставки.
+    /// идёт от хэша процесса: ImmutableHashSet, ImmutableDictionary, Frozen, Concurrent, старые без обобщений и «особые»
+    /// (Hashtable, StringDictionary, HybridDictionary; их интерфейсы можно — их реализует и машина итератора).
+    /// HashSet и Dictionary можно, но с правилом: их обходят по истории вставок и удалений, и живой словарь после удаления
+    /// и он же после загрузки дают разный порядок. Поэтому в состоянии мира словари и множества не обходят — только списки
+    /// или отсортированные ключи (сейчас в World их нет; кэши вне состояния — можно).
     /// </summary>
-    static bool BannedByClass(string ns, string name, string full) =>
+    static bool BannedByClass(Type owner, string ns, string full) =>
         ns == "System.Threading" || ns.StartsWith("System.Threading.", StringComparison.Ordinal)
-        || name.Contains("Random", StringComparison.Ordinal)
-        || (ns == "System" && name == "Environment")
+        || owner.Name.Contains("Random", StringComparison.Ordinal)
+        || (ns == "System.Collections" && !owner.IsInterface) || ns == "System.Collections.Specialized"
+        || (ns == "System" && owner.Name == "Environment")
         || ((ns == "System.Diagnostics" || ns.StartsWith("System.Diagnostics.", StringComparison.Ordinal)) && !ns.StartsWith("System.Diagnostics.CodeAnalysis", StringComparison.Ordinal))
         || ns is "System.Collections.Concurrent" or "System.Collections.Frozen"
         || full.StartsWith("System.Collections.Immutable.ImmutableHashSet", StringComparison.Ordinal)
@@ -331,6 +349,22 @@ public static class Planted
         }
     }
     public static class ThreadIdInLambda { public static Func<int> Make() => () => Environment.CurrentManagedThreadId; }
+    public static class ThreadIdInIterator
+    {
+        public static IEnumerable<int> Ids()
+        {
+            yield return Environment.CurrentManagedThreadId;
+        }
+    }
+    public static class UsesHashtable { public static int N() => new System.Collections.Hashtable { [1] = 2 }.Count; }
+    public static class UsesStringMap { public static int N() => new System.Collections.Specialized.StringDictionary { ["a"] = "b" }.Count; }
+    public static class UsesHybridMap { public static int N() => new System.Collections.Specialized.HybridDictionary { [1] = 2 }.Count; }
+    public static class UsesShuffle
+    {
+        static readonly int[] Items = [1, 2, 3];
+        public static int First() => Items.Shuffle().First();
+    }
+    public static class AnonymousPair { public static object Make() => new { A = 1, B = "b" }; }
     public sealed record RecordPair(int A, string B);
     public readonly record struct RecordStructPair(int A, long B);
     public static class Iterator

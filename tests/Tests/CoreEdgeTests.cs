@@ -202,4 +202,32 @@ public static class CoreEdgeTests
         Assert.Contains("у вод", string.Join(" ", r.Errors.Select(e => e.Text)));
         Assert.True(BalanceLoader.LoadDir(Repo.Balance).Ok, "настоящие таблицы грузятся: места только «у воды» и «у леса»");
     }
+
+    [Probe("сохранение: учёт часа")]
+    [Test("закон 1")]
+    public static void Kuna_row_and_yesterday_signs_are_checked_at_load()
+    {
+        var g = TestWorld.New();
+        g.Advance(g.Clock.DayTicks + 1); // сутки закрыты: стартовый запас — в учёте «за вчера»
+        var root = SaveOf(g);
+        root["stats"]!["settlements"]![0]!["hour_start"]!["kuna"] = 41;
+        Assert.Contains("kuna", LoadError(root, "казна на начало часа поправлена руками"), "строка кун — последняя, её тоже сверяют");
+        root = SaveOf(g);
+        var row = root["stats"]!["settlements"]![0]!["yesterday"]!.AsArray().First(x => (string?)x!["why"] == "Start")!;
+        row["amount"] = -1;
+        Assert.Contains("за вчера", LoadError(root, "стартовый запас за вчера с минусом"), "знак причины — и в учёте за вчера");
+    }
+
+    [Test("разведка 03: переполнение")]
+    public static void Script_and_cheat_limits_hold_exactly_at_the_edge()
+    {
+        var g = TestWorld.New();
+        long day = g.Clock.DayTicks;
+        Assert.Contains("не дальше 1000 суток", Assert.Throws<FormatException>(() => CommandScript.Run(g, $"@{g.W.Tick + 1000 * day + 1} cancel 1"), "@ на тик дальше 1000 суток").Message);
+        Assert.Throws<FormatException>(() => CommandScript.Run(g, "wait 1000d1"), "мусор после числа");
+        var r = CommandScript.Run(g, $"@{g.W.Tick + 1000 * day} cheat give log 1");
+        Assert.True(r.Lines[^1].Outcome is { Ok: true }, "ровно 1000 суток — можно");
+        Assert.True(g.Submit("cheat give log 1000000").Ok, "чит ровно 1 000 000 — можно");
+        Assert.Equal("too_much", g.Submit("cheat give log 1000000,001").Code, "на тысячную больше — нельзя");
+    }
 }

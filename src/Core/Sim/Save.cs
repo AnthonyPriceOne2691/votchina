@@ -79,6 +79,7 @@ internal static partial class SaveIO
         SaveFile file;
         try { file = JsonSerializer.Deserialize<SaveFile>(json, SaveOptions) ?? throw new SaveException("пустое сохранение"); }
         catch (JsonException e) { throw new SaveException($"сохранение испорчено: {BalanceLoader.Translate(e.Message)} (путь {e.Path})"); }
+        SaveNulls.Check(file);
         if (file.Head.Tables != b.Fingerprint && !otherTables)
             throw new SaveException($"сохранение сделано на других таблицах баланса ({file.Head.Tables}, сейчас {b.Fingerprint})");
         Game g;
