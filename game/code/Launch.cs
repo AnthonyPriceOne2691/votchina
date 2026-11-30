@@ -23,6 +23,9 @@ public sealed class Launch
     /// <summary>--wind ОТКУДА СИЛА: ветер до ветра ядра — откуда дует, градусы (0 — север, 90 — восток), сила 0–2.</summary>
     public (float From, float Force) WindSetting { get; private set; } = (270f, 1f);
 
+    /// <summary>--smoke puffs|fog|both|none: дым комками (по умолчанию), объёмным туманом Godot, тем и другим или без дыма.</summary>
+    public string SmokeMode { get; private set; } = "puffs";
+
     /// <summary>--hour: местное солнечное время, часы.</summary>
     public float Hour { get; private set; } = 16f;
 
@@ -34,6 +37,9 @@ public sealed class Launch
 
     /// <summary>--shadows: каскадов у солнца — 1, 2 или 4.</summary>
     public int Shadows { get; private set; } = 2;
+
+    /// <summary>--sweep N: самопроверка «окно = ядро» на картах зёрен 1…N подряд, без кадров; код 1 — хоть одна мимо.</summary>
+    public int Sweep { get; private set; }
 
     /// <summary>--check N: прогнать N кадров без окна и выйти.</summary>
     public int CheckFrames { get; private set; }
@@ -50,7 +56,9 @@ public sealed class Launch
     /// <summary>
     /// --fault pan|zoom|dishonest: подсадка. pan, zoom — сломать одно правило ввода, самопроверка обязана поймать;
     /// dishonest — первое зерно будто без честной карты, окно обязано сказать об этом и взять другое;
-    /// wind — ветер не доходит до шейдеров, проверка в окне обязана поймать.
+    /// wind — ветер не доходит до шейдеров, проверка в окне обязана поймать; angle, transpose, height, from — порча
+    /// постройки (знак угла, Cx и Cy местами), земли (+0,3 м), сплайна (bspline, unclamped), шва (seam), «откуда дует»
+    /// и дыма против ветра (upwind): самопроверка «окно = ядро» обязана поймать.
     /// </summary>
     public string? Fault { get; private set; }
 
@@ -85,7 +93,7 @@ public sealed class Launch
     public string? CompareB { get; private set; }
 
     static readonly string[] Views = ["mid", "izba", "far", "close"];
-    static readonly string[] Faults = ["pan", "zoom", "dishonest", "wind"];
+    static readonly string[] Faults = ["pan", "zoom", "dishonest", "wind", "angle", "transpose", "height", "from", "bspline", "unclamped", "seam", "upwind"];
 
     /// <summary>Ключи со значением и без: таблица, а не ветвление, — разбор не растёт с каждым ключом.</summary>
     static readonly Dictionary<string, Action<Launch, Func<string>>> Keys = new(StringComparer.Ordinal)
@@ -99,8 +107,10 @@ public sealed class Launch
         ["--map"] = (l, next) => l.MapCells = Int(next()),
         ["--at"] = (l, next) => l.At = (Float(next()), Float(next())),
         ["--wind"] = (l, next) => l.WindSetting = (Float(next()), Float(next())),
+        ["--smoke"] = (l, next) => l.SmokeMode = OneOf(next(), ["puffs", "fog", "both", "none"], "дым"),
         ["--shadows"] = (l, next) => l.Shadows = int.Parse(OneOf(next(), ["1", "2", "4"], "каскадов у солнца"), CultureInfo.InvariantCulture),
         ["--check"] = (l, next) => l.CheckFrames = Int(next()),
+        ["--sweep"] = (l, next) => l.Sweep = Int(next()),
         ["--frames"] = (l, next) => l.MaxFrames = Int(next()),
         ["--journal"] = (l, _) => l.Journal = true,
         ["--selftest"] = (l, _) => l.SelfTest = true,
@@ -131,7 +141,14 @@ public sealed class Launch
             }
             if (!Keys.TryGetValue(a, out var apply))
                 throw new ArgumentException($"ключ {a} неизвестен (game/godot.sh без ключей — подсказка)");
-            apply(l, () => i + 1 < args.Count ? args[++i] : throw new ArgumentException($"после {a} нужно значение"));
+            try
+            {
+                apply(l, () => i + 1 < args.Count ? args[++i] : throw new ArgumentException($"после {a} нужно значение"));
+            }
+            catch (ArgumentException e) when (!e.Message.StartsWith(a, StringComparison.Ordinal))
+            {
+                throw new ArgumentException($"{a}: {e.Message}", e);
+            }
         }
         return l;
     }

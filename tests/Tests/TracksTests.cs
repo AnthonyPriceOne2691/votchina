@@ -8,7 +8,8 @@ namespace Votchina.Tests;
 
 /// <summary>
 /// Тропы протаптываются сами (механика 13.10). Числа — из механики (прикидка): раздела tracks в таблицах ещё нет —
-/// его завело ядро, числа внесёт геймдизайнер, поэтому таблицы здесь с патчем.
+/// его завело ядро, числа внесёт геймдизайнер, поэтому таблицы здесь с патчем. Двери в них посередине: клетки входов
+/// в тестах посчитаны без сдвига двери (14.5) — тесты держат тропы, а не числа двери.
 /// </summary>
 public static class TracksTests
 {
@@ -27,6 +28,12 @@ public static class TracksTests
                 time["walk"]!["path_mult"] = P("по тропе", 1.2, "×");
                 time["walk"]!["offnet_cost"] = P("шаг вне сети троп при выборе пути", 4, "×");
                 return time.ToJsonString();
+            }
+            if (n == "buildings")
+            {
+                var bs = JsonNode.Parse(text)!;
+                foreach (var b in bs["buildings"]!.AsArray()) b!.AsObject().Remove("door_offset");
+                return bs.ToJsonString();
             }
             if (n != "map") return text;
             var root = JsonNode.Parse(text)!;

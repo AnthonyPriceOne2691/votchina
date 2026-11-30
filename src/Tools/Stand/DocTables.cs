@@ -42,7 +42,7 @@ public static class DocTables
         // id — внутреннее имя, в таблице — name; ref — ссылка на сам документ
         // дерево — в таблицу построек следом (UnlockedBy, Line; согласие программиста стенда 30.11)
         [typeof(Building)] = (["Name", "Size", "Cost", "Kuna", "BuildHours", "Workers", "Recipes", "Effects", "Upkeep", "Field", "Place", "Places",
-            "Storage", "Herd", "Radius", "NeedHouses", "UpgradeOf", "Stage", "St", "Note"], ["Id", "Ref", "UnlockedBy", "Line"]),
+            "Storage", "Herd", "Radius", "NeedHouses", "UpgradeOf", "Stage", "St", "Note"], ["Id", "Ref", "UnlockedBy", "Line", "DoorOffset"]),
         [typeof(Recipe)] = (["In", "Out", "Kuna", "Hours", "Per", "Season", "Rotate", "When", "Stage", "Note"], ["Id"]),
         [typeof(Worker)] = (["Role", "N", "Max"], []),
         [typeof(TradeLevel)] = (["Building", "VisitDays", "Toll", "Sells", "Stage", "St", "Note"], ["Ref"]),
@@ -239,7 +239,10 @@ public static class DocTables
         foreach (var l in b.Trade.Levels)
         {
             var at = b.Building(l.Building);
-            string sells = (before.Length > 0 ? "ещё " : "") + GoodNames(b, l.Sells.Except(before, StringComparer.Ordinal).ToArray());
+            // товар позже ступени гости везут со своего этапа (механика 15.1): «оружие (с этапа 6)»
+            string levelStage = l.Stage ?? at?.Stage ?? "4";
+            string sells = (before.Length > 0 ? "ещё " : "") + Join(l.Sells.Except(before, StringComparer.Ordinal)
+                .Select(id => (b.Good(id)?.Name ?? id) + (b.Good(id)?.Stage is { } gs && Stages.Index(gs) > Stages.Index(levelStage) ? $" (с этапа {gs})" : "")));
             string can = Join(new[] { at?.NeedHouses is { } n ? "от " + Houses(n) : null, l.Stage is { } ls && ls != at?.Stage ? "с этапа " + ls : null }.OfType<string>());
             rows.Add(Row([Cap(at?.Name ?? l.Building), can, Marked(Visits(l.VisitDays), l.VisitDays.St, l.St), sells,
                 Marked(l.Toll.V is { } t ? Kuna(t) : Open, l.Toll.St, l.St), l.St.Ru(), l.Note ?? ""]));

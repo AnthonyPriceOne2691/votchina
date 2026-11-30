@@ -1,0 +1,18 @@
+[gd_resource type="ShaderMaterial" load_steps=5 format=3]
+
+[ext_resource type="Shader" path="res://art/shaders/wood_build_lupa.gdshader" id="1_shader"]
+[ext_resource type="Texture2D" path="res://art/models/tex/wood_g050_col.png" id="2_col"]
+[ext_resource type="Texture2D" path="res://art/models/tex/wood_g050_nrm.png" id="3_nrm"]
+[ext_resource type="Texture2D" path="res://art/models/tex/wood_flow.png" id="4_flow"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/albedo_tex = ExtResource("2_col")
+shader_parameter/normal_tex = ExtResource("3_nrm")
+shader_parameter/flow_tex = ExtResource("4_flow")
+shader_parameter/roughness_val = 0.85
+shader_parameter/specular_val = 0.27
+shader_parameter/normal_depth = 1.0
+shader_parameter/anisotropy_val = -0.5
+shader_parameter/drop_m = 0.6

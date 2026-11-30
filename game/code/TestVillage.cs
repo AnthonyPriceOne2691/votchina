@@ -15,12 +15,15 @@ public static class TestVillage
         "res://art/models/bld_izba_s1.glb", "res://art/models/bld_izba_s2.glb", "res://art/models/bld_izba_s3.glb",
     ];
 
-    public static int Build(Node3D parent, Vector3 center, int count, Func<float, float, float> heightAt, Func<float, float, bool> free)
+    public static int Build(
+        Node3D parent, Vector3 center, int count, Func<float, float, float> heightAt, Func<float, float, bool> free, List<SmokeSource> smoke)
     {
         ArgumentNullException.ThrowIfNull(parent);
         ArgumentNullException.ThrowIfNull(heightAt);
         ArgumentNullException.ThrowIfNull(free);
-        var scenes = Models.Where(m => ResourceLoader.Exists(m)).Select(m => GD.Load<PackedScene>(m)).ToList();
+        ArgumentNullException.ThrowIfNull(smoke);
+        var models = Models.Where(m => ResourceLoader.Exists(m)).ToList();
+        var scenes = models.Select(m => GD.Load<PackedScene>(m)).ToList();
         if (scenes.Count == 0 || count <= 0)
             return 0;
         int side = (int)Math.Ceiling(Math.Sqrt(count + 1)) + 8;
@@ -36,11 +39,13 @@ public static class TestVillage
         for (int placed = 0; placed < chosen.Count; placed++)
         {
             var (k, x, z) = chosen[placed];
-            var izba = scenes[(k * 7 + 3) % scenes.Count].Instantiate<Node3D>();
+            int pick = (k * 7 + 3) % scenes.Count;
+            var izba = scenes[pick].Instantiate<Node3D>();
             izba.Name = $"test_izba_{placed}";
             izba.Position = new Vector3(x, heightAt(x, z), z);
             izba.RotationDegrees = new Vector3(0f, (k * 5 % 4) * 90f, 0f);
             parent.AddChild(izba);
+            smoke.AddRange(StartBuildings.SmokeOfModel(models[pick], izba.Transform));   // дым и у изб замера — худший случай
         }
         return chosen.Count;
     }

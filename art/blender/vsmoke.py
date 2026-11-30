@@ -56,12 +56,31 @@ WIND_KEY = "wind_ms"
 # ---------------------------------------------------------------- ось струи (прикидка, правит проба)
 W0 = 1.5            # м/с: скорость всплытия у выхода при rise = 1
 TAU_W = 0.8         # с: всплытие слабеет как (1 + t/TAU_W)^(-1/3)
-U1 = 1.0            # м/с: ветер u ослабляет всплытие в (1 + u/U1)^(1/3) раз
+U1 = 0.6            # м/с: ветер u (у проёма) ослабляет всплытие в (1 + u/U1)^(1/3) раз; честно для одного окна 0,3,
+                    # 1 — запас на читаемость (разведка 30.11); 0,6 — середина: в сильный ветер дым стелется
 LF = 12.0           # м: пройдя столько по ветру, дым перестаёт всплывать
 TAU_H = 0.45        # с: за столько дым набирает скорость ветра
 SIG0 = 0.12         # м: толщина струи у выхода (сигма)
 GROW = (0.10, 0.07, 0.04)   # рост сигмы: на метр всплытия, на метр пути по ветру, за секунду
 D0 = 14.0           # 1/м: плотность на оси у выхода (физика струи; вид берёт TAU0)
+# Ветер у дыма (30.11; слово владельца «дым сильно в сторону уходит»; разведка docs/research/2026-11-30-дым-курной-избы.md).
+# Ветер сцены (set_wind, окно игры: Wind.Speed) — как у метеостанции: 10 м в открытом поле. У окна избы в деревне среди
+# леса он вчетверо слабее: u(z) = Speed · SHELTER · (max(z, 1)/10)^α, α = 0,35 днём и 0,6 утром, вечером и зимой
+# (тихий, устойчивый воздух). У окна (2 м) это 0,26 Speed днём и 0,17 утром, на 6 м — 0,38 и 0,33: у стены дым идёт
+# почти столбом, выше крыш гнётся. Как видит глаз: столб — до 0,5 м/с у окна (наклон до 20°), гнётся — 0,5–1,5,
+# стелется — от 2–3 м/с.
+# За домом при ветре у окна от DOWN_U дым подветренных проёмов тянет вниз (вихрь за домом): DOWN_K·u, на DOWN_REACH
+# высот дома по ветру. Наветренный проём при ветре у окна от WINDWARD_U не дымит: напор ветра перебивает тягу.
+# Утром, вечером и зимой — «крышка» инверсии: выше LID_CALM/(1 + 1,5 u) м над проёмом дым не всплывает и расплывается
+# пеленой (сигма вбок растёт ×LID_SPREAD). В ветер столб живёт короче (U_LIFE) — дым быстрее разбавляется.
+# PROFILE = False — как было до 30.11 (ветер на любой высоте сразу полный).
+PROFILE = True
+SHELTER = 0.45      # доля полевого ветра в деревне среди леса на 10 м
+ALPHA = {"day": 0.35, "morning": 0.6, "evening": 0.6, "winter": 0.6}
+DOWN_U, DOWN_K, DOWN_REACH = 2.0, 0.2, 2.5
+WINDWARD_U = 1.7    # м/с у окна
+LID_CALM, LID_SPREAD = 18.0, 2.5
+U_LIFE = 2.0        # м/с у окна: на таком ветре столб живёт вдвое короче
 
 # ---------------------------------------------------------------- клубы (вид)
 R_P = (0.25, 0.75)  # м: радиус клуба у устья и в конце жизни (поперечник 0,5–1,5 м), r² растёт с временем
@@ -116,15 +135,34 @@ def life_time(height, rise=1.0, w0=W0):
     return TAU_W * ((1.0 + height / a) ** 1.5 - 1.0)
 
 
+def wind_at(z, look="day"):
+    """Доля ветра сцены (полевого, 10 м) у дыма на высоте z над землёй в деревне среди леса."""
+    if not PROFILE:
+        return 1.0
+    return SHELTER * (max(z, 1.0) / 10.0) ** ALPHA.get(look, ALPHA["day"])
+
+
 def plume_path(origin, wind, rise=1.0, height=6.0, seed=1, look="day", life=None, dt=0.02,
-               sig0=SIG0, d0=D0, w0=W0, v0=(0.0, 0.0, 0.0), sway=1.0, guard=None):
+               sig0=SIG0, d0=D0, w0=W0, v0=(0.0, 0.0, 0.0), sway=1.0, guard=None, lee_top=None):
     """Ось струи шагами dt. Точка — dict(t, p, sig, d, age, s): время, место, толщина (сигма), плотность на оси,
     доля жизни, путь вдоль оси. v0 — начальный толчок (из окошка), гаснет за 0,4 с; sway — сила вихрей;
-    guard(p, v, dt) -> новое место — ограничения (стена, свес кровли). Возвращает (точки, время жизни)."""
+    guard(p, v, dt) -> новое место — ограничения (стена, свес кровли);
+    lee_top — высота конька, если проём на подветренной стене: там за домом на ветру дым тянет вниз (DOWN_*).
+    Ветер у дыма — wind_at(z) от полевого ветра сцены; в ветер столб живёт короче (U_LIFE); утром, вечером и зимой —
+    крышка инверсии (LID_*). Возвращает (точки, время жизни)."""
     L = LOOKS[look]
-    T = (life if life is not None else life_time(height, rise, w0)) * L["life"]
     wv = Vector((float(wind[0]), float(wind[1]), 0.0))
-    u = wv.length
+    if PROFILE:
+        w0 = w0 * (1.15 if look == "winter" else 1.0)           # в мороз дым теплее воздуха сильнее — всплывает живее
+        u0 = wv.length * wind_at(Vector(origin).z, look)        # ветер у проёма
+    else:
+        u0 = wv.length
+    T = (life if life is not None else life_time(height, rise, w0)) * L["life"]
+    if PROFILE and life is None:
+        T = T / (1.0 + u0 / U_LIFE)
+    lid = LID_CALM / (1.0 + 1.5 * u0) if (PROFILE and look in ("morning", "evening", "winter")) else None
+    o2 = Vector((float(origin[0]), float(origin[1]), 0.0))
+    u = u0
     rng = random.Random(7919 * int(seed) + 101)
     sig_v = (0.15 + 0.08 * u) * sway              # м/с: вихри
     tm = 1.0                                      # с: память вихрей
@@ -134,16 +172,26 @@ def plume_path(origin, wind, rise=1.0, height=6.0, seed=1, look="day", life=None
     v0 = Vector(v0)
     zb = s = 0.0
     pts = []
+    spread_k = 1.0
     for i in range(int(math.ceil(T / dt)) + 1):
         t = i * dt
-        sg = sig0 + GROW[0] * zb + GROW[1] * u * t + GROW[2] * t
+        sg = sig0 + (GROW[0] * zb + GROW[1] * u * t + GROW[2] * t) * spread_k
         fade = max(0.0, 1.0 - (t / T) ** 2) ** 2
         d = d0 * L["dens"] * (sig0 / sg) ** 1.4 * (1.0 + u / 2.5) ** -0.6 * fade
         pts.append(dict(t=t, p=p.copy(), sig=sg, d=d, age=min(1.0, t / T), s=s))
         w = w0 * rise * (1.0 + t / TAU_W) ** (-1.0 / 3.0) * fw * math.exp(-t * u / LF)
+        if lid is not None and zb >= lid:                       # под крышкой инверсии: не всплывает, расплывается
+            w = 0.0
+            spread_k = LID_SPREAD
         k = sig_v * math.sqrt(2.0 * dt / tm)
         m = m * (1.0 - dt / tm) + Vector((rng.gauss(0.0, k), rng.gauss(0.0, k), 0.5 * rng.gauss(0.0, k)))
-        v = wv * (1.0 - math.exp(-t / TAU_H)) + Vector((0.0, 0.0, w)) + m + v0 * math.exp(-t / 0.4)
+        k_w = wind_at(p.z, look) if PROFILE else 1.0
+        v = wv * (k_w * (1.0 - math.exp(-t / TAU_H))) + Vector((0.0, 0.0, w)) + m + v0 * math.exp(-t / 0.4)
+        if PROFILE and lee_top is not None:                     # за домом на ветру дым тянет вниз, во двор
+            u_here = wv.length * k_w
+            reach = DOWN_REACH * lee_top
+            if u_here >= DOWN_U and p.z < lee_top and (Vector((p.x, p.y, 0.0)) - o2).length < reach:
+                v.z -= DOWN_K * u_here
         q = guard(p, v, dt) if guard else p + v * dt
         s += (q - p).length
         p = q
@@ -444,12 +492,15 @@ WINDOW_LOOK = dict(tau0=0.6, rp=(0.15, 0.45), spk=0.25)   # струйка из 
 
 
 def window_smoke(name, origin, normal, wind=None, ceiling=None, overhang=0.6, span=None, rise=1.0, life=2.6,
-                 seed=1, look="day"):
+                 seed=1, look="day", full=None, lee_top=None):
     """Слабая струйка из волокового окошка: выходит из стены, жмётся к стене и под свес кровли, из-под свеса
     уходит по ветру. origin — середина окошка на наружной плоскости стены; normal — (x, y) наружу от стены;
     ceiling(x, y) -> высота низа кровли над точкой или None; overhang — вынос кровли от стены, м;
     span — (от, до), м: где кончается стена вдоль неё от окошка (за углом к стене не жмёт);
-    rise — сила всплытия; life — сколько секунд струйку видно. Возвращает объекты, как plume."""
+    rise — сила всплытия; life — сколько секунд струйку видно. Возвращает объекты, как plume.
+    full — dict из SOURCE_LOOK: изба топится по-чёрному, весь дым идёт через окна и дверь — клубы и время жизни
+    как у струи дымника (plume), со стеной и свесом; life тогда не нужен.
+    lee_top — высота конька, если проём на подветренной стене: до неё дым в затишье дома (plume_path)."""
     wind = get_wind() if wind is None else (float(wind[0]), float(wind[1]))
     n = Vector((normal[0], normal[1], 0.0)).normalized()
     tw = Vector((-n.y, n.x, 0.0))
@@ -479,11 +530,113 @@ def window_smoke(name, origin, normal, wind=None, ceiling=None, overhang=0.6, sp
         return q
 
     start = o + n * 0.06
+    if full:
+        fl = dict(tau0=TAU0 * full["tau_k"], rp=R_P, spk=SPREAD[0])
+        pts, T = plume_path(start, wind, rise, full["height"], seed=int(seed) + 31, look=look, sig0=full["sig0"],
+                            w0=full.get("w0", W0), v0=tuple(n * full["push"]), guard=guard, lee_top=lee_top)
+        info = path_stats(pts, start, wind, look, **fl)
+        info.update(life_s=round(T, 2), wind_ms=list(wind), rise=float(rise), seed=int(seed), look=look, full=True)
+        return _build(name, pts, int(seed) + 31, look, wind, info, **fl)
     pts, T = plume_path(start, wind, rise, seed=int(seed) + 31, look=look, life=life, sig0=0.08, d0=18.0, w0=0.6,
                         v0=tuple(n * 0.35), sway=0.5, guard=guard)
     info = path_stats(pts, start, wind, look, **WINDOW_LOOK)
     info.update(life_s=round(T, 2), wind_ms=list(wind), rise=float(rise), seed=int(seed), look=look)
     return _build(name, pts, int(seed) + 31, look, wind, info, **WINDOW_LOOK)
+
+
+# Изба по-чёрному (слово владельца 30.11: «топили по черному, и дым выходил через окна»): дымника нет, весь дым — через
+# волоковые окна и верх открытой двери. Клубы — как у струи дымника, которую владелец принял («дым отличный»):
+# у окна выход уже (sig0) и дым жиже (tau_k — доля оптической толщины), у двери проём шире и дым гуще.
+# height — на сколько метров в полный штиль всплывает видимый столб (задаёт время жизни), w0 — всплытие у выхода
+# (разведка 30.11: у двери тепла больше — 1,7 м/с). tau_k — доля плотности струи дымника: весь дым избы делится
+# на два окна и дверь, вместе их примерно столько же, сколько шло из дымника (иначе в штиль избу окутывает облаком).
+SOURCE_LOOK = {
+    "волоковое окно": dict(sig0=0.10, push=0.45, height=10.0, tau_k=0.5, w0=W0),
+    "дверь": dict(sig0=0.16, push=0.55, height=11.0, tau_k=0.75, w0=1.7),
+}
+
+
+def stage_range(st, key):
+    """Куски стадии key (от, до) из json стадий постройки или None."""
+    return next((x["pieces"] for x in st["stages"] if x["key"] == key), None)
+
+
+def piece_box(meshes, lo, hi):
+    """Рамка кусков стройки lo…hi (номер куска — u второго UV) в осях мира: (min, max)."""
+    pts = []
+    for o in meshes:
+        me = o.data
+        if len(me.uv_layers) < 2:
+            continue
+        lay = (me.uv_layers["Piece"] if "Piece" in me.uv_layers else me.uv_layers[1]).data
+        mw = o.matrix_world
+        for poly in me.polygons:
+            if lo - 0.5 < lay[poly.loop_start].uv[0] < hi + 0.5:
+                pts += [mw @ me.vertices[i].co for i in poly.vertices]
+    if not pts:
+        raise SystemExit("мимо: в постройке нет кусков %d–%d" % (lo, hi))
+    return Vector([min(p[k] for p in pts) for k in range(3)]), Vector([max(p[k] for p in pts) for k in range(3)])
+
+
+def roof_ceiling(rmin, rmax, kmin, kmax):
+    """Низ кровли над точкой (x, y): два ската от конька (рамка kmin…kmax) к свесам (рамка кровли), без толщины тёса."""
+    along_y = (kmax.y - kmin.y) > (kmax.x - kmin.x)
+    zt, ze = rmax.z, rmin.z
+    c = (kmin + kmax) / 2
+
+    def f(x, y):
+        a, b = (x - c.x, y) if along_y else (y - c.y, x)
+        lo, hi = (rmin.y, rmax.y) if along_y else (rmin.x, rmax.x)
+        half = max(rmax.x - c.x, c.x - rmin.x) if along_y else max(rmax.y - c.y, c.y - rmin.y)
+        if not (lo <= b <= hi and abs(a) <= half):
+            return None
+        return zt - (zt - ze) * abs(a) / half - 0.10
+    return f
+
+
+def izba_smoke(prefix, meshes, st, seed=1, look="day", wind=None, rise=1.0):
+    """Дым курной избы по её json стадий: поле smoke — волоковые окна и дверь (середина и наружу, оси Godot).
+    meshes — сетки импортированного GLB (где стоят — там и дым). Свес кровли — по кускам roof_left, roof_right и
+    ridge, стена — по брёвнам от окладного венца. Дымник (kind «дымник», если есть) — струёй plume вверх.
+    Возвращает [(kind, точка, объекты)]."""
+    mw = next(o.matrix_world for o in meshes if len(o.data.uv_layers) > 1)
+    rl, rr, kr = stage_range(st, "roof_left"), stage_range(st, "roof_right"), stage_range(st, "ridge")
+    rmin, rmax = piece_box(meshes, min(rl[0], rr[0]), max(rl[1], rr[1]))
+    kmin, kmax = piece_box(meshes, *kr)
+    courses = [x["pieces"] for x in st["stages"] if x["key"] == "base" or x["key"].startswith("course")]
+    lmin, lmax = piece_box(meshes, min(c[0] for c in courses), max(c[1] for c in courses))
+    ceiling = roof_ceiling(rmin, rmax, kmin, kmax)
+    out = []
+    for i, src in enumerate(st.get("smoke", [])):
+        gx, gy, gz = src["center"]
+        p = mw @ Vector((gx, -gz, gy))                       # оси Godot (x, вверх, на зрителя) -> Blender
+        if src["kind"] == "дымник":
+            out.append((src["kind"], p, plume("%s_%d" % (prefix, i), tuple(p), wind=wind, rise=rise,
+                                              seed=int(seed) + 7 * i, look=look)))
+            continue
+        nx, _, nz = src.get("normal", (0.0, 0.0, 1.0))
+        nv = (mw.to_3x3() @ Vector((nx, -nz, 0.0)))
+        nv.z = 0.0
+        nv.normalize()
+        tv = Vector((-nv.y, nv.x, 0.0))
+        ph = Vector((p.x, p.y, 0.0))
+        corners = [Vector((x, y, 0.0)) for x in (lmin.x, lmax.x) for y in (lmin.y, lmax.y)]
+        span = (min((c - ph).dot(tv) for c in corners), max((c - ph).dot(tv) for c in corners))
+        overhang = max(0.0, max((Vector((x, y, 0.0)) - ph).dot(nv) for x in (rmin.x, rmax.x) for y in (rmin.y, rmax.y)))
+        look_k = SOURCE_LOOK.get(src["kind"], SOURCE_LOOK["волоковое окно"])
+        w2 = get_wind() if wind is None else (float(wind[0]), float(wind[1]))
+        wv = Vector((w2[0], w2[1], 0.0))
+        facing = nv.dot(wv.normalized()) if wv.length > 1e-6 else 0.0
+        u_win = wv.length * wind_at(p.z, look)
+        if PROFILE and facing < -0.3 and u_win >= WINDWARD_U:  # наветренный проём: ветер дует внутрь, дыма нет
+            out.append((src["kind"] + " (наветренный — без дыма)", p, []))
+            continue
+        lee = kmax.z if facing > 0.3 else None                  # проём смотрит по ветру: за домом тянет вниз
+        objs = window_smoke("%s_%d" % (prefix, i), tuple(p), (nv.x, nv.y), wind=wind, ceiling=ceiling,
+                            overhang=overhang, span=span, rise=rise, seed=int(seed) + 7 * i, look=look, full=look_k,
+                            lee_top=lee)
+        out.append((src["kind"], p, objs))
+    return out
 
 
 def remove(objs):

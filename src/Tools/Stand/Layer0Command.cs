@@ -139,6 +139,7 @@ public static class Layer0
         findings.AddRange(ChainChecks.Run(b, lv));
         findings.AddRange(ConsistencyChecks.Run(b, SafeRead(readStand), readDoc, checks));
         Steps.Run(findings, "К", "таблицы в документах", () => findings.AddRange(DocChecks.Run(b, readDoc, lv)));
+        Steps.Run(findings, "З", "закон 17", () => findings.AddRange(TreeLaw.Run(b)));
     }
 
     /// <summary>

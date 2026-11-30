@@ -60,6 +60,8 @@ public sealed class StageGate : Entry
 public sealed class Levels : Entry
 {
     [JsonPropertyName("А2:accepted-dup")] public required Level AcceptedDup { get; init; }
+    /// <summary>Ступень продаёт товар позднего этапа: по правилу 15.1 гости повезут его с этапа товара (решение судьи 30.11).</summary>
+    [JsonPropertyName("А5:sells")] public required Level A5Sells { get; init; }
     [JsonPropertyName("А7:openmark")] public required Level OpenMark { get; init; }
     [JsonPropertyName("Б3:onlystart")] public required Level OnlyStart { get; init; }
     [JsonPropertyName("Б4:season")] public required Level SeasonIdle { get; init; }

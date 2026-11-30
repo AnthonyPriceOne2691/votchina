@@ -1,16 +1,19 @@
 // Деревья «Вотчины»: цвет вершин и ветер по слоям (техарт, 30.11.2026; заявка «деревья живые и ветер»,
 // визуальный стиль §9 и §13). Ветер один на сцену — общие параметры wind_* (project.godot, game/code/Wind.cs).
 // Веса ветра лежат в CUSTOM0. В GLB это третий и четвёртый UV; кладёт их art/blender/vgeo.make_object(wind=…):
-//   x — sway 0…1: насколько точка ходит вместе с деревом, у земли 0;
+//   x — sway 0…1: насколько точка ходит вместе с деревом, у земли 0. Рост дерева уже в весе (art/blender/vtrees.py):
+//       у макушки дерева 24 м — 1, у молодой берёзы 0,43, у рябины 0,37, у куста 0,27; поэтому размах один, в метрах;
 //   y — flutter 0…1: дрожь листвы, у комьев листвы 1, у ствола и толстых ветвей 0;
 //   z — phase 0…1: свой сдвиг у каждого кома, чтобы комья ходили не разом;
 //   w — запас (0).
 // Слои (стиль §9):
-// - ствол — медленный наклон по ветру и качание около наклона (bend, sway_hz);
+// - ствол — медленный наклон по ветру и качание около наклона (sway_m, sway_hz);
 // - ветви — ком листвы ходит целиком, со своим сдвигом (branch_m, branch_hz);
 // - листва дрожит (flutter_m, flutter_hz) и мерцает изнанкой листа (shimmer).
 // Порыв идёт волной: шум по земле сдвигается на wind_offset, и пятно порыва летит по лесу со скоростью ветра.
 // Часы — wind_time: на снимке они стоят, кадр повторяется.
+// Цвет — цвет вершин (sRGB в GLB) × лист коры и листвы (art/blender/vbark.py, среднее 0,80: цвет вершин в GLB
+// заранее поделён на него), нормали — с того же листа.
 // Породы задаются числами материала (game/art/materials/tree_*.tres):
 // - еловые лапы тяжёлые — ветви ходят мало и медленно;
 // - у сосны крона ходит целиком — наклон больше, ветви мало;
@@ -18,7 +21,7 @@
 // Узел дерева — у корня, на земле: высота точки над корнем = мировой y − y узла. Так и при массовой отрисовке
 // (MultiMesh): MODEL_MATRIX — место экземпляра.
 shader_type spatial;
-render_mode world_vertex_coords;
+render_mode world_vertex_coords, cull_disabled;  // лапы ели, пучки сосны и пряди берёзы — листы: снизу их видно
 
 global uniform vec2 wind_dir;        // куда движется воздух: x — восток, y — юг (+Z)
 global uniform float wind_strength;  // 0–1: тихо 0,1, ветер 0,55, сильный 1
@@ -27,7 +30,10 @@ global uniform vec2 wind_offset;     // на сколько ушёл возду�
 global uniform float wind_gust;      // 0–1, общий ритм порывов
 global uniform float wind_time;      // часы ветра, с
 
-uniform float bend = 0.010;          // наклон: уход по ветру, м на метр высоты, при силе 1 (верхушка 20 м — 20 см)
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float normal_depth = 1.0;
+uniform float sway_m = 0.24;         // уход по ветру при силе 1 там, где sway = 1 (макушка дерева 24 м), м
 uniform float sway_hz = 0.30;        // своя частота качания дерева, Гц (высокие качаются медленнее)
 uniform float sway_share = 0.45;     // доля качания от наклона: 0 — дерево только клонится
 uniform float branch_m = 0.05;       // ход кома листвы при силе 1, м
@@ -93,7 +99,7 @@ void vertex() {
 	float lean = s * (1.0 - gust_share + gust_share * g);
 	float osc = sin(6.2832 * sway_hz * t + tree_ph) * sway_share * lean;
 	float across = sin(6.2832 * sway_hz * 1.31 * t + tree_ph * 1.7) * 0.25 * sway_share * lean;
-	vec2 trunk = (dir * (lean + osc) + side * across) * bend * h * w.x;
+	vec2 trunk = (dir * (lean + osc) + side * across) * sway_m * w.x;
 	// ветви: ком листвы ходит целиком, со своим сдвигом; по ветру — толчками, поперёк и вверх-вниз — меньше
 	float ph = w.z * 6.2832 + tree_ph;
 	float b = branch_m * s * (0.45 + 0.55 * g) * w.y;
@@ -113,11 +119,13 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 base = srgb_to_linear(COLOR.rgb) * (1.0 + shimmer * v_shimmer);
+	vec3 base = srgb_to_linear(COLOR.rgb) * texture(albedo_tex, UV).rgb * (1.0 + shimmer * v_shimmer);
 	vec3 n_world = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	float up = snow * smoothstep(0.5, 0.8, n_world.y);
 	ALBEDO = mix(base, snow_color, up);
 	ROUGHNESS = mix(mix(roughness_bark, roughness_leaf, v_flutter), 0.8, up);
 	SPECULAR = specular_val;
+	NORMAL_MAP = texture(normal_tex, UV).rgb;
+	NORMAL_MAP_DEPTH = normal_depth * (1.0 - up);
 	BACKLIGHT = base * backlight * v_flutter * (1.0 - up);
 }

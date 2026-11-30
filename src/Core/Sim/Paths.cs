@@ -27,18 +27,7 @@ public sealed partial class Game
     Meetings? meets;
 
     Meetings Meets => meets ??= new Meetings();
-    readonly Dictionary<int, Field> fields = [];
-    int fieldsPrunedFor = -1;
-
-    /// <summary>Поле к входу постройки (кэш): следующая клетка к входу от каждой клетки; Version — каких построек и сети.</summary>
-    sealed class Field(int cells)
-    {
-        public int[] Next { get; } = new int[cells];
-        public long Version { get; set; } = -1;
-    }
-
-    /// <summary>Версия того, от чего зависит поле: список построек и слой покрытия (сеть троп).</summary>
-    long FieldVersion => (long)W.Buildings.Version << 32 | (uint)W.Map.SurfaceVersion;
+    readonly EntryFields fields = new();
 
     internal Steps Steps => steps ??= new Steps(B, W.Settings.Season);
 
@@ -68,14 +57,6 @@ public sealed partial class Game
 
     internal PathFinder Finder => finder ??= new PathFinder();
 
-    /// <summary>Поля снесённых построек — вон (раз на версию списка построек; выделяет только тогда).</summary>
-    void PruneFields()
-    {
-        if (fieldsPrunedFor == W.Buildings.Version) return;
-        fieldsPrunedFor = W.Buildings.Version;
-        if (fields.Count == 0) return;
-        foreach (int id in fields.Keys.Where(id => FindBuilding(id) is null).ToList()) fields.Remove(id);
-    }
 
     /// <summary>Послать жителя к клетке: запрос встаёт в очередь, путь посчитает тик. Новый запрос отменяет прежний.</summary>
     internal void Send(Resident r, int to, bool free) => Enqueue(r, to, free, 0);
@@ -88,19 +69,26 @@ public sealed partial class Game
         Enqueue(r, W.Map.Index(b.Entry.X, b.Entry.Y), free, free ? 0 : b.Id);
 
     /// <summary>
-    /// Запрос в очередь. У жителя в очереди не больше одного запроса: новый встаёт на место прежнего (очередь не растёт
-    /// без предела, житель не теряет своё место).
+    /// Запрос в очередь. У жителя в очереди не больше одного запроса: новый встаёт на место прежнего с его номером —
+    /// очередь не растёт без предела, житель не теряет своё место, номера в очереди идут по возрастанию (сохранение их так
+    /// и проверяет; новый номер на старом месте ломал загрузку — проверка core/tracks 30.11). Поиск места — циклом: перезапрос
+    /// в тике ничего не выделяет.
     /// </summary>
     void Enqueue(Resident r, int to, bool free, int building)
     {
         r.Target = to;
         r.Free = free;
         r.TargetBuilding = building;
+        var queue = W.PathRequests;
+        for (int i = 0; i < queue.Count; i++)
+            if (queue[i].Resident == r.Id)
+            {
+                r.PathSeq = queue[i].Seq;
+                queue[i] = new PathRequest(r.PathSeq, r.Id, to, free, building);
+                return;
+            }
         r.PathSeq = W.NextSeq++;
-        var q = new PathRequest(r.PathSeq, r.Id, to, free, building);
-        int at = W.PathRequests.FindIndex(x => x.Resident == r.Id);
-        if (at >= 0) W.PathRequests[at] = q;
-        else W.PathRequests.Add(q);
+        queue.Add(new PathRequest(r.PathSeq, r.Id, to, free, building));
     }
 
     /// <summary>
@@ -114,31 +102,16 @@ public sealed partial class Game
         if (b is null) return 1;
         int from = W.Map.Index(r.X, r.Y), entry = W.Map.Index(b.Entry.X, b.Entry.Y);
         if (Finder.Blocked(this, from)) return Finder.Find(this, from, entry, false, r.Path);
-        var next = FieldOf(b);
+        var next = fields.Of(this, b);
         if (next[from] < 0) return 1;
         for (int c = from; c != entry; c = next[c]) r.Path.Add(next[c]);
         return r.Path.Count + 1;
     }
 
-    int[] FieldOf(MapBuilding b)
-    {
-        if (!fields.TryGetValue(b.Id, out var f))
-        {
-            f = new Field(W.Map.Cells);
-            fields[b.Id] = f;
-        }
-        if (f.Version != FieldVersion)
-        {
-            Finder.Field(this, W.Map.Index(b.Entry.X, b.Entry.Y), f.Next);
-            f.Version = FieldVersion;
-        }
-        return f.Next;
-    }
-
     void ProcessPaths()
     {
         // бюджет в начале тика больше нуля, поэтому первый запрос тика считается всегда — и целиком
-        PruneFields();
+        fields.Prune(this);
         int budget = PathNodesPerTick;
         while (W.PathRequests.Count > 0 && budget > 0)
         {
@@ -158,15 +131,17 @@ public sealed partial class Game
         int n = W.Map.Size;
         bool meet = Meetings.On(this);
         if (meet) Meets.MapWalkers(this);
-        foreach (var r in W.Residents)
+        var rs = W.Residents;
+        for (int k = 0; k < rs.Count; k++)
         {
+            var r = rs[k];
             if (r.PathAt >= r.Path.Count) continue;
             if (r.Hold > 0)
             {
-                r.Hold--; // уступил встречному: стоит, шаг не копится
+                // уступил встречному: стоит, шаг не копится; пока встречный ещё перед ним — стоит и дальше (сквозь не проходят)
+                if (r.Hold > 1 || !meet || !Meets.Waiting(this, r)) r.Hold--;
                 continue;
             }
-            if (meet) Meets.Forecast(this, r);
             r.Progress += 1000;
             while (r.PathAt < r.Path.Count)
             {
@@ -194,6 +169,7 @@ public sealed partial class Game
                 r.X = next % n;
                 r.Y = next / n;
                 r.PathAt++;
+                if (meet) Meets.Moved(k, next); // занятость живая: встречный в этом же тике видит, что клетку заняли
                 Trails.Tread(this, next);
             }
             if (r.Path.Count > 0 && r.PathAt >= r.Path.Count)
@@ -203,6 +179,7 @@ public sealed partial class Game
                 r.Progress = 0;
             }
         }
+        if (meet) Meets.Forecast(this);
     }
 
     /// <summary>Чит для тестов и ботов: послать жителя к клетке; «free» — без ×offnet (как воин).</summary>
