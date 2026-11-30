@@ -78,17 +78,22 @@ public static class EntryLawTests
     static List<Finding> Misses(Game g) => [.. EntryLaw.Run(g).Where(f => f.Verdict == Verdict.Miss)];
 
     /// <summary>Ровно одна находка закона — эта, «мимо», этап 1.</summary>
+    static string Show(List<Finding> all) => string.Join(" | ", all.Select(f => $"{f.Verdict} {f.Key}: {f.Title}"));
+
+    /// <summary>Весь вывод закона — ровно эта находка, «мимо», этап 1: ни других находок, ни «в норме» рядом (проверка 30.11).</summary>
     static void OnlyMiss(Game g, string key, string what)
     {
-        var m = Misses(g);
-        Assert.Equal(key, string.Join(", ", m.Select(f => f.Key)), what + ": " + string.Join(" | ", m.Select(f => f.Title)));
-        Assert.Equal(EntryLaw.Stage, m[0].Stage, "этап закона — 1: держит ворота этапов 0–2");
+        var all = EntryLaw.Run(g);
+        Assert.Equal(key, string.Join(", ", all.Select(f => f.Key)), what + ": " + Show(all));
+        Assert.Equal(Verdict.Miss, all[0].Verdict, what + ": «мимо»");
+        Assert.Equal(EntryLaw.Stage, all[0].Stage, "этап закона — 1: держит ворота этапов 0–2");
     }
 
+    /// <summary>Весь вывод закона — ровно одна находка «в норме»: закон отработал и молчит (пустой вывод — не тишина, а сбой).</summary>
     static void Quiet(Game g, string what)
     {
-        var m = Misses(g);
-        Assert.True(m.Count == 0, what + ": " + string.Join(" | ", m.Select(f => f.Title)));
+        var all = EntryLaw.Run(g);
+        Assert.True(all.Count == 1 && all[0].Key == EntryLaw.Check && all[0].Verdict == Verdict.Ok, what + ": " + Show(all));
     }
 
     static void BarnBurns(Game g) => g.W.Buildings.RemoveAll(b => TestWorld.B.BuildingOrThrow(b.Type).Effects.Contains(Effects.Storage));
@@ -136,6 +141,27 @@ public static class EntryLawTests
         Bypass(g, "house", 8, 13, OnFreeMeadow(g, (x, _) => x > 8));
         OnlyMiss(g, $"{EntryLaw.Check}:область:{old.Id}", "амбара нет — считают от самой старой постройки, и отрезанная изба видна");
         Assert.Contains("самой старой постройки", Misses(g)[0].Title, "сказано, от чего считали");
+    }
+
+    [Test("закон 15: угол не срезается — лестница воды запирает, хотя по диагонали щели есть; ядро не пускает, закон видит")]
+    public static void Law15_corner_is_not_cut()
+    {
+        var m = TestWorld.Map();
+        // у угла карты: треугольник x + y ≤ 8 за лестницей воды x + y = 9 (озеро TestWorld здесь — луг)
+        for (int y = 0; y <= 9; y++)
+            for (int x = 0; x <= 9; x++)
+            {
+                int i = m.Index(x, y);
+                bool wet = x + y == 9;
+                m.LandLayer[i] = (byte)(wet ? Land.Water : Land.Meadow);
+                m.WaterLayer[i] = (byte)(wet ? 1 : 0);
+                m.TreeLayer[i] = 0;
+                m.Height[i] = (short)(wet ? -150 : 100);
+            }
+        var g = Fresh(m);
+        Assert.Equal("unreachable", g.Submit(TestWorld.Build("house", 1, 1)).Code, "ядро: между клетками воды, что касаются углами, не пройти — до треугольника не дойти");
+        var b = Bypass(g, "house", 1, 1, OnFreeMeadow(g, (x, y) => x + y < 9));
+        OnlyMiss(g, $"{EntryLaw.Check}:область:{b.Id}", "закон: лестница воды запирает треугольник — угол не срезается");
     }
 
     /// <summary>Кольцо тына (x 9–12, y 5–9) вокруг избы в (10, 6); gate — какую клетку кольца отдать воротам, skip — какую оставить разрывом.</summary>
@@ -238,6 +264,16 @@ public static class EntryLawTests
         var b4 = Bypass(gate, "house", 10, 2, e => gate.W.Map.In(e.X, e.Y) && gt.Covers(gate.W.Map.Index(e.X, e.Y)));
         Assert.True(Misses(gate).Any(f => f.Key == $"{EntryLaw.Check}:вход:{b4.Id}"), "вход на клетке ворот — «мимо»: ворота — проход для пути, но постройка под клеткой входа");
 
+        // номера вне порядка (проверка 30.11): постройка с меньшим номером — в конце списка; закон называет её, а не падает
+        var order = Fresh(TestWorld.Map());
+        var first = Bypass(order, "house", 10, 2, OnFreeMeadow(order));
+        var e = first.Entry;
+        var later = new MapBuilding { Id = first.Id - 50, Settlement = 1, Type = "palisade", Shape = new Footprint(e.X * order.CellCm + order.CellCm / 2, e.Y * order.CellCm + order.CellCm / 2, 0, 1, 1),
+            Cells = [order.W.Map.Index(e.X, e.Y)], Entry = (e.X, e.Y + 1) };
+        order.W.Buildings.Add(later);
+        Assert.True(Misses(order).Any(f => f.Key == $"{EntryLaw.Check}:вход:{first.Id}" && f.Title.Contains($"№{later.Id}", StringComparison.Ordinal)),
+            "вход под постройкой с номером вне порядка — «мимо» с её номером: " + Show(EntryLaw.Run(order)));
+
         var edge = Fresh(TestWorld.Map());
         var b3 = Bypass(edge, "house", 14, 0, e => !edge.W.Map.In(e.X, e.Y));
         OnlyMiss(edge, $"{EntryLaw.Check}:вход:{b3.Id}", "вход вне карты");
@@ -277,6 +313,19 @@ public static class EntryLawTests
                     }
             Assert.Equal(6 * 7 * 4, tried, "мест перебрано");
             Assert.True(Misses(g).Count == 0 && g.FindBuilding(old.Id) is not null, "старая изба на месте, входы связаны");
+            // второй проход: что ядро пустило, остаётся стоять — проход сужают стройки, и следующую закон судит при них
+            // (проверка 30.11: порча ядра «стройка не мешает заливке» выживала — стройки снимались сразу)
+            int kept = 0;
+            for (int y = 10; y <= 16; y++)
+                for (int x = 6; x <= 11; x++)
+                    foreach (int angle in new[] { 0, 90, 180, 270 })
+                    {
+                        var o = g.Submit(TestWorld.Build("house", x, y, angle));
+                        if (!o.Ok) continue;
+                        kept++;
+                        Quiet(g, $"{season.Ru()}, второй проход: ядро пустило избу в ({x}, {y}) под {angle}° при {kept - 1} стройках у прохода");
+                    }
+            Assert.True(kept > 0, "второй проход что-то поставил");
         }
     }
 
@@ -297,8 +346,7 @@ public static class EntryLawTests
                 void Snap(string what)
                 {
                     snapshots++;
-                    var m = Misses(g);
-                    Assert.True(m.Count == 0, $"зерно {seed}, {season.Ru()}, {what}: " + string.Join(" | ", m.Select(f => f.Title)));
+                    Quiet(g, $"зерно {seed}, {season.Ru()}, {what}");
                 }
                 Snap("старт");
                 for (int k = 0; k < 150; k++)
@@ -320,6 +368,11 @@ public static class EntryLawTests
                     if (o.Ok) Snap($"{type} №{o.Id}");
                     else if (o.Code is "unreachable" or "locks_entry" or "blocks_entry" or "entry_blocked") cut++;
                 }
+                // канарейка: кусок тына в обход закладки — на клетку входа старейшей постройки; закон обязан сказать «мимо»
+                // (проверка 30.11: пропуск снимков или закон, что ничего не судит, обстрел иначе не заметил бы)
+                var victim = g.W.Buildings.First(x => map.In(x.Entry.X, x.Entry.Y));
+                Bypass(g, "palisade", victim.Entry.X, victim.Entry.Y, _ => true);
+                Assert.True(Misses(g).Any(f => f.Key == $"{EntryLaw.Check}:вход:{victim.Id}"), $"зерно {seed}, {season.Ru()}: канарейка — вход №{victim.Id} под тыном, закон молчит");
             }
         Assert.True(snapshots > 400, $"снимков {snapshots} — обстрел что-то закладывал");
         Assert.True(cut > 50, $"отказов закладки по входу {cut} — обстрел бил и туда, где закон мог бы сработать");

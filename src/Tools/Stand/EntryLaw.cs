@@ -34,6 +34,7 @@ public static class EntryLaw
         ArgumentNullException.ThrowIfNull(g);
         bool ice = g.B.Seasons.Roads.RiverIce[g.W.Settings.Season].Raw > 0;
         var owner = Owners(g, gates: true);
+        var wall = Owners(g, gates: false); // для пути: ворота — проход
         var f = new List<Finding>();
         var bad = new HashSet<int>();
         foreach (var b in g.W.Buildings)
@@ -45,7 +46,7 @@ public static class EntryLaw
             }
         var froms = new List<string>();
         foreach (int s in g.W.Buildings.Select(b => b.Settlement).Distinct().Order())
-            if (Region(g, s, owner, ice, bad, f) is { } from) froms.Add(from);
+            if (Region(g, s, wall, ice, bad, f) is { } from) froms.Add(from);
         if (f.Count == 0)
             f.Add(new(Check, Check, Verdict.Ok, Stage, "входы по закону",
                 g.W.Buildings.Count == 0 ? "построек нет — проверять нечего"
@@ -55,17 +56,17 @@ public static class EntryLaw
     }
 
     /// <summary>
-    /// (б) для поселения s: заливка от входа амбара или самой старой готовой постройки, у которой вход годен.
-    /// Возвращает, от чего считали («со входом амбара №1»), или null — судить не от чего.
+    /// (б) для поселения s: заливка от входа амбара или самой старой готовой постройки, у которой вход годен; wall — клетки
+    /// построек без ворот. Возвращает, от чего считали («со входом амбара №1»), или null — судить не от чего.
     /// </summary>
-    static string? Region(Game g, int s, int[] owner, bool ice, HashSet<int> bad, List<Finding> f)
+    static string? Region(Game g, int s, MapBuilding?[] wall, bool ice, HashSet<int> bad, List<Finding> f)
     {
         var built = g.W.Buildings.Where(b => b.Settlement == s && b.Built).ToList();
         var start = built.Where(b => Store(g, b)).Concat(built).FirstOrDefault(b => !bad.Contains(b.Id));
         if (start is null) return null;
         string from = Store(g, start) ? $"со входом амбара №{start.Id}" : $"со входом самой старой постройки {Who(g, start)} (амбара нет)";
         var map = g.W.Map;
-        var seen = Flood(map, Owners(g, gates: false), start.Entry, ice);
+        var seen = Flood(map, wall, start.Entry, ice);
         foreach (var b in g.W.Buildings)
             if (b.Settlement == s && !bad.Contains(b.Id) && !seen[map.Index(b.Entry.X, b.Entry.Y)])
                 f.Add(Miss($"{Check}:область:{b.Id}", $"вход {Who(g, b)} ({b.Entry.X}, {b.Entry.Y}) отрезан: не в одной области {from}",
@@ -74,41 +75,54 @@ public static class EntryLaw
     }
 
     /// <summary>Чем не годна клетка входа; null — годна: в карте, суша, не под постройкой.</summary>
-    static string? Unfit(Game g, int[] owner, (int X, int Y) e, bool ice)
+    static string? Unfit(Game g, MapBuilding?[] owner, (int X, int Y) e, bool ice)
     {
         var map = g.W.Map;
         if (!map.In(e.X, e.Y)) return "вне карты";
         var land = map.LandAt(e.X, e.Y);
         if (land == Land.Water) return ice ? "на льду" : "в воде";
         if (land == Land.Bog) return "на болоте";
-        int id = owner[map.Index(e.X, e.Y)];
-        return id == 0 ? null : $"под постройкой {Who(g, g.FindBuilding(id)!)}";
+        return owner[map.Index(e.X, e.Y)] is { } o ? $"под постройкой {Who(g, o)}" : null;
     }
 
-    /// <summary>Номер постройки на каждой клетке, 0 — свободна; клетки вне карты пропускаются. gates: false — ворота свободны (проход).</summary>
-    static int[] Owners(Game g, bool gates)
+    /// <summary>
+    /// Постройка на каждой клетке, null — свободна; клетки вне карты пропускаются. gates: false — ворота свободны (проход).
+    /// Постройка — та самая, что заняла клетку, а не поиск по номеру: номера вне порядка не дают «нет постройки» (проверка 30.11).
+    /// </summary>
+    static MapBuilding?[] Owners(Game g, bool gates)
     {
-        var owner = new int[g.W.Map.Cells];
+        var owner = new MapBuilding?[g.W.Map.Cells];
         foreach (var b in g.W.Buildings.Where(b => gates || b.Type != Gate))
             foreach (int i in b.Cells)
-                if ((uint)i < (uint)owner.Length && owner[i] == 0) owner[i] = b.Id;
+                if ((uint)i < (uint)owner.Length) owner[i] ??= b;
         return owner;
     }
 
-    /// <summary>Клетки, куда от start можно дойти по суше мимо построек (owner — без ворот): четыре соседа; лёд — при ice.</summary>
-    static bool[] Flood(MapData map, int[] owner, (int X, int Y) start, bool ice)
+    /// <summary>
+    /// Клетки, куда от start можно дойти по суше мимо построек (wall — без ворот): четыре соседа, угол не срезается —
+    /// между двумя занятыми клетками, что касаются углами, не пройти; лёд — при ice.
+    /// </summary>
+    static bool[] Flood(MapData map, MapBuilding?[] wall, (int X, int Y) start, bool ice)
     {
         var seen = new bool[map.Cells];
         var queue = new Queue<(int X, int Y)>();
         seen[map.Index(start.X, start.Y)] = true;
         queue.Enqueue(start);
+        void Step(int x, int y)
+        {
+            if (!map.In(x, y)) return;
+            int i = map.Index(x, y);
+            if (seen[i] || wall[i] is not null || !Walk(map.LandAt(x, y), ice)) return;
+            seen[i] = true;
+            queue.Enqueue((x, y));
+        }
         while (queue.TryDequeue(out var c))
-            foreach (var (x, y) in new[] { (c.X + 1, c.Y), (c.X - 1, c.Y), (c.X, c.Y + 1), (c.X, c.Y - 1) })
-                if (map.In(x, y) && !seen[map.Index(x, y)] && owner[map.Index(x, y)] == 0 && Walk(map.LandAt(x, y), ice))
-                {
-                    seen[map.Index(x, y)] = true;
-                    queue.Enqueue((x, y));
-                }
+        {
+            Step(c.X + 1, c.Y);
+            Step(c.X - 1, c.Y);
+            Step(c.X, c.Y + 1);
+            Step(c.X, c.Y - 1);
+        }
         return seen;
     }
 
