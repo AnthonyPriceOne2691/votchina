@@ -150,8 +150,8 @@ public sealed partial class Game
                 // путь перегородили: клетка впереди или, на шаге по диагонали, одна из боковых — под постройкой;
                 // кто стоит в постройке (её поставили на него), выходит из неё через её клетки
                 bool inside = Finder.Blocked(this, r.Y * n + r.X);
-                bool cut = diag && (Finder.Blocked(this, r.Y * n + next % n) || Finder.Blocked(this, next / n * n + r.X));
-                if (!inside && (Finder.Blocked(this, next) || cut))
+                // клетка впереди занята, ход закрыт у обвода (ближе 0,3 м) или наискось срезает угол — путь перегородили
+                if (!inside && Finder.Closed(this, r.Y * n + r.X, next))
                 {
                     // путь перегородила новая постройка — искать заново от того места, где стоит
                     r.Path.Clear();

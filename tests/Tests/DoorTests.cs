@@ -35,7 +35,7 @@ public static class DoorTests
         if (n != "buildings") return text;
         var root = JsonNode.Parse(text)!;
         construction(root["construction"]!.AsObject());
-        foreach (var b in root["buildings"]!.AsArray()) b!.AsObject().Remove("door_offset");
+        TestWorld.Plain(root); // сдвиг двери — только где его сдвинул тест; обводов нет, амбар 3×2
         if (door is { } d) root["buildings"]!.AsArray().First(x => (string?)x!["id"] == who)!["door_offset"] = d;
         return root.ToJsonString();
     });

@@ -155,6 +155,7 @@ public static class BalanceLoader
                 errors.Add(new("buildings.json", $"buildings.{bl.Id}.size", null,
                     $"кусок линии (line) — постройка 1×1, а не {string.Join("×", bl.Size)}: ломаную кладут кусками по клетке"));
             CheckDoor(data, bl, errors);
+            CheckOutline(bl, errors);
             CheckParent(data, bl, errors);
         }
     }
@@ -169,6 +170,25 @@ public static class BalanceLoader
         if (Math.Abs(off.Raw) * 2 >= (cellM * w).Raw)
             errors.Add(new("buildings.json", $"buildings.{bl.Id}.door_offset", null,
                 $"дверь сдвинута на {off} м, а от середины передней стены до угла {cellM * w / 2} м: дверь должна быть на стене"));
+    }
+
+    /// <summary>
+    /// Обвод основания (физика): у каждого куска x и z — по два числа, «от» меньше «до», в целых сантиметрах и не дальше
+    /// 50 м от середины участка — иначе опора и занятые клетки считались бы по выдумке.
+    /// </summary>
+    static void CheckOutline(Building bl, List<LoadError> errors)
+    {
+        if (bl.Outline is not { } parts) return;
+        if (parts.Length == 0) errors.Add(new("buildings.json", $"buildings.{bl.Id}.outline", null, "обвод без кусков: убери поле или задай куски"));
+        for (int k = 0; k < parts.Length; k++)
+            foreach (var (axis, v) in new[] { ("x", parts[k].X), ("z", parts[k].Z) })
+            {
+                string at = $"buildings.{bl.Id}.outline[{k}].{axis}";
+                if (v.Length != 2 || v[0] >= v[1])
+                    errors.Add(new("buildings.json", at, null, $"нужно два числа «от» и «до», «от» меньше: [{string.Join(", ", v)}]"));
+                else if (v.Any(x => !(x * 100L).IsWhole || Math.Abs(x.Raw) > 50 * Fx.Scale))
+                    errors.Add(new("buildings.json", at, null, $"[{string.Join(", ", v)}]: в целых сантиметрах и не дальше 50 м от середины участка"));
+            }
     }
 
     /// <summary>

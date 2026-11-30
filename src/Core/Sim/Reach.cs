@@ -5,17 +5,23 @@ namespace Votchina.Core.Sim;
 /// <summary>
 /// Достижимость по суше: заливка от клетки по клеткам, где можно пройти (не вода, не болото — <see cref="MapData.Walkable"/>;
 /// на зимней карте и лёд — механика 13.7, 14.5) и где нет постройки; деревья не мешают (лес замедляет, а не запирает).
+/// Ход, закрытый у обвода постройки (ближе 0,3 м — физика: проход впускает тело), — не ход: та же связность, что у поиска пути.
 /// Четыре соседа, очередь по порядку — одна карта и одни постройки дают один результат.
 /// </summary>
 internal static class Reach
 {
     /// <summary>
-    /// Какие клетки достижимы от start; extra — занятые клетки постройки, которую только собираются заложить;
+    /// Какие клетки достижимы от start; extra — постройка, которую только собираются заложить (её клетки и закрытые ходы);
     /// ice — лёд проходим (зимняя карта).
     /// </summary>
-    public static bool[] From(MapData map, IReadOnlyList<MapBuilding> buildings, (int X, int Y) start, int[]? extra = null, bool ice = false)
+    public static bool[] From(MapData map, IReadOnlyList<MapBuilding> buildings, (int X, int Y) start, MapBuilding? extra = null, bool ice = false)
     {
-        var blocked = Blocked(map, buildings, extra);
+        var blocked = Blocked(map, buildings, extra?.Cells);
+        var shut = new byte[map.Cells];
+        foreach (var b in buildings)
+            foreach (int code in b.Shut) shut[code >> 3] |= (byte)(1 << (code & 7));
+        if (extra is not null)
+            foreach (int code in extra.Shut) shut[code >> 3] |= (byte)(1 << (code & 7));
         var seen = new bool[map.Cells];
         if (!Open(map, blocked, start.X, start.Y, ice)) return seen;
         var queue = new int[map.Cells];
@@ -25,10 +31,8 @@ internal static class Reach
         while (head < tail)
         {
             int i = queue[head++], x = i % map.Size, y = i / map.Size;
-            Visit(map, blocked, seen, queue, ref tail, x + 1, y, ice);
-            Visit(map, blocked, seen, queue, ref tail, x - 1, y, ice);
-            Visit(map, blocked, seen, queue, ref tail, x, y + 1, ice);
-            Visit(map, blocked, seen, queue, ref tail, x, y - 1, ice);
+            for (int k = 0; k < 4; k++) // по сторонам, номера ходов — как у поиска (PathFinder.Dx)
+                if ((shut[i] & (1 << k)) == 0) Visit(map, blocked, seen, queue, ref tail, x + PathFinder.Dx[k], y + PathFinder.Dy[k], ice);
         }
         return seen;
     }

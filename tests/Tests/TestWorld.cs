@@ -23,9 +23,10 @@ public static class TestWorld
     }
 
     /// <summary>
-    /// Таблицы с прежней полосой: gap 3 м — по 1,5 м со всех сторон, без front_margin, side_margin и сдвига двери у всех построек.
-    /// На них — тесты мест и входов, чьи клетки посчитаны до полос 14.9 и сдвига двери 14.5: числа полос — прикидка
-    /// геймдизайнера и будут двигаться, а эти тесты держат правила, а не числа. Полосы и сдвиг держат DoorTests на своих таблицах.
+    /// Таблицы с прежней полосой: gap 3 м — по 1,5 м со всех сторон, без front_margin, side_margin, сдвига двери и обводов у
+    /// всех построек, амбар 3×2. На них — тесты мест и входов, чьи клетки посчитаны до полос 14.9, сдвига двери 14.5 и
+    /// размеров по физике: числа — прикидка геймдизайнера и будут двигаться, а эти тесты держат правила, а не числа. Полосы и
+    /// сдвиг держат DoorTests, обвод и опору — SupportTests и OutlineTests на своих таблицах.
     /// </summary>
     public static BalanceData Gap3 { get; } = Patched("buildings", root =>
     {
@@ -33,8 +34,22 @@ public static class TestWorld
         c.Remove("front_margin");
         c.Remove("side_margin");
         c["gap"] = new JsonObject { ["name"] = "прежний зазор", ["v"] = 3, ["unit"] = "м", ["st"] = "прикидка" };
-        foreach (var b in root["buildings"]!.AsArray()) b!.AsObject().Remove("door_offset");
+        Plain(root);
     });
+
+    /// <summary>Постройки без чисел физики: без сдвига двери, обвода и конька; амбар — прежний 3×2.</summary>
+    public static void Plain(JsonNode buildingsRoot)
+    {
+        ArgumentNullException.ThrowIfNull(buildingsRoot);
+        foreach (var b in buildingsRoot["buildings"]!.AsArray())
+        {
+            var o = b!.AsObject();
+            o.Remove("door_offset");
+            o.Remove("outline");
+            o.Remove("ridge");
+            if ((string?)o["id"] == "barn") o["size"] = new JsonArray(3, 2);
+        }
+    }
 
     /// <summary>Настоящие таблицы с правкой одного файла; не загрузились — исключение с ошибками.</summary>
     public static BalanceData Patched(string file, Action<JsonNode> patch)

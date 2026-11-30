@@ -68,7 +68,7 @@ internal static class LoadChecks
     /// <summary>
     /// Дробные числа в полях с пометкой «целое» — по всем файлам таблиц: только свойства-файлы (TimeFile, MapFile…), без
     /// вычисляемых AllBuildings, AllGoods, AllRoles — иначе на одну дробь две ошибки, вторая про несуществующий файл.
-    /// И правила множителей шага, без которых игра падает при создании, а не при загрузке.
+    /// И правила множителей шага, без которых игра падает при создании, а не при загрузке, и числа троп.
     /// </summary>
     public static void Whole(BalanceData data, List<LoadError> errors)
     {
@@ -79,6 +79,33 @@ internal static class LoadChecks
             Whole(file, name, name + ".json", errors);
         }
         Walk(data.Time.Walk, errors);
+        if (data.Map.Tracks is { } t) Tracks(t, errors);
+    }
+
+    /// <summary>
+    /// Числа троп (13.10, 14.6) — при загрузке, а не странным ходом игры (проверка core/tracks 30.11): распад за час — больше
+    /// нуля и не больше 1; keep — доля от 0 до 1; пороги по возрастанию — path_from больше нуля, road_from выше, cap не ниже
+    /// road_from и в тысячных помещается в int (натоптанность — int в тысячных прохода); тропа к постройке new_path — от
+    /// порога тропы до cap, иначе она не тропа; ширины — от нуля и по возрастанию: на них стоят отрезки ширины ступеней.
+    /// </summary>
+    static void Tracks(TracksSection t, List<LoadError> errors)
+    {
+        if (t.Decay.V is not { } decay || t.Keep.V is not { } keep || t.PathFrom.V is not { } path || t.RoadFrom.V is not { } road
+            || t.Cap.V is not { } cap || t.NewPath.V is not { } fresh || t.WidthPath.V is not { } w0 || t.WidthRoad.V is not { } w1
+            || t.WidthMax.V is not { } w2)
+            return; // пустое число — ошибка загрузчика раньше
+        var bad = new List<(string Name, string Text)>();
+        if (decay.Raw <= 0 || decay.Raw > Fx.Scale) bad.Add(("decay", $"{decay}: натоптанность за час × decay — больше 0 и не больше 1"));
+        if (keep.Raw < 0 || keep.Raw > Fx.Scale) bad.Add(("keep", $"{keep}: ступень уходит ниже доли порога — доля от 0 до 1"));
+        if (path.Raw <= 0) bad.Add(("path_from", $"{path}: порог тропы — больше нуля, иначе тропа — вся трава"));
+        if (road <= path) bad.Add(("road_from", $"{road}: порог дороги — выше порога тропы, {path}"));
+        if (cap < road) bad.Add(("cap", $"{cap}: больше не копится — не ниже порога дороги, {road}, иначе дорога не встанет"));
+        else if (cap.Raw > int.MaxValue) bad.Add(("cap", $"{cap}: натоптанность — int в тысячных прохода, больше {int.MaxValue / Fx.Scale} проходов в int не уместить"));
+        if (fresh < path || fresh > cap) bad.Add(("new_path", $"{fresh}: тропа к постройке (14.6) — от порога тропы, {path}, до cap, {cap}"));
+        if (w0.Raw < 0) bad.Add(("width_path", $"{w0} м: ширина — от нуля"));
+        if (w1 < w0) bad.Add(("width_road", $"{w1} м: дорога не уже тропы, {w0} м"));
+        if (w2 < w1) bad.Add(("width_max", $"{w2} м: во всю клетку — не уже дороги, {w1} м"));
+        foreach (var (name, text) in bad) errors.Add(new("map.json", "map.tracks." + name, null, text));
     }
 
     /// <summary>
@@ -89,16 +116,22 @@ internal static class LoadChecks
     /// </summary>
     public static void Construction(BalanceData data, List<LoadError> errors)
     {
+        Metres(data, data.Buildings.Construction, "buildings.json", "buildings.construction.", errors);
+        if (data.Map.Trees is { } trees) Metres(data, trees, "map.json", "map.trees.", errors);
+    }
+
+    /// <summary>Поля раздела в метрах (пометка [Whole(100)]): от нуля и меньше стороны самой малой карты.</summary>
+    static void Metres(BalanceData data, object section, string file, string prefix, List<LoadError> errors)
+    {
         var size = data.Map.Size;
         Fx? side = size.Small.V is { } cells && size.CellM.V is { } cell ? cells * cell : null;
-        foreach (var (name, value, whole) in Fields(data.Buildings.Construction))
+        foreach (var (name, value, whole) in Fields(section))
         {
             if (whole is not { Scale: 100 } || value is not P { V: { } v }) continue;
-            string at = "buildings.construction." + name;
             if (v.Raw < 0)
-                errors.Add(new("buildings.json", at, null, $"{v} м — меньше нуля: метры закладки (14.5, 14.9) — от нуля"));
+                errors.Add(new(file, prefix + name, null, $"{v} м — меньше нуля: метры у построек (14.5, 14.9) — от нуля"));
             else if (side is { } s && v >= s)
-                errors.Add(new("buildings.json", at, null, $"{v} м — не меньше стороны самой малой карты, {s} м: с таким числом закладка не встанет нигде"));
+                errors.Add(new(file, prefix + name, null, $"{v} м — не меньше стороны самой малой карты, {s} м: с таким числом закладка не встанет нигде"));
         }
     }
 

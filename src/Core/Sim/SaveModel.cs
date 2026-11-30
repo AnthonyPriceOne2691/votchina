@@ -191,7 +191,7 @@ public sealed class BuildingDto
     public required int Cy { get; init; }
     public required int Angle { get; init; }
     public required bool Built { get; init; }
-    /// <summary>Высота основания, см (физика: опора) — самая высокая земля под следом при закладке; при загрузке сверяется с землёй.</summary>
+    /// <summary>Высота основания, см (физика: опора) — середина суши по кольцу вокруг обвода при закладке; при загрузке сверяется с землёй.</summary>
     public required int Base { get; init; }
     /// <summary>Запас по ключам товаров (не по номерам: новая строка в goods.json не сдвигает сохранения); null — запаса нет.</summary>
     public required Dictionary<string, Fx>? Stock { get; init; }

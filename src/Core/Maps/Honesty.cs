@@ -87,8 +87,8 @@ public static class Honesty
     }
 
     /// <summary>
-    /// Изба 2×2 с углом в клетке i (угол в столбце не у правого края и не в нижней строке): достижимая суша под стройку и ровно —
-    /// то же правило места, что у стройки (<see cref="BuildGround"/>).
+    /// Изба 2×2 с углом в клетке i (угол в столбце не у правого края и не в нижней строке): достижимая суша под стройку, а
+    /// перепад по кольцу вокруг неё (4 × 4 клетки) не больше slope_max — то же правило места, что у стройки (<see cref="BuildGround"/>).
     /// </summary>
     internal static bool HouseFits(MapData map, bool[] reach, int i, int slopeCm)
     {
@@ -96,7 +96,7 @@ public static class Honesty
         ReadOnlySpan<int> house = [i, i + 1, i + n, i + n + 1];
         foreach (int j in house)
             if (!reach[j] || !BuildGround.Buildable((Land)map.LandLayer[j])) return false;
-        return BuildGround.Spread(map, house) <= slopeCm;
+        return BuildGround.RingSpread(map, i % n, i / n, 2, 2) <= slopeCm; // slopeCm — BuildGround.SlopeCm, та же мера, что SpreadFits
     }
 
     /// <summary>Пашня (3.5): места под клин, когда в таблицах есть farm_plots, — они заменяют строку клеток; иначе клетки пашни.</summary>

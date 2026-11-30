@@ -256,8 +256,11 @@ public static class MapHonestyTests
     [Test("3.5")]
     public static void Each_line_passes_at_the_norm_and_misses_one_below()
     {
-        // строка «место под город» — с нормой из map.json, а нет там поля — с порогом геймдизайнера (MapTownTests.WithTown)
-        var b = MapTownTests.WithTown;
+        // строка «место под город» — с нормой из map.json; нет там поля — с нормой, равной месту на этой карте: заглушку
+        // порога (MapTownTests.DesignerNorm, до слова геймдизайнера о кольце) камнями в круге не достать — кольцо 30.11
+        var b = Data.Map.Honest.BuildCells is null
+            ? Norms(("build_cells", (int)TownHave(AtNorm().Map, MapTownTests.WithTown)))
+            : MapTownTests.WithTown;
         var stones = TownStones(b);
         int r = Data.Map.Honest.Radius.Value.Whole32;
         Plot Fresh()

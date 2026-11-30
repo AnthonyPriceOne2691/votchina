@@ -149,23 +149,24 @@ public sealed class MapData
     /// <summary>Под постройку годится по виду земли (<see cref="BuildGround.Buildable"/>).</summary>
     public bool BuildableLand(int x, int y) => BuildGround.Buildable(LandAt(x, y));
 
-    /// <summary>Перепад высот по клеткам, см (<see cref="BuildGround.Spread"/>) — то же правило через карту: стройке не нужно знать помощника.</summary>
-    public int SpreadCm(ReadOnlySpan<int> cells) => BuildGround.Spread(this, cells);
-
     /// <summary>
-    /// Середина между самой высокой и самой низкой землёй по клеткам, см (вниз до сантиметра); клеток нет — 0. Высота основания
-    /// постройки (физика: опора; механика 14.9): под контуром выше неё срезают, ниже — подсыпают.
+    /// Высота суши в клетке, см: у воды — средняя соседней суши (как у окна, NearLand), нет соседней суши — своя. По ней кольцо
+    /// вокруг обвода меряет перепад и основание: под обводом окно рисует сушу, а не дно (механика 14.9).
     /// </summary>
-    public int MidCm(ReadOnlySpan<int> cells)
+    public int LandCm(int i)
     {
-        if (cells.IsEmpty) return 0;
-        int lo = int.MaxValue, hi = int.MinValue;
-        foreach (int i in cells)
-        {
-            lo = Math.Min(lo, Height[i]);
-            hi = Math.Max(hi, Height[i]);
-        }
-        return lo + (hi - lo) / 2;
+        int x = i % Size, y = i / Size;
+        if (LandAt(x, y) != Land.Water) return Height[i];
+        long sum = 0;
+        int count = 0;
+        for (int b = -1; b <= 1; b++)
+            for (int a = -1; a <= 1; a++)
+                if (In(x + a, y + b) && LandAt(x + a, y + b) != Land.Water)
+                {
+                    sum += Height[Index(x + a, y + b)];
+                    count++;
+                }
+        return count > 0 ? (int)Math.Floor((decimal)sum / count) : Height[i];
     }
 }
 
@@ -178,23 +179,32 @@ public static class BuildGround
     /// <summary>Под постройку годится по виду земли: не вода, не болото, не камень (заявка «край и карта», 29.11).</summary>
     public static bool Buildable(Land land) => land is not (Land.Water or Land.Bog or Land.Stone);
 
-    /// <summary>Перепад высот под постройкой не больше (buildings.json, construction.slope_max), в сантиметрах.</summary>
+    /// <summary>Перепад высот под постройкой не больше (buildings.json, construction.slope_max), в сантиметрах — порог в одном месте.</summary>
     public static int SlopeCm(BalanceData b)
     {
         ArgumentNullException.ThrowIfNull(b);
         return (b.Buildings.Construction.SlopeMax.Value * 100L).Whole32;
     }
 
-    /// <summary>Перепад высот по клеткам (номера клеток карты), в сантиметрах: самая высокая без самой низкой.</summary>
-    public static int Spread(MapData map, ReadOnlySpan<int> cells)
+    /// <summary>Перепад суши по кольцу вокруг постройки годится (14.9) — одна мера для закладки и для честности «место под город».</summary>
+    public static bool SpreadFits(BalanceData b, int spreadCm) => spreadCm <= SlopeCm(b);
+
+    /// <summary>
+    /// Перепад суши по кольцу вокруг постройки w × h клеток без поворота с углом в клетке (x, y), см: клетки x−1…x+w,
+    /// y−1…y+h — их середины ближе клетки к стенам (механика 14.9: земля окна под стенами лежит между их высотами). То же
+    /// правило, что у закладки (Sites, кольцо обвода), — для честности «место под город».
+    /// </summary>
+    public static int RingSpread(MapData map, int x, int y, int w, int h)
     {
         ArgumentNullException.ThrowIfNull(map);
         int lo = int.MaxValue, hi = int.MinValue;
-        foreach (int i in cells)
-        {
-            lo = Math.Min(lo, map.Height[i]);
-            hi = Math.Max(hi, map.Height[i]);
-        }
-        return cells.IsEmpty ? 0 : hi - lo;
+        for (int j = Math.Max(0, y - 1); j <= Math.Min(map.Size - 1, y + h); j++)
+            for (int i = Math.Max(0, x - 1); i <= Math.Min(map.Size - 1, x + w); i++)
+            {
+                int v = map.LandCm(j * map.Size + i);
+                lo = Math.Min(lo, v);
+                hi = Math.Max(hi, v);
+            }
+        return hi - lo;
     }
 }

@@ -15,7 +15,8 @@ public static class TracksTests
 {
     static readonly BalanceData T = Tables();
 
-    static BalanceData Tables()
+    /// <summary>Таблицы с тропами; houses больше нуля — столько изб на старте (start.json), для сети троп старта.</summary>
+    static BalanceData Tables(int houses = 0)
     {
         static JsonObject P(string name, double v, string unit) => new() { ["name"] = name, ["v"] = v, ["unit"] = unit, ["st"] = "прикидка" };
         var r = BalanceLoader.Load(n =>
@@ -32,8 +33,14 @@ public static class TracksTests
             if (n == "buildings")
             {
                 var bs = JsonNode.Parse(text)!;
-                foreach (var b in bs["buildings"]!.AsArray()) b!.AsObject().Remove("door_offset");
+                TestWorld.Plain(bs); // двери посередине, обводов нет, амбар 3×2 — тесты держат тропы и встречи, а не числа физики
                 return bs.ToJsonString();
+            }
+            if (n == "start" && houses > 0)
+            {
+                var start = JsonNode.Parse(text)!;
+                start["buildings"]!.AsArray().First(b => (string?)b!["building"] == "house")!["n"] = houses;
+                return start.ToJsonString();
             }
             if (n != "map") return text;
             var root = JsonNode.Parse(text)!;
@@ -85,24 +92,34 @@ public static class TracksTests
         Assert.Equal(Surface.Road, AfterHour(g, 7, 3, 303, Surface.Path), "300 — земляная дорога");
         Assert.Equal(Surface.Road, AfterHour(g, 8, 3, 210, Surface.Road), "дорога держится до 200");
         Assert.Equal(Surface.Path, AfterHour(g, 9, 3, 199, Surface.Road), "ниже 200 — снова тропа");
+        Assert.Equal(Surface.Grass, AfterHour(g, 10, 3, 0, Surface.Path), "тропа без натоптанности — трава: ступень — по натоптанности");
     }
 
+    [Probe("тропы: ступени")]
     [Test("13.10")]
     public static void No_stage_on_water_paving_and_only_a_path_under_a_tree()
     {
         var m = Meadow();
-        m.TreeLayer[m.Index(3, 5)] = (byte)TreeKind.Pine;
+        foreach (int x in new[] { 3, 6, 7 }) m.TreeLayer[m.Index(x, 5)] = (byte)TreeKind.Pine;
         m.LandLayer[m.Index(4, 5)] = (byte)Land.Water;
         var g = New(m);
         Assert.Equal(Surface.Path, AfterHour(g, 3, 5, 500, Surface.Grass), "у дерева — не выше тропы");
+        // порча проверки core/tracks 30.11 «дерево не мешает тропе стать дорогой»: прежде шли только от травы
+        Assert.Equal(Surface.Path, AfterHour(g, 6, 5, 500, Surface.Path), "тропа у дерева дорогой не становится");
+        Assert.Equal(Surface.Path, AfterHour(g, 7, 5, 500, Surface.Road), "дорога, где выросло дерево, — снова тропа");
         Assert.Equal(Surface.Grass, AfterHour(g, 4, 5, 500, Surface.Grass), "на воде (и на льду) ступени нет");
-        Assert.Equal(Surface.Paved, AfterHour(g, 5, 5, 0, Surface.Paved), "мостовая не зарастает");
+        // порча «мостовая со ступенями»: прежде мостовая была без натоптанности, и час её не трогал вовсе
+        Assert.Equal(Surface.Paved, AfterHour(g, 5, 5, 500, Surface.Paved), "мостовая — не дорога, сколько бы по ней ни ходили");
+        Assert.Equal(Surface.Square, AfterHour(g, 8, 5, 500, Surface.Square), "и площадь");
     }
 
+    [Probe("тропы: ширина")]
     [Test("13.10")]
     public static void Width_grows_and_shrinks_with_the_wear()
     {
-        var g = New(Meadow());
+        var m = Meadow();
+        m.TreeLayer[m.Index(12, 10)] = (byte)TreeKind.Pine;
+        var g = New(m);
         foreach (var (passes, cm) in new[] { (30, 40), (165, 120), (300, 200), (450, 250), (600, 300) })
         {
             int i = Cell(g, 10, 10);
@@ -115,6 +132,14 @@ public static class TracksTests
         Assert.Equal(40, g.TrackWidthCm(10, 10), "тропа, пока держится, — не уже «в одну ногу»");
         g.W.Map.SurfaceLayer[Cell(g, 10, 10)] = (byte)Surface.Grass;
         Assert.Equal(0, g.TrackWidthCm(10, 10), "трава — без тропы");
+        // ширина — в пределах ступени (проверка core/tracks 30.11): тропа — от 0,4 до 2 м, дорога — от 2 до 3 м
+        int tree = Cell(g, 12, 10);
+        g.W.Map.Wear[tree] = 496 * 1000;
+        g.W.Map.SurfaceLayer[tree] = (byte)Surface.Path;
+        Assert.Equal(200, g.TrackWidthCm(12, 10), "тропа под деревом при 496 проходах — не шире дороги (было 265 см)");
+        g.W.Map.Wear[Cell(g, 10, 10)] = 210 * 1000;
+        g.W.Map.SurfaceLayer[Cell(g, 10, 10)] = (byte)Surface.Road;
+        Assert.Equal(200, g.TrackWidthCm(10, 10), "дорога, что сходит (210 проходов), — не уже дороги (было 147 см)");
     }
 
     [Probe("тропы: протаптывание")]
@@ -155,6 +180,188 @@ public static class TracksTests
         g.Advance(50);
         long bytes = Allocated(() => g.Advance(g.Clock.HourTicks * 2));
         Assert.Equal(0L, bytes, "шаг с протаптыванием и часовой распад ничего не выделяют");
+    }
+
+    // ---------- по проверке core/tracks 30.11 ----------
+
+    /// <summary>Прогнать до первого тика после боя часов: до следующего — почти час, короткая ходка его не пересечёт.</summary>
+    static void JustAfterHour(Game g)
+    {
+        long h = g.Clock.HourTicks;
+        g.RunTo(g.W.Tick - g.W.Tick % h + h + 1);
+    }
+
+    /// <summary>Послать жителя и вести, пока не дойдёт; путь — каким его дал поиск.</summary>
+    static List<int> WalkTo(Game g, Resident r, int x, int y)
+    {
+        var o = g.Submit($"cheat walk {r.Id} {x} {y}");
+        Assert.True(o.Ok, o.Text);
+        g.Tick();
+        var path = r.Path.ToList();
+        for (int t = 0; t < 1000 && (r.X, r.Y) != (x, y); t++) g.Tick();
+        Assert.Equal((x, y), (r.X, r.Y), $"дошёл до ({x}, {y})");
+        return path;
+    }
+
+    [Probe("тропы: ступени")]
+    [Test("13.10")]
+    public static void Stage_rises_at_the_hour_not_on_the_step()
+    {
+        // ступени — раз в час: ступень с шага поднимала версию покрытия, и все поля к входам построек пересчитывались до 130
+        // раз в сутки. 29,5 + проход = 30,5 — порог перейдён, а ступень ждёт часа; за час × 0,992 — 30,256: тропа
+        var g = New(Meadow());
+        var r = g.W.Residents[0];
+        int cell = Cell(g, 5, 8);
+        JustAfterHour(g);
+        g.W.Map.Wear[cell] = 29_500;
+        (r.X, r.Y) = (4, 8);
+        int version = g.W.Map.SurfaceVersion;
+        WalkTo(g, r, 6, 8);
+        Assert.Equal(30_500, g.W.Map.Wear[cell], "проход — ровно +1");
+        Assert.Equal(Surface.Grass, (Surface)g.W.Map.SurfaceLayer[cell], "на шаге ступень не встаёт");
+        Assert.Equal(version, g.W.Map.SurfaceVersion, "версия покрытия на шаге та же: поля к входам не пересчитываются");
+        JustAfterHour(g);
+        Assert.Equal(30_256, g.W.Map.Wear[cell], "час: × 0,992");
+        Assert.Equal(Surface.Path, (Surface)g.W.Map.SurfaceLayer[cell], "на границе часа — тропа");
+    }
+
+    [Probe("тропы: протаптывание")]
+    [Test("13.10")]
+    public static void Every_step_treads_one_pass_straight_or_diagonal()
+    {
+        // порчи «проход +2» и «диагональ не топчет»: прежние тесты смотрели только на ступень и на потолок 600
+        var g = New(Meadow());
+        var r = g.W.Residents[0];
+        foreach (var (x0, y0, x1, y1, what) in new[] { (2, 12, 6, 16, "по диагонали"), (2, 4, 7, 4, "прямо") })
+        {
+            JustAfterHour(g);
+            (r.X, r.Y) = (x0, y0);
+            var path = WalkTo(g, r, x1, y1);
+            Assert.Equal(Math.Max(x1 - x0, y1 - y0), path.Count, what + ": путь по прямой");
+            foreach (int c in path) Assert.Equal(1000, g.W.Map.Wear[c], $"{what}: ({c % 32}, {c / 32}) — один проход");
+            Assert.Equal(0, g.W.Map.Wear[Cell(g, x0, y0)], what + ": клетку, откуда вышел, не топчут");
+        }
+    }
+
+    [Probe("тропы: протаптывание")]
+    [Test("14.7")]
+    public static void Paving_square_ice_and_bog_are_not_trodden()
+    {
+        // 14.7: под мостовой натоптанность пропадает; 13.10: на льду тропа не встаёт — он сам дорога; болото не топчут
+        var m = Meadow();
+        m.LandLayer[m.Index(6, 12)] = (byte)Land.Water; // зимой — лёд
+        m.LandLayer[m.Index(6, 20)] = (byte)Land.Bog;
+        var g = Game.New(T, new Settings(1, 32, Season.Winter), m);
+        g.W.Map.SetSurface(Cell(g, 4, 12), Surface.Paved);
+        g.W.Map.SetSurface(Cell(g, 5, 12), Surface.Square);
+        var r = g.W.Residents[0];
+        JustAfterHour(g);
+        (r.X, r.Y) = (2, 12);
+        var path = WalkTo(g, r, 8, 12);
+        var bare = new[] { Cell(g, 4, 12), Cell(g, 5, 12), Cell(g, 6, 12) };
+        Assert.True(bare.All(path.Contains), "шёл по мостовой, площади и льду");
+        Assert.Equal(1000, g.W.Map.Wear[Cell(g, 3, 12)], "по траве — проход");
+        foreach (int c in bare) Assert.Equal(0, g.W.Map.Wear[c], $"({c % 32}, 12): мостовую, площадь и лёд не топчут");
+        // натоптанность, что там осталась (мостовую положили на тропу, старое сохранение), час обнуляет
+        foreach (int c in bare.Append(Cell(g, 6, 20))) g.W.Map.Wear[c] = 100_000;
+        JustAfterHour(g);
+        foreach (int c in bare.Append(Cell(g, 6, 20))) Assert.Equal(0, g.W.Map.Wear[c], $"({c % 32}, {c / 32}): час — в ноль");
+        Assert.Equal(Surface.Paved, (Surface)g.W.Map.SurfaceLayer[Cell(g, 4, 12)], "мостовая — мостовая");
+        Assert.Equal(Surface.Grass, (Surface)g.W.Map.SurfaceLayer[Cell(g, 6, 12)], "на льду ступени нет");
+    }
+
+    /// <summary>Клетки троп от входа постройки: обход по восьми соседям по клеткам с тропой и натоптанностью не ниже least.</summary>
+    static bool[] TrailFrom(Game g, MapBuilding b, int least)
+    {
+        var map = g.W.Map;
+        var seen = new bool[map.Cells];
+        var queue = new Queue<int>();
+        int start = map.Index(b.Entry.X, b.Entry.Y);
+        seen[start] = true;
+        queue.Enqueue(start);
+        while (queue.TryDequeue(out int c))
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int x = c % map.Size + dx, y = c / map.Size + dy;
+                    if (!map.In(x, y) || seen[map.Index(x, y)]) continue;
+                    int j = map.Index(x, y);
+                    if ((Surface)map.SurfaceLayer[j] != Surface.Path || map.Wear[j] < least) continue;
+                    seen[j] = true;
+                    queue.Enqueue(j);
+                }
+        return seen;
+    }
+
+    [Probe("тропы: тропа к постройке")]
+    [Test("14.6")]
+    public static void At_the_start_trails_lead_from_every_house_to_the_barn()
+    {
+        // 14.6: «на старте от изб к амбару тропы уже лежат» — натоптанность на клетках пути не ниже new_path (60), ступень — тропа
+        // шесть изб — сеть всё равно одна: каждая постройка старта кладёт тропу к уже готовым, а не к ближней, что ещё без тропы
+        var wide = new MapData(64) { StartX = 32, StartY = 32 };
+        Array.Fill(wide.Height, (short)100);
+        var games = new List<Game> { New(Meadow()), Game.New(Tables(houses: 6), new Settings(1, 64, Season.Summer), wide) };
+        foreach (ulong seed in new ulong[] { 1, 2, 3 })
+            try { games.Add(Game.New(T, new Settings(seed, 64, Season.Summer))); }
+            catch (DishonestMapException) { }
+        Assert.True(games.Count >= 3, "партий " + games.Count);
+        foreach (var g in games)
+        {
+            var map = g.W.Map;
+            string where = $"карта {map.Size}, зерно {g.W.Settings.Seed}";
+            var barn = g.W.Buildings.First(b => b.Stock is not null);
+            var reached = TrailFrom(g, barn, 60_000);
+            var houses = g.W.Buildings.Where(b => b != barn).ToList();
+            Assert.True(houses.Count >= 2, where + ": изб на старте " + houses.Count);
+            foreach (var h in houses)
+                Assert.True(reached[map.Index(h.Entry.X, h.Entry.Y)], $"{where}: от избы №{h.Id} до амбара — по тропе");
+            int trail = 0;
+            for (int i = 0; i < map.Cells; i++)
+            {
+                if (map.Wear[i] == 0) continue;
+                trail++;
+                Assert.True(map.Wear[i] >= 60_000 && (Surface)map.SurfaceLayer[i] == Surface.Path, $"{where}: ({i % map.Size}, {i / map.Size}) — тропа не ниже 60");
+                Assert.False(g.W.Buildings.Any(b => b.Covers(i)) || map.LandLayer[i] is (byte)Land.Water or (byte)Land.Bog,
+                    $"{where}: тропа ({i % map.Size}, {i / map.Size}) — сквозь постройку или по воде");
+            }
+            Assert.True(trail >= 2, $"{where}: клеток троп {trail}");
+            Assert.True(g.W.Buildings.All(b => b.Built), where + ": постройки старта готовы");
+        }
+    }
+
+    [Probe("тропы: тропа к постройке")]
+    [Test("14.6")]
+    public static void Trail_of_the_first_building_ends_at_the_paving_and_leaves_it_paved()
+    {
+        // амбару, первому на старте, идти не к кому — кроме мостовой ряда 16: тропа ложится к ней (14.6: «до ближайшей тропы,
+        // дороги, мостовой») и кончается на ней, а мостовая остаётся мостовой, без натоптанности (14.7)
+        var m = Meadow();
+        for (int x = 0; x < 32; x++) m.SurfaceLayer[m.Index(x, 16)] = (byte)Surface.Paved;
+        var g = New(m);
+        var map = g.W.Map;
+        for (int x = 0; x < 32; x++)
+        {
+            Assert.Equal(Surface.Paved, map.SurfaceAt(x, 16), $"({x}, 16) — мостовая");
+            Assert.Equal(0, map.Wear[map.Index(x, 16)], $"({x}, 16) — без натоптанности");
+        }
+        bool reaches = Enumerable.Range(0, 32).Any(x => map.Wear[map.Index(x, 17)] >= 60_000);
+        Assert.True(reaches, "тропа дошла до мостовой: в ряду 17 есть клетка тропы");
+    }
+
+    [Test("14.6")]
+    public static void Without_tracks_the_start_lays_no_trails()
+    {
+        // раздела tracks в таблицах ещё нет — старт прежний: ни натоптанности, ни троп (хэши старта до и после правки сверены)
+        foreach (ulong seed in new ulong[] { 1, 2 })
+        {
+            Game g;
+            try { g = Game.New(TestWorld.B, new Settings(seed, 64, Season.Summer)); }
+            catch (DishonestMapException) { continue; }
+            Assert.True(g.W.Map.Wear.All(w => w == 0), $"зерно {seed}: натоптанности нет");
+            Assert.True(g.W.Map.SurfaceLayer.All(s => s == (byte)Surface.Grass), $"зерно {seed}: троп нет");
+            Assert.Equal(0, g.W.Map.SurfaceVersion, $"зерно {seed}: покрытие не менялось");
+        }
     }
 
     [Test("13.10")]

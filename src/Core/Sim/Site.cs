@@ -12,22 +12,44 @@ public sealed partial class Game
     /// <summary>Клетка в сантиметрах (map.size.cell_m).</summary>
     public int CellCm => (B.Map.Size.CellM.Value * 100L).Whole32;
 
-    static int Cm(P metres) => (metres.Value * 100L).Whole32;
-
     internal int NewIdPeek() => W.NextId;
 
-    /// <summary>Постройка в месте (середина в см, угол): занятые клетки и клетка входа у двери — по правилам 14.5.</summary>
-    internal MapBuilding MakeBuilding(int id, int settlement, Building def, int cx, int cy, int angle)
+    /// <summary>Постройка в месте — <see cref="Sites.Make"/>.</summary>
+    internal MapBuilding MakeBuilding(int id, int settlement, Building def, int cx, int cy, int angle) => Sites.Make(this, id, settlement, def, cx, cy, angle);
+
+    /// <summary>Годится ли место — <see cref="Sites.Check"/>.</summary>
+    internal Outcome? CheckSite(int settlement, Building def, MapBuilding nb) => Sites.Check(this, settlement, def, nb);
+}
+
+/// <summary>
+/// Закладка своим классом (связность Game, CA1506): постройка в месте и проверка места — для команды стройки, старта и
+/// загрузки. Всё в целых: сантиметры, синусы × One.
+/// </summary>
+internal static class Sites
+{
+    static int Cm(P metres) => (metres.Value * 100L).Whole32;
+
+    /// <summary>
+    /// Постройка в месте (середина в см, угол) — по правилам 14.5 и физике (§12, 14.9): занятые клетки — участок по пяти
+    /// точкам и, если есть обвод, середины ближе 0,3 м к нему; опора — клетки под обводом; перепад и основание — по кольцу
+    /// вокруг обвода; закрытые ходы у обвода; клетка входа у двери — мимо занятых.
+    /// </summary>
+    public static MapBuilding Make(Game g, int id, int settlement, Building def, int cx, int cy, int angle)
     {
-        var c = B.Buildings.Construction;
+        var c = g.B.Buildings.Construction;
+        var map = g.W.Map;
+        int cell = g.CellCm;
         var shape = new Footprint(cx, cy, angle, def.Size[0], def.Size[1]);
-        int[] cells = shape.Cells(W.Map, CellCm);
-        int[] support = shape.Touched(W.Map, CellCm);
+        var boxes = Outline.Boxes(shape, def, cell);
+        int[] cells = shape.Cells(map, cell);
+        if (def.Outline is not null) cells = [.. cells.Union(Outline.Blocked(map, cell, boxes)).Order()];
+        var (lo, hi) = Outline.Range(map, Outline.Ring(map, cell, boxes));
         int door = def.DoorOffset is { } off ? (off * 100L).Whole32 : 0;
-        var entry = shape.Entry(CellCm, door, Cm(c.DoorAhead), Cm(c.DoorStep), cells, W.Map.Size);
+        var entry = shape.Entry(cell, door, Cm(c.DoorAhead), Cm(c.DoorStep), cells, map.Size);
         return new MapBuilding
         {
-            Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Support = support, BaseCm = W.Map.MidCm(support), Entry = entry,
+            Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Support = Outline.Touched(map, cell, boxes),
+            BaseCm = lo + (hi - lo) / 2, SpreadCm = hi - lo, Shut = def.Outline is null ? [] : Outline.Shut(map, cell, boxes, cells), Entry = entry,
         };
     }
 
@@ -35,32 +57,29 @@ public sealed partial class Game
     /// Полосы зазора 14.9 в см. Переход (заявка «сдвиг двери», 30.11): есть side_margin — с боков и сзади он, иначе половина
     /// прежнего gap; есть front_margin — перед дверью он, иначе как с боков. Без новых чисел — gap / 2 со всех сторон, как было.
     /// </summary>
-    internal Margins Margins
+    public static Margins MarginsOf(Game g)
     {
-        get
-        {
-            var c = B.Buildings.Construction;
-            int side = c.SideMargin is { } s ? Cm(s)
-                : c.Gap is { } gap ? Cm(gap) / 2 : throw new InvalidOperationException("нет полосы зазора: ни side_margin, ни gap (загрузка таблиц это ловит)");
-            return new(c.FrontMargin is { } f ? Cm(f) : side, side);
-        }
+        var c = g.B.Buildings.Construction;
+        int side = c.SideMargin is { } s ? Cm(s)
+            : c.Gap is { } gap ? Cm(gap) / 2 : throw new InvalidOperationException("нет полосы зазора: ни side_margin, ни gap (загрузка таблиц это ловит)");
+        return new(c.FrontMargin is { } f ? Cm(f) : side, side);
     }
 
     static string M(long cm) => Ru.Num((decimal)cm / 100);
 
     /// <summary>Годится ли место: кусок линии, край, клетки и полосы зазора, перепад высот, вход, место постройки, достижимость от амбара.</summary>
-    internal Outcome? CheckSite(int settlement, Building def, MapBuilding nb) =>
-        CheckLine(def) ?? CheckBounds(nb) ?? CheckCells(nb) ?? CheckEntry(nb) ?? CheckNear(def, nb) ?? CheckReach(settlement, nb);
+    public static Outcome? Check(Game g, int settlement, Building def, MapBuilding nb) =>
+        CheckLine(def) ?? CheckBounds(g, nb) ?? CheckCells(g, nb) ?? CheckEntry(g, nb) ?? CheckNear(g, def, nb) ?? CheckReach(g, settlement, nb);
 
     /// <summary>Кусок линии (тын) ставят ломаной — правило этапа 5; до него честный отказ, а не одиночный столб. Проверка общая для команды и старта.</summary>
     static Outcome? CheckLine(Building def) =>
         def.Line ? Outcome.No("line_not_ready", $"«{def.Name}» ставят ломаной линией — это правило в ядре ещё не сделано (этап 5)") : null;
 
     /// <summary>Край 14.9: постройка, раздутая на свои полосы, — внутри карты, ужатой на полосу с боков.</summary>
-    Outcome? CheckBounds(MapBuilding nb)
+    static Outcome? CheckBounds(Game g, MapBuilding nb)
     {
-        var m = Margins;
-        if (nb.Cells.Length == 0 || !nb.Shape.InsideMap(CellCm, W.Map.Size * CellCm, m, m.Side))
+        var m = MarginsOf(g);
+        if (nb.Cells.Length == 0 || !nb.Shape.InsideMap(g.CellCm, g.W.Map.Size * g.CellCm, m, m.Side))
             return Outcome.No("edge", m.Front == m.Side ? $"до края карты меньше {M(2 * m.Side)} м (14.9)"
                 : $"до края карты меньше {M(2 * m.Side)} м от стены или {M(m.Front + m.Side)} м от двери (14.9)");
         return null;
@@ -70,9 +89,9 @@ public sealed partial class Game
     /// Клетки под постройкой: правило места (вид земли и перепад — <see cref="BuildGround"/>, как у честности карты) и дерево —
     /// по всем клеткам опоры, которых след касается (физика: всё стоит на опоре); занято — по занятым клеткам; зазор.
     /// </summary>
-    Outcome? CheckCells(MapBuilding nb)
+    static Outcome? CheckCells(Game g, MapBuilding nb)
     {
-        var map = W.Map;
+        var map = g.W.Map;
         foreach (int i in nb.Support)
         {
             int x = i % map.Size, y = i / map.Size;
@@ -81,44 +100,44 @@ public sealed partial class Game
             if (map.HasTree(x, y)) return Outcome.No("tree", $"клетка ({x}, {y}): дерево — место сначала расчистят лесорубы (14.1)");
         }
         foreach (int i in nb.Cells)
-            foreach (var o in W.Buildings)
-                if (o.Covers(i)) return Outcome.No("occupied", $"клетка ({i % map.Size}, {i / map.Size}) занята: «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
-        var m = Margins;
-        foreach (var o in W.Buildings)
-            if (Footprint.Overlap(nb.Shape, o.Shape, CellCm, m))
+            foreach (var o in g.W.Buildings)
+                if (o.Covers(i)) return Outcome.No("occupied", $"клетка ({i % map.Size}, {i / map.Size}) занята: «{g.B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
+        var m = MarginsOf(g);
+        foreach (var o in g.W.Buildings)
+            if (Footprint.Overlap(nb.Shape, o.Shape, g.CellCm, m))
                 return Outcome.No("too_close", m.Front == m.Side
-                    ? $"до «{B.BuildingOrThrow(o.Type).Name}» №{o.Id} меньше {M(2 * m.Side)} м от стены до стены (14.9)"
-                    : $"тесно с «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: у каждой постройки своя полоса — {M(m.Front)} м перед дверью "
+                    ? $"до «{g.B.BuildingOrThrow(o.Type).Name}» №{o.Id} меньше {M(2 * m.Side)} м от стены до стены (14.9)"
+                    : $"тесно с «{g.B.BuildingOrThrow(o.Type).Name}» №{o.Id}: у каждой постройки своя полоса — {M(m.Front)} м перед дверью "
                         + $"и {M(m.Side)} м с боков и сзади, а тут полосы заходят друг на друга (14.9)");
-        int spread = map.SpreadCm(nb.Support); // правило места одно с честностью карты (BuildGround); Cm — то же, что SlopeCm
-        if (spread > Cm(B.Buildings.Construction.SlopeMax))
-            return Outcome.No("slope", $"перепад высот под постройкой {Ru.Num((decimal)spread / 100)} м, можно не больше {B.Buildings.Construction.SlopeMax.Value} (14.9)");
-        return CheckLevel(nb, spread);
+        int spread = nb.SpreadCm; // по кольцу вокруг обвода — правило места одно с честностью карты (BuildGround)
+        if (!BuildGround.SpreadFits(g.B, spread))
+            return Outcome.No("slope", $"перепад высот под постройкой {Ru.Num((decimal)spread / 100)} м, можно не больше {g.B.Buildings.Construction.SlopeMax.Value} (14.9)");
+        return CheckLevel(g, nb, spread);
     }
 
     /// <summary>
     /// Срезать и подсыпать под постройкой не больше level_max (14.9): основание — середина высшей и низшей земли, так что
     /// срезают и подсыпают поровну, по половине перепада. Нет поля — правила нет, есть только slope_max.
     /// </summary>
-    Outcome? CheckLevel(MapBuilding nb, int spread)
+    static Outcome? CheckLevel(Game g, MapBuilding nb, int spread)
     {
-        if (B.Buildings.Construction.LevelMax is not { } level) return null;
+        if (g.B.Buildings.Construction.LevelMax is not { } level) return null;
         int cut = spread - spread / 2; // выше основания — срезать (основание — середина, вниз до сантиметра)
         if (cut > Cm(level))
             return Outcome.No("level", $"под постройкой срезать и подсыпать по {Ru.Num((decimal)cut / 100)} м, можно не больше {level.Value} (14.9)");
         return null;
     }
 
-    Outcome? CheckEntry(MapBuilding nb)
+    static Outcome? CheckEntry(Game g, MapBuilding nb)
     {
-        var map = W.Map;
+        var map = g.W.Map;
         var (ex, ey) = nb.Entry;
         // своей клетки вход не получает (Footprint.Entry), чужую — проверяем
-        if (!map.In(ex, ey) || !map.Walkable(ex, ey) || map.HasTree(ex, ey) || W.Buildings.Exists(o => o.Covers(map.Index(ex, ey))))
+        if (!map.In(ex, ey) || !map.Walkable(ex, ey) || map.HasTree(ex, ey) || g.W.Buildings.Exists(o => o.Covers(map.Index(ex, ey))))
             return Outcome.No("entry_blocked", $"перед входом ({ex}, {ey}) должна быть суша без постройки и без дерева (14.5)");
-        foreach (var o in W.Buildings)
+        foreach (var o in g.W.Buildings)
             if (map.In(o.Entry.X, o.Entry.Y) && nb.Covers(map.Index(o.Entry.X, o.Entry.Y)))
-                return Outcome.No("blocks_entry", $"постройка закрыла бы вход «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
+                return Outcome.No("blocks_entry", $"постройка закрыла бы вход «{g.B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
         return null;
     }
 
@@ -126,19 +145,19 @@ public sealed partial class Game
     /// Место постройки (заявки «край и карта», «дерево построек»): «у воды», «у болота» — по занятым клеткам; «у леса», «у камня»,
     /// «у глины» — в радиусе работы от середины. «На берегу» и «на тыне» — правила этапов 4 и 6: пока отказ, а не молчаливое «можно».
     /// </summary>
-    Outcome? CheckNear(Building def, MapBuilding nb)
+    static Outcome? CheckNear(Game g, Building def, MapBuilding nb)
     {
-        var map = W.Map;
+        var map = g.W.Map;
         return def.Place switch
         {
             null => null,
-            Building.PlaceWater => Touches(nb, (x, y) => map.WaterAt(x, y) is { Fish.Raw: > 0 }) ? null
+            Building.PlaceWater => Touches(g, nb, (x, y) => map.WaterAt(x, y) is { Fish.Raw: > 0 }) ? null
                 : Outcome.No("not_near_water", $"«{def.Name}» ставят у воды: хоть одна клетка постройки должна граничить с водой, где есть рыба"),
-            Building.PlaceBog => Touches(nb, (x, y) => map.LandAt(x, y) == Land.Bog) ? null
+            Building.PlaceBog => Touches(g, nb, (x, y) => map.LandAt(x, y) == Land.Bog) ? null
                 : Outcome.No("not_near_bog", $"«{def.Name}» ставят у болота: хоть одна клетка постройки должна граничить с болотом"),
-            Building.PlaceForest => NearForest(def, nb),
-            Building.PlaceStone => NearAny(def, nb, "not_near_stone", "камня", (x, y) => map.LandAt(x, y) == Land.Stone || map.ItemAt(x, y) == Item.StoneDeposit),
-            Building.PlaceClay => NearAny(def, nb, "not_near_clay", "глины", (x, y) => map.ItemAt(x, y) == Item.Clay),
+            Building.PlaceForest => NearForest(g, def, nb),
+            Building.PlaceStone => NearAny(g, def, nb, "not_near_stone", "камня", (x, y) => map.LandAt(x, y) == Land.Stone || map.ItemAt(x, y) == Item.StoneDeposit),
+            Building.PlaceClay => NearAny(g, def, nb, "not_near_clay", "глины", (x, y) => map.ItemAt(x, y) == Item.Clay),
             _ => Outcome.No("place_not_ready", $"«{def.Name}» ставят «{def.Place}» — это правило в ядре ещё не сделано"),
         };
     }
@@ -146,24 +165,24 @@ public sealed partial class Game
     /// <summary>Радиус работы в клетках — только у мест из <see cref="Building.RadiusPlaces"/>: там загрузка ручается, что он целый, от 1 до <see cref="Building.RadiusMax"/>.</summary>
     static int WorkRadius(Building def) => def.Radius?.Whole32 ?? 0;
 
-    Outcome? NearForest(Building def, MapBuilding nb)
+    static Outcome? NearForest(Game g, Building def, MapBuilding nb)
     {
-        int need = B.Buildings.Construction.ForestPlaceTrees.Value.Whole32;
-        int have = CountAround(nb.Cx, nb.Cy, WorkRadius(def), W.Map.HasTree);
+        int need = g.B.Buildings.Construction.ForestPlaceTrees.Value.Whole32;
+        int have = CountAround(g, nb.Cx, nb.Cy, WorkRadius(def), g.W.Map.HasTree);
         return have >= need ? null : Outcome.No("not_near_forest", $"«{def.Name}» ставят у леса: в радиусе работы деревьев {have}, нужно {need}");
     }
 
     /// <summary>«У камня», «у глины»: в радиусе работы хоть одна клетка, где верно test; what — чего ищем («камня»).</summary>
-    Outcome? NearAny(Building def, MapBuilding nb, string code, string what, Func<int, int, bool> test)
+    static Outcome? NearAny(Game g, Building def, MapBuilding nb, string code, string what, Func<int, int, bool> test)
     {
         int r = WorkRadius(def);
-        return CountAround(nb.Cx, nb.Cy, r, test) > 0 ? null : Outcome.No(code, $"«{def.Name}» ставят у {what}: в радиусе работы ({r} {Ru.Plural(r, "клетка", "клетки", "клеток")}) нет {what}");
+        return CountAround(g, nb.Cx, nb.Cy, r, test) > 0 ? null : Outcome.No(code, $"«{def.Name}» ставят у {what}: в радиусе работы ({r} {Ru.Plural(r, "клетка", "клетки", "клеток")}) нет {what}");
     }
 
     /// <summary>Хоть одна занятая клетка граничит стороной с клеткой, где верно test.</summary>
-    bool Touches(MapBuilding nb, Func<int, int, bool> test)
+    static bool Touches(Game g, MapBuilding nb, Func<int, int, bool> test)
     {
-        var map = W.Map;
+        var map = g.W.Map;
         foreach (int i in nb.Cells)
         {
             int x = i % map.Size, y = i / map.Size;
@@ -174,10 +193,10 @@ public sealed partial class Game
     }
 
     /// <summary>Клетки, где верно test, — серединой в радиусе r клеток от точки (cx, cy) в см.</summary>
-    int CountAround(int cx, int cy, int r, Func<int, int, bool> test)
+    static int CountAround(Game g, int cx, int cy, int r, Func<int, int, bool> test)
     {
-        var map = W.Map;
-        int cell = CellCm, n = 0;
+        var map = g.W.Map;
+        int cell = g.CellCm, n = 0;
         long r2 = (long)r * cell * r * cell;
         int x0 = Math.Max(0, Footprint.FloorDiv(cx - (long)r * cell, cell)), x1 = Math.Min(map.Size - 1, Footprint.FloorDiv(cx + (long)r * cell, cell));
         int y0 = Math.Max(0, Footprint.FloorDiv(cy - (long)r * cell, cell)), y1 = Math.Min(map.Size - 1, Footprint.FloorDiv(cy + (long)r * cell, cell));
@@ -196,23 +215,23 @@ public sealed partial class Game
     /// постройки поселения, то есть с меньшим номером (выбор геймдизайнера 30.11, механика 14.5; заявка судье «лёд и старт»).
     /// Готовых построек нет (первая постройка старта) — проверять нечего. «По суше» — как у пути (13.7): зимой и по льду.
     /// </summary>
-    Outcome? CheckReach(int settlement, MapBuilding nb)
+    static Outcome? CheckReach(Game g, int settlement, MapBuilding nb)
     {
-        var from = W.Buildings.Find(o => o.Settlement == settlement && o.Built && o.Stock is not null)
-            ?? W.Buildings.Find(o => o.Settlement == settlement && o.Built);
+        var from = g.W.Buildings.Find(o => o.Settlement == settlement && o.Built && o.Stock is not null)
+            ?? g.W.Buildings.Find(o => o.Settlement == settlement && o.Built);
         if (from is null) return null;
-        string name = from.Stock is not null ? "от амбара" : $"от «{B.BuildingOrThrow(from.Type).Name}» №{from.Id}";
-        var seen = Reach.From(W.Map, W.Buildings, from.Entry, nb.Cells, IceWalkable);
-        if (!Reach.Has(W.Map, seen, nb.Entry))
+        string name = from.Stock is not null ? "от амбара" : $"от «{g.B.BuildingOrThrow(from.Type).Name}» №{from.Id}";
+        var seen = Reach.From(g.W.Map, g.W.Buildings, from.Entry, nb, Ice(g));
+        if (!Reach.Has(g.W.Map, seen, nb.Entry))
             return Outcome.No("unreachable", $"до входа не дойти по суше {name}");
-        foreach (var o in W.Buildings)
-            if (o.Settlement == settlement && !Reach.Has(W.Map, seen, o.Entry))
-                return Outcome.No("locks_entry", $"закладка отрезала бы «{B.BuildingOrThrow(o.Type).Name}» №{o.Id}: к его входу не дойти {name}");
+        foreach (var o in g.W.Buildings)
+            if (o.Settlement == settlement && !Reach.Has(g.W.Map, seen, o.Entry))
+                return Outcome.No("locks_entry", $"закладка отрезала бы «{g.B.BuildingOrThrow(o.Type).Name}» №{o.Id}: к его входу не дойти {name}");
         return null;
     }
 
     /// <summary>Лёд проходим, если по льду в сезоне партии ходят (seasons.roads.river_ice больше нуля; сезон в партии не меняется).</summary>
-    bool IceWalkable => B.Seasons.Roads.RiverIce[W.Settings.Season].Raw > 0;
+    static bool Ice(Game g) => g.B.Seasons.Roads.RiverIce[g.W.Settings.Season].Raw > 0;
 
     static string LandCode(Land l) => l switch { Land.Water => "water", Land.Bog => "bog", Land.Stone => "stone", _ => "land" };
 

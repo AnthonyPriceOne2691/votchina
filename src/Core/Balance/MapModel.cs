@@ -14,6 +14,31 @@ public sealed class MapFile
     public TracksSection? Tracks { get; init; }
     /// <summary>Встречные на тропе (механика 13.5). Нет раздела — встречи не считаются: раздел завело ядро, числа вносит геймдизайнер.</summary>
     public MeetSection? Meet { get; init; }
+    /// <summary>Деревья у построек (14.3, 14.9; физика): дистанции пород. Нет раздела — правила нет: раздел завело ядро, числа вносит геймдизайнер.</summary>
+    public TreesSection? Trees { get; init; }
+}
+
+/// <summary>
+/// Деревья у построек (механика 14.3, 14.9; физика: ветви не проходят сквозь стены): от ствола до обвода постройки — не ближе
+/// дистанции породы, иначе закладка ждёт рубки. Посадка и подрост — не ближе тех же дистанций, берёза — birch_young. Сосна
+/// у стены — pine_low, если конёк постройки не выше ridge_max_for_pine (крона выше крыши), иначе pine.
+/// </summary>
+public sealed class TreesSection : Section
+{
+    [Whole(100)]
+    public required P Spruce { get; init; }
+    [Whole(100)]
+    public required P Birch { get; init; }
+    [Whole(100)]
+    public required P BirchYoung { get; init; }
+    [Whole(100)]
+    public required P Oak { get; init; }
+    [Whole(100)]
+    public required P Pine { get; init; }
+    [Whole(100)]
+    public required P PineLow { get; init; }
+    [Whole(100)]
+    public required P RidgeMaxForPine { get; init; }
 }
 
 /// <summary>
@@ -35,7 +60,9 @@ public sealed class MeetSection : Section
 /// <summary>
 /// Тропы протаптываются сами (механика 13.10): вошёл в клетку — +1 проход; раз в час натоптанность × decay; не больше cap.
 /// Ступени: трава → тропа от path_from → земляная дорога от road_from; ступень уходит ниже keep × её порога.
-/// Ширина для клиента — по прямой между точками (path_from; width_path), (road_from; width_road), (cap; width_max); ширины ядро берёт в сантиметрах.
+/// Ширина для клиента — по прямой между точками (path_from; width_path), (road_from; width_road), (cap; width_max) и в пределах ступени:
+/// тропа — от width_path до width_road, дорога — от width_road до width_max; ширины ядро берёт в сантиметрах.
+/// Числа проверяются при загрузке (LoadChecks.Tracks): пороги и ширины — по возрастанию, доли — от 0 до 1, cap в тысячных — в int.
 /// </summary>
 public sealed class TracksSection : Section
 {
