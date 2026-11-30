@@ -11,9 +11,10 @@ namespace Votchina.Core.Sim;
 /// yield_ticks и не меньше, чем нужно встречному, иначе он вернулся бы на тропу прямо перед ним.
 /// Сквозь друг друга не проходят (физика, производство §16): занятость клеток живая — шагнул, и сосед видит это в тот же
 /// тик. Иначе двое, что в один тик входят в одну клетку с двух сторон, разошлись бы друг сквозь друга без встречи.
-/// «Встреча скоро» — ровно за ForecastTicks тиков до встречи, с её тиком. Предсказание повторяет шаг тика для двоих и не
-/// знает о будущих уступках третьих; о встрече, ставшей видной позже (путь дали меньше чем за ForecastTicks), окно узнаёт
-/// в её тик — по «уступил» или «встрече плечом».
+/// «Встреча скоро» — ровно за ForecastTicks тиков до встречи, с её тиком. Предсказание повторяет шаг тика для двоих; если
+/// на пути одного из них стоит третий идущий, предсказания нет — лучше поздно, чем клип уступки впустую. О встрече, ставшей
+/// видной позже (путь дали меньше чем за ForecastTicks, или третий ушёл с дороги), окно узнаёт в её тик — по «уступил»
+/// или «встрече плечом».
 /// Занятость и предсказание — не состояние; уступка (Hold у жителя) — состояние, в сохранении.
 /// </summary>
 internal sealed class Meetings
@@ -184,11 +185,15 @@ internal sealed class Meetings
         public long Progress;
     }
 
+    /// <summary>Шаг одного в предсказании: шёл дальше, встретил другого или упёрся в третьего идущего.</summary>
+    enum Sim { Walk, Meet, Third }
+
     /// <summary>
     /// Через сколько тиков встретятся a и b, если их пути и уступки других не изменятся: тот же шаг, что в тике (стоит, пока
-    /// Hold; копит по 1000; шагает, пока хватает), в том же порядке — меньший номер в списке первым. null — не в ForecastTicks.
+    /// Hold; копит по 1000; шагает, пока хватает), в том же порядке — меньший номер в списке первым. null — не в ForecastTicks
+    /// или на пути одного из них стоит третий идущий: тогда двоих не предсказать.
     /// </summary>
-    static Foresight? Predict(Game g, int a, int b)
+    Foresight? Predict(Game g, int a, int b)
     {
         var ra = g.W.Residents[a];
         var rb = g.W.Residents[b];
@@ -197,28 +202,45 @@ internal sealed class Meetings
         var wa = new Walk { Cell = ra.Y * n + ra.X, At = ra.PathAt, Hold = ra.Hold, Progress = ra.Progress };
         var wb = new Walk { Cell = rb.Y * n + rb.X, At = rb.PathAt, Hold = rb.Hold, Progress = rb.Progress };
         for (int t = 1; t <= ForecastTicks; t++)
-            if (Step(g, ra, ref wa, rb, wb) || Step(g, rb, ref wb, ra, wa)) return new Foresight(t, wa.Cell, wb.Cell);
+        {
+            var sa = Step(g, ra, ref wa, rb, wb);
+            var sb = sa == Sim.Walk ? Step(g, rb, ref wb, ra, wa) : Sim.Walk;
+            if (sa == Sim.Third || sb == Sim.Third) return null;
+            if (sa == Sim.Meet || sb == Sim.Meet) return new Foresight(t, wa.Cell, wb.Cell);
+        }
         return null;
     }
 
-    /// <summary>Шаг тика за одного в предсказании; true — на этом шаге встреча.</summary>
-    static bool Step(Game g, Resident r, ref Walk w, Resident other, Walk o)
+    /// <summary>Шаг тика за одного в предсказании.</summary>
+    Sim Step(Game g, Resident r, ref Walk w, Resident other, Walk o)
     {
         if (w.Hold > 0)
         {
             if (w.Hold > 1 || !Faces(r, w, other, o)) w.Hold--;
-            return false;
+            return Sim.Walk;
         }
         w.Progress += 1000;
         while (w.At < r.Path.Count)
         {
             int next = r.Path[w.At];
             long cost = StepCost(g, w.Cell, next);
-            if (w.Progress < cost) return false;
-            if (next == o.Cell && o.Hold == 0 && o.At < other.Path.Count && other.Path[o.At] == w.Cell) return true;
+            if (w.Progress < cost) return Sim.Walk;
+            if (next == o.Cell && o.Hold == 0 && o.At < other.Path.Count && other.Path[o.At] == w.Cell) return Sim.Meet;
+            if (ThirdIn(g, next, r, other)) return Sim.Third;
             w.Progress -= cost;
             w.Cell = next;
             w.At++;
+        }
+        return Sim.Walk;
+    }
+
+    /// <summary>В клетке идёт кто-то третий — не r и не other.</summary>
+    bool ThirdIn(Game g, int cell, Resident r, Resident other)
+    {
+        for (int k = head[cell] - 1; k >= 0; k = nextIn[k] - 1)
+        {
+            var x = g.W.Residents[k];
+            if (x != r && x != other && x.PathAt < x.Path.Count) return true;
         }
         return false;
     }
