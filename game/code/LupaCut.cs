@@ -33,12 +33,15 @@ public partial class LupaCut : Node3D
     public bool Frozen { get; set; }
 
     /// <summary>Сколько сеток постройки знают вырез (шейдер объявил lupa_open) — для самопроверки: у избы не ноль.</summary>
-    public int CutMeshCount => meshes.Count(m => StartBuildings.Declares(m, "lupa_open"));
+    public int CutMeshCount => shellCut.Count;
 
     /// <summary>Рамка постройки в её осях — по ней лупа ловит луч через курсор.</summary>
     public Aabb Box { get; private set; }
 
     readonly List<MeshInstance3D> meshes = [];
+    List<MeshInstance3D> shellCut = [];                    // сетки постройки, чей шейдер знает вырез, — один раз при Setup
+    List<MeshInstance3D> insideCut = [];                   // то же у убранства — один раз при загрузке
+    (float E, float Door, Vector3 Eye, int Inside) sent = (-1f, -1f, Vector3.Zero, -1);   // что уже ушло в шейдеры
     string interiorPath = "";
     JsonNode? interiorInfo;
     LupaInterior? interior;
@@ -64,6 +67,7 @@ public partial class LupaCut : Node3D
         Box = meshes.Count == 0 ? new Aabb(Vector3.Zero, Vector3.One)
             : meshes.Skip(1).Aggregate((inv * meshes[0].GlobalTransform) * meshes[0].GetAabb(), (b, m) => b.Merge((inv * m.GlobalTransform) * m.GetAabb()));
         top = Box.End.Y;
+        shellCut = meshes.Where(m => StartBuildings.Declares(m, "lupa_open")).ToList();
         ReadSizes(info?["params"] ?? stages?["params"]);
         ReadDoor(stages);
         interiorPath = interior;
@@ -170,18 +174,22 @@ public partial class LupaCut : Node3D
         interior = new LupaInterior { Name = "interior", Frozen = Frozen };
         AddChild(interior);
         interior.Build(interiorPath, interiorInfo);
+        insideCut = interior.CutMeshes.Where(m => StartBuildings.Declares(m, "lupa_open")).ToList();
     }
 
     /// <summary>Числа выреза в каждую сетку: плоскость — к камере по (x, z), высоты — верх стен, пенёк, верх постройки.</summary>
     void Push(float e, float door)
     {
+        // слать только перемены: закрытая постройка и стоящая камера — ни одного вызова (проверка кода 30.11, п. 7)
+        var camera = GetViewport()?.GetCamera3D()?.GlobalPosition ?? Vector3.Zero;
+        var key = (e, door, e > 0f ? camera : Vector3.Zero, insideCut.Count);
+        if (key == sent)
+            return;
+        sent = key;
         var eye = GetViewport()?.GetCamera3D()?.GlobalPosition ?? GlobalPosition + new Vector3(0f, 10f, 10f);
-        var inside = interior?.CutMeshes ?? [];
         float glow = (Night && interiorPath.Length > 0 ? 6f : 0f) * (1f - e);
-        foreach (var (mi, shell) in meshes.Select(m => (m, true)).Concat(inside.Select(m => (m, false))))
+        foreach (var (mi, shell) in shellCut.Select(m => (m, true)).Concat(insideCut.Select(m => (m, false))))
         {
-            if (!StartBuildings.Declares(mi, "lupa_open"))
-                continue;
             var inv = mi.GlobalTransform.AffineInverse();
             Vector3 c = inv * GlobalPosition, eyeLocal = inv * eye;
             var n = new Vector2(eyeLocal.X - c.X, eyeLocal.Z - c.Z);
