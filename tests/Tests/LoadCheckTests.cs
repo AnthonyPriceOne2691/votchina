@@ -50,6 +50,9 @@ public static class LoadCheckTests
             ("map", r => r["size"]!["cell_m"]!["v"] = 3e7, "map.size.cell_m", "слишком большое"),
             ("map", r => r["size"]!["cell_m"]!["v"] = 3.005, "map.size.cell_m", "сантиметров"),
             ("buildings", r => r["construction"]!["door_ahead"]!["v"] = 2.005, "buildings.construction.door_ahead", "сантиметров"),
+            // находка проверки core/door: side_margin 1,255 грузился, а Game.New падал на сантиметрах
+            ("buildings", r => r["construction"]!["side_margin"]!["v"] = 1.255, "buildings.construction.side_margin", "сантиметров"),
+            ("buildings", r => r["construction"]!["front_margin"]!["v"] = 3.005, "buildings.construction.front_margin", "сантиметров"),
             ("buildings", r => r["buildings"]!.AsArray().First(b => (string?)b!["id"] == "house")!["places"] = 2.5, "buildings.house.places", "целое число"),
         })
         {
@@ -86,6 +89,41 @@ public static class LoadCheckTests
             Assert.Equal(path, r.Errors[0].Path, path);
         }
         Assert.True(Patched("time", r => r["walk"]!["offnet_cost"] = P(1)).Ok, "×1 — можно: сеть просто не предпочитается");
+    }
+
+    /// <summary>Поля метров закладки — с пометкой [Whole(100)] в разделе construction, имена как в таблице.</summary>
+    static List<string> ConstructionMetres() => typeof(ConstructionSection).GetProperties()
+        .Where(p => p.GetCustomAttributes(typeof(WholeAttribute), false) is [WholeAttribute { Scale: 100 }])
+        .Select(p => System.Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName(p.Name)).ToList();
+
+    /// <summary>Раздел construction с полем name = v м; gap ставится вместо side_margin — оба сразу таблицы не пускают.</summary>
+    static Action<JsonNode> Construction(string name, double v) => root =>
+    {
+        var c = root["construction"]!.AsObject();
+        if (name == "gap") c.Remove("side_margin");
+        c[name] = new JsonObject { ["name"] = name, ["v"] = v, ["unit"] = "м", ["st"] = "прикидка" };
+    };
+
+    [Probe("таблицы: метры закладки")]
+    [Test("14.9")]
+    public static void Construction_metres_are_from_zero_and_less_than_the_smallest_map()
+    {
+        var size = BalanceLoader.LoadDir(Repo.Balance).Data!.Map.Size;
+        double side = (size.Small.Value * size.CellM.Value).Raw / 1000.0; // сторона малой карты, м: 64 × 3 = 192
+        var names = ConstructionMetres();
+        Assert.True(names.Count >= 6 && names.Contains("front_margin") && names.Contains("slope_max"), "поля метров: " + string.Join(", ", names));
+        foreach (string name in names)
+        {
+            string path = "buildings.construction." + name;
+            foreach (var (v, says) in new[] { (-0.01, "меньше нуля"), (side, "самой малой карты"), (side + 1000, "самой малой карты") })
+            {
+                var r = Patched("buildings", Construction(name, v));
+                string e = Refused(r, $"{name} = {v}");
+                Assert.True(r.Errors.Any(x => x.Path == path && x.Text.Contains(says, StringComparison.Ordinal)), $"{name} = {v}: ошибка на поле — «{says}»: {e}");
+            }
+            foreach (double v in new[] { 0, side - 0.01 })
+                Assert.False(Patched("buildings", Construction(name, v)).Errors.Any(x => x.Path == path), $"{name} = {v} м — можно");
+        }
     }
 
     /// <summary>Места в коде, где число таблиц берут целым или в сантиметрах: X.Value.Whole32, X?.Whole32, Cm(….X), X.Value * 100L).</summary>

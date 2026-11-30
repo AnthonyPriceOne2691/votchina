@@ -81,6 +81,27 @@ internal static class LoadChecks
         Walk(data.Time.Walk, errors);
     }
 
+    /// <summary>
+    /// Метры закладки — поля раздела construction с пометкой [Whole(100)], их ядро берёт через Cm(): не меньше нуля и меньше
+    /// стороны самой малой карты. Отрицательная полоса молча пускала бы стены внахлёст, полоса шире карты не давала бы
+    /// поставить ничего, а огромное число роняло бы игру на сантиметрах (проверка core/door 30.11). Новое поле метров
+    /// с пометкой проверка берёт сама; целые сантиметры — общая проверка пометок (<see cref="Whole(BalanceData, List{LoadError})"/>).
+    /// </summary>
+    public static void Construction(BalanceData data, List<LoadError> errors)
+    {
+        var size = data.Map.Size;
+        Fx? side = size.Small.V is { } cells && size.CellM.V is { } cell ? cells * cell : null;
+        foreach (var (name, value, whole) in Fields(data.Buildings.Construction))
+        {
+            if (whole is not { Scale: 100 } || value is not P { V: { } v }) continue;
+            string at = "buildings.construction." + name;
+            if (v.Raw < 0)
+                errors.Add(new("buildings.json", at, null, $"{v} м — меньше нуля: метры закладки (14.5, 14.9) — от нуля"));
+            else if (side is { } s && v >= s)
+                errors.Add(new("buildings.json", at, null, $"{v} м — не меньше стороны самой малой карты, {s} м: с таким числом закладка не встанет нигде"));
+        }
+    }
+
     /// <summary>Шаг и его множители — больше нуля; шаг вне сети при выборе пути — не дешевле шага по сети (×1 и больше).</summary>
     static void Walk(WalkSection w, List<LoadError> errors)
     {
