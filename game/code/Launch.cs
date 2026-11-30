@@ -56,6 +56,15 @@ public sealed class Launch
     /// <summary>--sheet ВЫХОД A B …: лист снимков для владельца (последний ключ в строке).</summary>
     public IReadOnlyList<string>? Sheet { get; private set; }
 
+    /// <summary>--village N: для замеров — N изб сеткой вокруг поляны (самая тяжёлая сцена до города из ядра).</summary>
+    public int Village { get; private set; }
+
+    /// <summary>--still: в замере камера стоит на виде, а не летает.</summary>
+    public bool Still { get; private set; }
+
+    /// <summary>--screen ШИРИНА A B ВЫХОД: два снимка как их покажет экран этой ширины, лист и отличие.</summary>
+    public IReadOnlyList<string>? Screen { get; private set; }
+
     /// <summary>--compare A B: сравнить два снимка и выйти.</summary>
     public string? CompareA { get; private set; }
 
@@ -81,10 +90,13 @@ public sealed class Launch
         ["--selftest"] = (l, _) => l.SelfTest = true,
         ["--fault"] = (l, next) => l.Fault = OneOf(next(), Faults, "подсадка"),
         ["--panel"] = (l, _) => l.Panel = true,
+        ["--village"] = (l, next) => l.Village = Int(next()),
+        ["--still"] = (l, _) => l.Still = true,
         ["--aa"] = (l, next) => l.Aa = OneOf(next(), RenderModes.All.Select(m => m.Key), "сглаживание"),
         ["--bench"] = (l, next) => l.BenchSeconds = double.Parse(next(), CultureInfo.InvariantCulture),
         ["--bench-name"] = (l, next) => l.BenchName = next(),
         ["--compare"] = (l, next) => { l.CompareA = next(); l.CompareB = next(); },
+        ["--screen"] = (l, next) => l.Screen = [next(), next(), next(), next()],
     };
 
     public static Launch Parse(IReadOnlyList<string> args)

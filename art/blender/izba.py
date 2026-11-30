@@ -49,6 +49,7 @@ import time
 sys.dont_write_bytecode = True       # не писать __pycache__ в art/blender
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vgeo as g  # noqa: E402
+import vpiles  # noqa: E402
 import woodtex as wt  # noqa: E402
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
@@ -429,6 +430,12 @@ def build_izba(A, seed, mat, name):
 
     errs = sum(g.manifold_errors(m) for m in groups)
     vol_min = min(g.signed_volume(m) for m in groups)
+    pvol = {}                             # объём дерева каждого куска по самой сетке, м³ (куски замкнуты)
+    for m in groups:
+        for f in m.F:
+            p0, pn = m.V[f[0]], m.P[f[0]]
+            for i in range(1, len(f) - 1):
+                pvol[pn] = pvol.get(pn, 0.0) + p0.dot(m.V[f[i]].cross(m.V[f[i + 1]])) / 6.0
     t1 = time.perf_counter()
     ao = g.bake_ao(groups, samples=A.ao_samples, max_dist=1.1, solo=[S[k].solo for k in keys])
     for m, kk in zip(groups, ao):
@@ -441,7 +448,8 @@ def build_izba(A, seed, mat, name):
     hpos, hcol = g.geom_hashes(groups)
     root = g.make_root(name)
     allmb = g.merge_mb(groups)            # одна сетка: один вызов отрисовки; номер куска — во втором UV
-    objs = [root, g.make_object(name + "_mesh", allmb, mat, root, uv=tex, piece_uv=True)]
+    stake_ids = sorted({final[pid] for pid, pc in enumerate(pieces) if pc["key"] == "mark" and pid in final})
+    objs = [root, g.make_object(name + "_mesh", allmb, mat, root, uv=tex, piece_uv=True, stakes=stake_ids)]
 
     fin = [S[k].mb for k in keys if k != "mark"]
     allv = [v for m in fin for v in m.V]
@@ -465,17 +473,28 @@ def build_izba(A, seed, mat, name):
         color_min_linear=round(min(min(c) for m in groups for c in m.C), 4),
         seconds=dict(geometry=round(t1 - t0, 2), ao=round(t2 - t1, 2)))
 
-    tot_lm = sum(pc["log_m"] for pc in pieces) or 1.0
+    # Доли материала — соглашение о показе (сверка этапа 1 с «ВиМ», пункт 19, с геймдизайнером 29.11): сначала
+    # все брёвна, потом тёс (механика 14.3). Брёвна кончаются стенами, фронтонами и слегами: куски до первого
+    # куска тёса — в доле брёвен, по длине брёвен. С первого куска тёса всё — в доле тёса, по объёму дерева
+    # самой сетки: доска — площадь × толщина, охлупень и брёвна крыльца — свой объём (иначе тяжёлый охлупень
+    # весил бы как одна доска). Так нет паузы, когда брёвна ещё кладут, а открывать нечего.
+    seq = [pieces[pid] for pid in order]
+    first_board = next(i for i, pc in enumerate(seq) if pc["boards"] > 0)
+    tot_lm = sum(pc["log_m"] for pc in seq[:first_board]) or 1.0
+    tot_bv = sum(pvol.get(i, 0.0) for i, pc in enumerate(seq) if i >= first_board and (pc["logs"] or pc["boards"])) or 1.0
     tot_bm = sum(pc["board_m2"] for pc in pieces) or 1.0
     cl = cb = 0.0
     plist = []
     for i, pid in enumerate(order):
         pc, q = pieces[pid], acc[pid]
-        cl += pc["log_m"]
-        cb += pc["board_m2"]
+        if i < first_board:
+            cl += pc["log_m"]
+        elif pc["logs"] or pc["boards"]:
+            cb += pvol.get(i, 0.0)
         plist.append(dict(n=i, stage=pc["key"], what=pc["kind"], logs=pc["logs"], log_m=round(pc["log_m"], 2),
-                          boards=pc["boards"], board_m2=round(pc["board_m2"], 2), z_m=[round(q[0], 3), round(q[1], 3)],
-                          logs_share_after=round(cl / tot_lm, 4), boards_share_after=round(cb / tot_bm, 4)))
+                          boards=pc["boards"], board_m2=round(pc["board_m2"], 2), wood_m3=round(pvol.get(i, 0.0), 4),
+                          z_m=[round(q[0], 3), round(q[1], 3)],
+                          logs_share_after=round(cl / tot_lm, 4), boards_share_after=round(cb / tot_bv, 4)))
     st_list = []
     for k in keys:
         ns = sorted({x["n"] for x in plist if x["stage"] == k})
@@ -483,20 +502,42 @@ def build_izba(A, seed, mat, name):
         st_list.append(dict(key=k, title=St.title, pieces=[ns[0], ns[-1]], logs=St.logs, log_m=round(St.log_m, 2),
                             boards=St.boards, board_m2=round(St.board_m2, 2), stakes=St.stakes,
                             triangles=St.mb.tris()))
-    ridge_n = [x["n"] for x in plist if x["stage"] == "ridge"][0]
+    # Кучи материала на площадке (сверка с «ВиМ», пункт 18, геймдизайнер 29.11): вдоль боковых стен, в 0,3–1,3 м
+    # от края клеток избы; брёвна слева от входа, тёс справа, если стоять лицом к входу. Не ближе 5 см к концам
+    # брёвен «в обло» (они торчат за клетки). Место — в осях Godot (x, вверх, z), низ кучи на земле, поворот 0:
+    # куча лежит вдоль z, вдоль боковой стены.
+    dv = [v for v in S["door"].mb.V]
+    dside = 1.0 if sum(v.y for v in dv) / len(dv) > 0 else -1.0          # дверь на +y или −y (Blender)
+    half = A.cells * A.cell / 2
+    ext = max(abs(v.x) for k in keys if k != "mark" for v in S[k].mb.V if v.z < 1.5)   # свес кровли выше кучи
+    inner = max(half + 0.3, ext + 0.05)
+    left_x = dside                                    # смотрим на дверь снаружи: левая рука — по +x при двери на +y
+    piles = dict(
+        rule=("Две кучи: брёвна и тёс. Видно столько нош, сколько лежит (привезено минус начато), места 0 … k−1, как "
+              "куски избы (тот же шейдер, pieces_open = k); нош больше мест — куча полная. pos — середина низа кучи "
+              "в осях избы Godot, yaw_deg — поворот вокруг вертикали; с поворотом избы поворачиваются вместе."),
+        clear_from_cells_m=[round(inner - half, 3), round(inner + max(vpiles.LOGS_WIDTH, vpiles.PLANKS_WIDTH) - half, 3)],
+        logs=dict(glb="bld_pile_logs.glb", slots=8, per_slot="2 бревна по 6 м",
+                  pos=[round(left_x * (inner + vpiles.LOGS_WIDTH / 2), 3), 0.0, 0.0], yaw_deg=0.0),
+        planks=dict(glb="bld_pile_planks.glb", slots=6, per_slot="слой из 3 досок тёса",
+                    pos=[round(-left_x * (inner + vpiles.PLANKS_WIDTH / 2), 3), 0.0, 0.0], yaw_deg=0.0))
     doc = dict(
-        model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof,
+        model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof, piles=piles,
         rule=("Изба — одна сетка, у каждой вершины номер куска стройки: второй UV, u = n (glTF TEXCOORD_1, "
-              "в Godot UV2.x). Куски идут по порядку n, как клали плотники. Кусок n открыт, когда подвезено и "
-              "сработано не меньше logs_share_after брёвен и boards_share_after досок (доли — по длине брёвен и "
-              "площади досок самой модели). Шейдер: вершина видна, если её n меньше числа открытых кусков; "
-              "следующий кусок за долю секунды опускается на место с высоты drop_m. Колышки (what = колышек, "
-              "не материал) ставят первыми и убирают, когда открыт кусок stakes_until (охлупень). Под стройкой — "
-              "выровненная площадка голой земли (plot): её рисует карта натоптанности земли, а не модель."),
-        drop_m=0.6, stakes_until=ridge_n,
+              "в Godot UV2.x). Куски идут по порядку n, как клали плотники. Кусок n открыт, когда сработано не "
+              "меньше logs_share_after брёвен и boards_share_after тёса. Сначала все брёвна, потом тёс (механика "
+              "14.3): доля брёвен — по длине брёвен кусков до первого куска тёса (logs_until — последний из них), "
+              "доля тёса — по объёму дерева кусков с первого куска тёса; охлупень и брёвна крыльца — в доле тёса "
+              "(соглашение о показе с геймдизайнером). Шейдер: вершина видна, если её n меньше числа открытых "
+              "кусков; следующий кусок за долю секунды опускается на место с высоты drop_m. Колышки (what = "
+              "колышек, не материал) ставят первыми и убирают, когда открыт кусок stakes_until — последний кусок "
+              "брёвен, как забор в «ВиМ» убирают с началом камня. Под стройкой — выровненная площадка голой земли "
+              "(plot): её рисует карта натоптанности земли, а не модель."),
+        drop_m=0.6, stakes_until=first_board - 1, logs_until=first_board - 1,
         plot=dict(half_m=round(plot_half, 2), shape="квадрат со скруглёнными углами вокруг колышков"),
         totals=dict(pieces=len(plist), logs=sum(pc["logs"] for pc in pieces), log_m=round(tot_lm, 2),
                     boards=sum(pc["boards"] for pc in pieces), board_m2=round(tot_bm, 2),
+                    wood_m3=round(sum(pvol.values()), 3), wood_m3_board_stage=round(tot_bv, 3),
                     triangles=stats["triangles"], triangles_with_mark=stats["triangles_with_mark"]),
         stages=st_list, pieces=plist)
     return root, objs, stats, doc, allmb.P    # номера кусков вершин — для превью стройки
