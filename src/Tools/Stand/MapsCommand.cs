@@ -8,57 +8,78 @@ namespace Votchina.Tools.Stand;
 
 /// <summary>
 /// Честность карт — проверка слоя 1 (заявка ядра «карты, скорость, вход»; механика 3.5 обещает 1000 зёрен × 3 размера,
-/// а тесты ядра берут по 50): на каждой карте Honesty.Check ядра, и признак честности в отчёте генератора с ним сходится.
-/// Нечестная карта — «мимо» с зерном, размером и строками честности, код 1. Отдельная команда: прогон — секунды, для
-/// check «за секунды» долго. В отчёт — среднее и худшее число попыток генератора (MapReport.Attempts) и сколько карт
-/// вышло не с первой. Итог — и в reports/latest/maps.txt, оттуда разделом в owner.md.
+/// а тесты ядра берут по 50): на каждой карте Honesty.Check ядра, признак честности в отчёте генератора с ним сходится,
+/// и карта того размера, что заказан. Края — все из regions.json: второй край не пропустится молча.
+/// Нечестная карта — «мимо» с краем, зерном, размером и строками честности, код 1. «В норме» — только когда на каждом
+/// краю и размере честных столько же, сколько зёрен (проверка 30.11: итог считал задуманные карты, а не проверенные);
+/// зёрен меньше 1000 — в итоге «проба». Отдельная команда: прогон — десятки секунд, для check «за секунды» долго.
+/// В отчёт — среднее и худшее число попыток генератора (MapReport.Attempts) и сколько карт вышло не с первой.
+/// Итог — и в reports/latest/maps.txt: оттуда строкой в шапке сводки (<see cref="Runs"/>) и разделом в owner.md.
 /// </summary>
 public static class MapsCommand
 {
-    public const string Usage = "./stand.sh maps [зёрен] — по умолчанию 1000 зёрен на каждом размере карты, край north"; // не из таблиц: механика 3.5
-    public const string Region = "north";
+    /// <summary>Сколько зёрен на размер обещает механика 3.5.</summary>
+    public const int Promise = 1000; // не из таблиц: механика 3.5, «проверка — на 1000 зёрен по трём размерам»
+
+    public const string Usage = "./stand.sh maps [зёрен] — по умолчанию 1000 зёрен на каждом размере карты и каждом краю из regions.json"; // не из таблиц: механика 3.5
+
+    /// <summary>Генератор карты: таблицы, зерно, клеток, край. Подмена — в тестах.</summary>
+    public delegate (MapData Map, MapReport Report) Generator(BalanceData b, ulong seed, int cells, string region);
 
     /// <summary>Сколько строк «мимо» печатать подряд; остальные — числом.</summary>
     const int ShowMisses = 30;
 
-    public static int Run(string root, IReadOnlyList<string> args, TextWriter output, TextWriter error, string? reportDir)
+    public static int Run(string root, IReadOnlyList<string> args, TextWriter output, TextWriter error, string? reportDir, Generator? generate = null)
     {
-        int seeds = 1000;
+        generate ??= MapGen.Generate;
+        int seeds = Promise;
         if (args.Count > 1 || (args.Count == 1 && (!int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out seeds) || seeds <= 0)))
         {
             error.WriteLine(Usage);
             return 2;
         }
         if (CoreArgs.Tables(root, error) is not { } b) return 2;
+        var regions = b.Regions.Regions.Select(r => r.Id).ToList();
+        bool many = regions.Count > 1;
         var sb = new StringBuilder();
-        sb.Append(CultureInfo.InvariantCulture, $"честность карт · {DateTime.Now:dd.MM.yyyy HH:mm} · таблицы {b.Fingerprint} · ")
-          .Append(CultureInfo.InvariantCulture, $"{RuWords.Count(seeds, "зерно", "зерна", "зёрен")} на размер, край {Region}\n");
+        sb.Append(CultureInfo.InvariantCulture, $"{Runs.Maps.Title} · {DateTime.Now:dd.MM.yyyy HH:mm} · таблицы {b.Fingerprint} · ")
+          .Append(CultureInfo.InvariantCulture, $"{RuWords.Count(seeds, "зерно", "зерна", "зёрен")} на размер, {(many ? "края" : "край")} {string.Join(", ", regions)}\n");
         var misses = new List<string>();
-        int all = 0;
-        foreach (var (name, cells) in CoreArgs.Sizes(b))
-        {
-            int honest = 0;
-            var attempts = new List<int>(seeds);
-            for (int seed = 1; seed <= seeds; seed++)
+        int done = 0;
+        bool full = true;
+        foreach (string region in regions)
+            foreach (var (name, cells) in CoreArgs.Sizes(b))
             {
-                var (map, report) = MapGen.Generate(b, (ulong)seed, cells, Region);
-                attempts.Add(report.Attempts);
-                if (Judge(map, report, b) is { } why) misses.Add($"зерно {seed}, {name} {cells}×{cells}: {why}");
-                else honest++;
+                string where = (many ? region + ", " : "") + $"{name} {cells}×{cells}";
+                var (honest, attempts) = Size(b, generate, region, cells, seeds, where, misses);
+                done += attempts.Count;
+                full &= honest == seeds;
+                sb.Append(CultureInfo.InvariantCulture, $"  {where}: честных {honest} из {seeds}; {Attempts(attempts)}\n");
             }
-            all += seeds;
-            sb.Append(CultureInfo.InvariantCulture, $"  {name} {cells}×{cells}: честных {honest} из {seeds}; {Attempts(attempts)}\n");
-        }
         foreach (string m in misses.Take(ShowMisses)) sb.Append("  мимо: ").Append(m).Append('\n');
         if (misses.Count > ShowMisses) sb.Append(CultureInfo.InvariantCulture, $"  мимо: и ещё {misses.Count - ShowMisses}\n");
-        sb.Append(CultureInfo.InvariantCulture, $"итог: карт {all}, нечестных {misses.Count} — {(misses.Count == 0 ? "в норме" : "мимо")}\n");
+        bool ok = full; // каждое зерно каждого размера — честная карта: нечестная или пропущенная — «мимо»
+        string verdict = !ok ? "мимо" : seeds < Promise ? $"в норме (проба, не {Promise} зёрен)" : "в норме";
+        sb.Append(CultureInfo.InvariantCulture, $"итог: карт {done}, нечестных {misses.Count} — {verdict}\n");
         output.Write(sb);
-        if (reportDir is not null)
+        if (reportDir is not null) Runs.Write(reportDir, Runs.Maps, sb.ToString());
+        return ok ? 0 : 1;
+    }
+
+    /// <summary>Один край и размер: каждое зерно 1…seeds — карта генератора и её суд. Честных — и попытки генератора по каждой карте.</summary>
+    static (int Honest, List<int> Attempts) Size(BalanceData b, Generator generate, string region, int cells, int seeds, string where, List<string> misses)
+    {
+        int honest = 0;
+        var attempts = new List<int>(seeds);
+        for (int seed = 1; seed <= seeds; seed++)
         {
-            Directory.CreateDirectory(reportDir);
-            File.WriteAllText(Path.Combine(reportDir, "maps.txt"), sb.ToString());
+            var (map, report) = generate(b, (ulong)seed, cells, region);
+            attempts.Add(report.Attempts);
+            string? why = map.Size != cells ? $"карта {map.Size}×{map.Size}, а заказан размер {cells}×{cells}" : Judge(map, report, b);
+            if (why is not null) misses.Add($"зерно {seed}, {where}: {why}");
+            else honest++;
         }
-        return misses.Count == 0 ? 0 : 1;
+        return (honest, attempts);
     }
 
     /// <summary>Попытки генератора на размере: среднее, худшее и сколько карт вышло не с первой.</summary>

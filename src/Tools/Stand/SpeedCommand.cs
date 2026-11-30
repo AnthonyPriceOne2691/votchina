@@ -34,26 +34,27 @@ public static class SpeedCommand
         }
         if (CoreArgs.Tables(root, error) is not { } b) return 2;
         var sb = new StringBuilder();
-        sb.Append(CultureInfo.InvariantCulture, $"скорость ядра · {DateTime.Now:dd.MM.yyyy HH:mm} · таблицы {b.Fingerprint} · ")
+        sb.Append(CultureInfo.InvariantCulture, $"{Runs.Speed.Title} · {DateTime.Now:dd.MM.yyyy HH:mm} · таблицы {b.Fingerprint} · ")
           .Append(CultureInfo.InvariantCulture, $"{RuWords.Count(maps, "карта", "карты", "карт")} × {RuWords.Count(days, "сутки", "суток", "суток")} на размер, одна нить, ")
           .Append(CultureInfo.InvariantCulture, $"лучшее из {RuWords.Count(repeats, "повтора", "повторов", "повторов")}\n")
           .Append("  порог плана: ").Append(PlanLine(root)).Append('\n');
         Warm(b);
         var dishonest = new List<string>();
+        var totals = new List<string>();
         foreach (var (name, cells) in CoreArgs.Sizes(b))
         {
             var best = Best(Enumerable.Range(0, repeats).Select(_ => measure(b, cells, maps, days, dishonest)).ToList());
             double perSecond = best.Ticks / Math.Max(best.Run.TotalSeconds, 1e-9);
             sb.Append(CultureInfo.InvariantCulture, $"  {name} {cells}×{cells}: {Ru.Num((best.Gen + best.Run).TotalSeconds, 2)} с — карты {Ru.Num(best.Gen.TotalSeconds, 2)} с, ")
               .Append(CultureInfo.InvariantCulture, $"ход {Ru.Num(best.Run.TotalSeconds, 2)} с; тиков в секунду {Ru.Num(perSecond, 0)}\n");
+            totals.Add($"{name} {Ru.Num((best.Gen + best.Run).TotalSeconds, 2)} с");
         }
-        foreach (string d in dishonest.Distinct(StringComparer.Ordinal)) sb.Append("  мимо: ").Append(d).Append('\n');
+        var bad = dishonest.Distinct(StringComparer.Ordinal).ToList();
+        foreach (string d in bad) sb.Append("  мимо: ").Append(d).Append('\n');
+        // строка итога — для шапки сводки (Runs): время по размерам и нечестные карты
+        sb.Append(CultureInfo.InvariantCulture, $"итог: {string.Join(", ", totals)}; нечестных карт {bad.Count} — {(bad.Count == 0 ? "в норме" : "мимо")}\n");
         output.Write(sb);
-        if (reportDir is not null)
-        {
-            Directory.CreateDirectory(reportDir);
-            File.WriteAllText(Path.Combine(reportDir, "speed.txt"), sb.ToString());
-        }
+        if (reportDir is not null) Runs.Write(reportDir, Runs.Speed, sb.ToString());
         return dishonest.Count == 0 ? 0 : 1;
     }
 
