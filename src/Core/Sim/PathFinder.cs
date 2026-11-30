@@ -20,11 +20,12 @@ internal sealed class PathFinder
 
     int n;
     long[] g = [];
-    int[] parent = [], seen = [], done = [], area = [], queue = [];
+    int[] parent = [], seen = [], done = [], goal = [], area = [], queue = [];
     bool[] blocked = [];
     long[] heapF = [], heapG = [];
     int[] heapCell = [];
     int count, stamp;
+    readonly List<int> trail = [];
     /// <summary>Каких построек кэш: занятые клетки и области суши пересобираются, когда версия списка построек другая.</summary>
     int builtFor = -1;
 
@@ -39,6 +40,7 @@ internal sealed class PathFinder
             parent = new int[cells];
             seen = new int[cells];
             done = new int[cells];
+            goal = new int[cells];
             area = new int[cells];
             queue = new int[cells];
             blocked = new bool[cells];
@@ -118,12 +120,7 @@ internal sealed class PathFinder
     /// </summary>
     int Escape(MapData map, int from, bool ice, List<int>? prefix, out int visited)
     {
-        if (++stamp == int.MaxValue)
-        {
-            Array.Clear(seen);
-            Array.Clear(done);
-            stamp = 1;
-        }
+        NextStamp();
         int head = 0, tail = 0;
         seen[from] = stamp;
         queue[tail++] = from;
@@ -182,12 +179,7 @@ internal sealed class PathFinder
         }
         else if (area[from] != area[to]) return 1;
         int off = free ? Straight : steps.OffnetRaw, fastest = steps.FastestOn(map, free);
-        if (++stamp == int.MaxValue)
-        {
-            Array.Clear(seen);
-            Array.Clear(done);
-            stamp = 1;
-        }
+        NextStamp();
         int tx = to % n, ty = to / n, at = path.Count;
         count = 0;
         g[from] = 0;
@@ -205,25 +197,83 @@ internal sealed class PathFinder
                 path.Reverse(at, path.Count - at);
                 return nodes;
             }
-            int cx = c % n, cy = c / n;
-            for (int k = 0; k < 8; k++)
-            {
-                int nx = cx + Dx[k], ny = cy + Dy[k];
-                if (!map.In(nx, ny)) continue;
-                int j = ny * n + nx;
-                if (done[j] == stamp || !Open(map, j, ice)) continue;
-                bool diag = k >= 4;
-                if (diag && (!Open(map, cy * n + nx, ice) || !Open(map, ny * n + cx, ice))) continue;
-                long cost = (long)steps.Of(map, j) * (diag ? Diagonal : Straight) * (steps.Network(map, j) ? Straight : off) / Straight;
-                long next = g[c] + cost;
-                if (seen[j] == stamp && next >= g[j]) continue;
-                seen[j] = stamp;
-                g[j] = next;
-                parent[j] = c;
-                Push(next + Estimate(j, tx, ty, fastest), next, j);
-            }
+            Expand(map, steps, ice, c, off, tx, ty, fastest);
         }
         return nodes;
+    }
+
+    /// <summary>
+    /// Соседи клетки c — в кучу с ценой поиска: вход в клетку — её время, по диагонали ×1,414 и без среза углов, вне сети ×off.
+    /// Оценка остатка — fastest × восьмисторонняя длина до (tx, ty); fastest 0 — без оценки, это Дейкстра.
+    /// </summary>
+    void Expand(MapData map, Steps steps, bool ice, int c, int off, int tx, int ty, int fastest)
+    {
+        int cx = c % n, cy = c / n;
+        for (int k = 0; k < 8; k++)
+        {
+            int nx = cx + Dx[k], ny = cy + Dy[k];
+            if (!map.In(nx, ny)) continue;
+            int j = ny * n + nx;
+            if (done[j] == stamp || !Open(map, j, ice)) continue;
+            bool diag = k >= 4;
+            if (diag && (!Open(map, cy * n + nx, ice) || !Open(map, ny * n + cx, ice))) continue;
+            long cost = (long)steps.Of(map, j) * (diag ? Diagonal : Straight) * (steps.Network(map, j) ? Straight : off) / Straight;
+            long next = g[c] + cost;
+            if (seen[j] == stamp && next >= g[j]) continue;
+            seen[j] = stamp;
+            g[j] = next;
+            parent[j] = c;
+            Push(next + Estimate(j, tx, ty, fastest), next, j);
+        }
+    }
+
+    /// <summary>
+    /// Тропа к готовой постройке b (14.6): Дейкстра от клетки перед входом с ценами поиска (13.7, не «свободный») до первой
+    /// клетки с тропой, дорогой, мостовой или площадью — лёд не в счёт: тропа на нём не ложится и к амбару по нему не ведёт, —
+    /// или до входа другой готовой постройки того же поселения. Клетки тропы — от входа до цели, обе включительно; буфер
+    /// живёт до следующего вызова, пусто — идти некуда. nodes — узлы поиска.
+    /// </summary>
+    public List<int> Trail(Game game, MapBuilding b, out int nodes)
+    {
+        trail.Clear();
+        nodes = 1;
+        Ensure(game);
+        var map = game.W.Map;
+        var steps = game.Steps;
+        bool ice = steps.IceWalkable;
+        if (!map.In(b.Entry.X, b.Entry.Y)) return trail;
+        int from = map.Index(b.Entry.X, b.Entry.Y);
+        if (!Open(map, from, ice)) return trail;
+        NextStamp();
+        bool any = map.SurfaceLayer.AsSpan().IndexOfAnyExcept((byte)Surface.Grass) >= 0;
+        foreach (var o in game.W.Buildings)
+            if (o != b && o.Built && o.Settlement == b.Settlement && map.In(o.Entry.X, o.Entry.Y))
+            {
+                goal[map.Index(o.Entry.X, o.Entry.Y)] = stamp;
+                any = true;
+            }
+        if (!any) return trail; // ни сети, ни другой готовой постройки: обходить всю область незачем
+        nodes = 0;
+        count = 0;
+        g[from] = 0;
+        seen[from] = stamp;
+        Push(0, 0, from);
+        while (count > 0)
+        {
+            int c = Pop();
+            if (done[c] == stamp) continue;
+            done[c] = stamp;
+            nodes++;
+            if (goal[c] == stamp || (Surface)map.SurfaceLayer[c] >= Surface.Path)
+            {
+                for (int i = c; i != from; i = parent[i]) trail.Add(i);
+                trail.Add(from);
+                trail.Reverse();
+                return trail;
+            }
+            Expand(map, steps, ice, c, steps.OffnetRaw, 0, 0, 0);
+        }
+        return trail;
     }
 
     /// <summary>
@@ -239,12 +289,7 @@ internal sealed class PathFinder
         var steps = game.Steps;
         bool ice = steps.IceWalkable;
         if (!Open(map, entry, ice)) return;
-        if (++stamp == int.MaxValue)
-        {
-            Array.Clear(seen);
-            Array.Clear(done);
-            stamp = 1;
-        }
+        NextStamp();
         count = 0;
         g[entry] = 0;
         seen[entry] = stamp;
@@ -274,6 +319,16 @@ internal sealed class PathFinder
                 Push(d, 0, u);
             }
         }
+    }
+
+    /// <summary>Новая отметка обхода (seen, done, goal); на переполнении — всё с нуля.</summary>
+    void NextStamp()
+    {
+        if (++stamp != int.MaxValue) return;
+        Array.Clear(seen);
+        Array.Clear(done);
+        Array.Clear(goal);
+        stamp = 1;
     }
 
     /// <summary>Нижняя граница остатка: восьмисторонняя длина × самый быстрый шаг сезона, без ×offnet.</summary>

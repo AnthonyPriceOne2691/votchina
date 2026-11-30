@@ -17,7 +17,9 @@ public sealed class MapFile
 /// <summary>
 /// Тропы протаптываются сами (механика 13.10): вошёл в клетку — +1 проход; раз в час натоптанность × decay; не больше cap.
 /// Ступени: трава → тропа от path_from → земляная дорога от road_from; ступень уходит ниже keep × её порога.
-/// Ширина для клиента — по прямой между точками (path_from; width_path), (road_from; width_road), (cap; width_max); ширины ядро берёт в сантиметрах.
+/// Ширина для клиента — по прямой между точками (path_from; width_path), (road_from; width_road), (cap; width_max) и в пределах ступени:
+/// тропа — от width_path до width_road, дорога — от width_road до width_max; ширины ядро берёт в сантиметрах.
+/// Числа проверяются при загрузке (LoadChecks.Tracks): пороги и ширины — по возрастанию, доли — от 0 до 1, cap в тысячных — в int.
 /// </summary>
 public sealed class TracksSection : Section
 {
