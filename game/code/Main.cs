@@ -85,6 +85,13 @@ public partial class Main : Node3D
         };
         AddChild(clock);
         wind = AddWind();
+        var smoke = new Smoke
+        {
+            Name = "Smoke", Wind = wind, Clock = clock, Frozen = launch.Snap is not null || launch.CheckFrames > 0,
+        };
+        foreach (var source in scene.Smoke)
+            smoke.Add(source);
+        AddChild(smoke);
         RenderModes.Apply(GetViewport(), launch.Aa);
         AddChild(new ViewPanel
         {
@@ -99,7 +106,8 @@ public partial class Main : Node3D
         ShowNotice(CoreGame.Notice(scene.Party));
         var w = scene.Party.Game.W;
         GD.Print($"Вотчина: окно готово; карта {w.Map.Size}×{w.Map.Size} клеток, зерно {w.Settings.Seed}; " +
-            $"свет — {scene.LookPath}, построек старта {w.Buildings.Count}, изб {scene.Houses.Count}, модель избы — {(scene.IzbaPath.Length > 0 ? scene.IzbaPath : "нет")}");
+            $"свет — {scene.LookPath}, построек старта {w.Buildings.Count}, изб {scene.Houses.Count}, модель избы — {(scene.IzbaPath.Length > 0 ? scene.IzbaPath : "нет")}, " +
+            $"источников дыма {scene.Smoke.Count}");
     }
 
     /// <summary>Мир сцены: партия ядра по зерну, земля по её карте, свет, избы старта и (для замеров) деревня.</summary>
@@ -124,7 +132,7 @@ public partial class Main : Node3D
 
         int village = TestVillage.Build(this, site, launch.Village, ground.HeightAt,
             (x, z) => ground.HeightAt(x, z) > 0.2f && placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f));
-        return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village);
+        return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village, placed.SelectMany(p => p.Smoke).ToList());
     }
 
     /// <summary>Что делает окно: замер, снимок или игра (с самопроверкой камеры по ключу).</summary>
@@ -264,4 +272,5 @@ public partial class Main : Node3D
 
 /// <summary>Что построено на сцене: партия ядра, земля, свет, избы старта; Site — первая изба (точка камеры).</summary>
 internal sealed record Scenery(
-    NewParty Party, Ground Ground, Node3D Look, string LookPath, string IzbaPath, List<Vector3> Houses, Vector3 Site, int Village);
+    NewParty Party, Ground Ground, Node3D Look, string LookPath, string IzbaPath, List<Vector3> Houses, Vector3 Site, int Village,
+    IReadOnlyList<SmokeSource> Smoke);
