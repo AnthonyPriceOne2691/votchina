@@ -56,6 +56,7 @@ public static class SceneParts
                 Roofs = new Roofs(scene.Roofs),
                 Ground = scene.Ground.HeightAt,
                 FaultNoRoof = launch.Fault == "roof",
+                FaultSink = launch.Fault == "sink",
             };
             foreach (var source in scene.Smoke)
                 puffs.Add(source);
@@ -121,8 +122,10 @@ public static class SceneParts
             var holder = new Node3D { Name = "Sweep" };
             parent.AddChild(holder);
             var ground = new Ground { Name = "Ground", Map = party.Game.W.Map, Seed = (int)seed, Fault = launch.Fault ?? "" };
+            ground.Prepare();
+            var placed = StartBuildings.Place(holder, party.Game, ground.NaturalAt);
+            ground.Level(StartBuildings.Pads(placed));
             holder.AddChild(ground);
-            var placed = StartBuildings.Place(holder, party.Game, ground.HeightAt);
             var bad = SceneCheck.Run(party.Game, ground, placed, missing);
             if (bad.Count > 0)
             {

@@ -6,7 +6,8 @@ namespace Votchina.Game;
 
 /// <summary>Постройка старта на сцене: тип из buildings.json, середина на земле, модель (пусто — модели нет), источники дыма.</summary>
 public sealed record Placed(
-    string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke, Node3D? Node, LupaCut? Lupa, int StakeMeshes = 0, RoofBody? Roof = null);
+    string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke, Node3D? Node, LupaCut? Lupa, int StakeMeshes = 0, RoofBody? Roof = null,
+    IReadOnlyList<Rect2>? Plan = null);
 
 /// <summary>
 /// Постройки старта из ядра — моделями техарта (механика 14.5). Начало модели — середина участка, она же середина постройки
@@ -29,7 +30,10 @@ public static class StartBuildings
         ["barn"] = "res://art/models/bld_barn_s1_props.glb",
     };
 
-    /// <summary>Подсадка для самопроверки «окно = ядро»: angle — знак угла наоборот, transpose — Cx и Cy местами.</summary>
+    /// <summary>
+    /// Подсадка для самопроверки «окно = ядро»: angle — знак угла наоборот, transpose — Cx и Cy местами; footing — постройка
+    /// по высоте земли в середине и без площадки, как до правила опоры.
+    /// </summary>
     public static string Fault { get; set; } = "";
 
     /// <summary>Место постройки в окне: середина (Cx, Cy — см от угла карты) на высоте height, поворот −Angle вокруг +Y.</summary>
@@ -42,6 +46,10 @@ public static class StartBuildings
         return new Transform3D(new Basis(Vector3.Up, Mathf.DegToRad(turn)), new Vector3(x, height, z));
     }
 
+    /// <summary>
+    /// Постройки ядра — на сцену. heightAt — природная земля (без площадок): основание — по высшей точке земли под контуром
+    /// модели (Footing), площадки под ними потом ровняет земля (Pads, Ground.Level).
+    /// </summary>
     public static List<Placed> Place(Node3D parent, Party game, Func<float, float, float> heightAt)
     {
         ArgumentNullException.ThrowIfNull(parent);
@@ -64,11 +72,15 @@ public static class StartBuildings
             {
                 node = GD.Load<PackedScene>(model).Instantiate<Node3D>();
                 node.Name = $"{b.Type}_{b.Id}";
+                var stages = Stages(model);
+                roof = RoofBody.Of(model, node, stages);
+                if (roof is { Plan.Count: > 0 } && Fault != "footing")
+                    place.Origin = place.Origin with { Y = Footing.Range(place, roof.Plan, heightAt).High };
+                at = place.Origin;
                 node.Transform = place;
                 if (b.Built && Props.TryGetValue(b.Type, out var props) && ResourceLoader.Exists(props))
                     node.AddChild(GD.Load<PackedScene>(props).Instantiate<Node3D>());
                 parent.AddChild(node);
-                var stages = Stages(model);
                 float stakes = stages?["stakes_until"] is { } su ? (float)su.GetValue<double>() : float.NaN;
                 meshes = float.IsNaN(stakes) ? 0 : SetInstance(node, "stakes_until", stakes);
                 lupa = new LupaCut { Name = "lupa" };
@@ -76,12 +88,11 @@ public static class StartBuildings
                 string interior = model.Replace("/bld_", "/int_", StringComparison.Ordinal);
                 lupa.Setup(node, stages, Json(model.Replace(".glb", ".json", StringComparison.Ordinal)),
                     ResourceLoader.Exists(interior) ? interior : "", Json(interior.Replace(".glb", ".json", StringComparison.Ordinal)));
-                roof = RoofBody.Of(model, node, stages);
                 smoke.AddRange(SmokeOf(stages, node.Transform, lupa.Box.End.Y, roof));   // конёк — верх рамки модели
                 GD.Print($"постройка {b.Type} {b.Id}: колышки до куска {stakes} (сеток {meshes}), точек дыма {smoke.Count}, " +
                     $"тело кровли — коробок {roof?.BoxCount ?? 0}, треугольников охраны {roof?.TriangleCount ?? 0}");
             }
-            placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes, roof));
+            placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes, roof, roof?.Plan));
         }
         return placed;
     }
@@ -91,6 +102,10 @@ public static class StartBuildings
 
     /// <summary>Тело кровли модели (по её кускам и json стадий) — и для изб деревни замеров.</summary>
     public static RoofBody? RoofOf(string model, Node3D node) => RoofBody.Of(model, node, Stages(model));
+
+    /// <summary>Площадки под постройками старта (под подсадкой footing — нет: земля как до правила опоры).</summary>
+    public static List<Pad> Pads(IEnumerable<Placed> placed) => Fault == "footing" ? []
+        : placed.Where(p => p.Node is not null && p.Plan is { Count: > 0 }).Select(p => new Pad(p.Node!.Transform, p.Plan!, p.At.Y)).ToList();
 
     /// <summary>Тела кровли построек старта на их местах — дыму (столкновение) и охране.</summary>
     public static List<RoofPlace> RoofPlaces(IEnumerable<Placed> placed) =>

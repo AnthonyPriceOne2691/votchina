@@ -52,6 +52,9 @@ public partial class Smoke : Node3D
     /// <summary>Подсадка roof: столкновения с постройками и землёй нет — охрана «дым не сквозь постройки» обязана поймать.</summary>
     public bool FaultNoRoof { get; set; }
 
+    /// <summary>Подсадка sink: дым тяжелее воздуха и земли не знает — охрана «дым не в земле» обязана поймать.</summary>
+    public bool FaultSink { get; set; }
+
     readonly List<SmokeSource> sources = [];
     readonly List<Puff> puffs = [];
     readonly List<float> spawn = [];
@@ -259,7 +262,7 @@ public partial class Smoke : Node3D
         float z = p.At.Y - src.Base;
         float u = SmokeAir.WindAt(Wind.Speed, z, hour);
         p.Flow += (flow * u - p.Flow) * SmokeAir.Follow(dt);
-        var v = p.Flow + src.Normal * SmokeAir.Push(p.Kind, p.Age) + Vector3.Up * Lift(ref p, src, dir, u, z, dt);
+        var v = p.Flow + src.Normal * SmokeAir.Push(p.Kind, p.Age) + Vector3.Up * (FaultSink ? -0.5f : Lift(ref p, src, dir, u, z, dt));
         if (Roofs is null || FaultNoRoof)
         {
             p.At += v * dt;
@@ -269,7 +272,7 @@ public partial class Smoke : Node3D
         p.Touch = Roofs.Collide(ref p.At, ref p.Flow, r, src.Normal);
         if (p.Touch.Any)
             touches++;
-        if (Ground is not null)
+        if (Ground is not null && !FaultSink)
             p.At.Y = MathF.Max(p.At.Y, Ground(p.At.X, p.At.Z) + r);
     }
 

@@ -123,24 +123,27 @@ public partial class Main : Node3D
         {
             Name = "Ground", Map = game.W.Map, Seed = (int)(game.W.Settings.Seed % int.MaxValue), Fault = launch.Fault ?? "",
         };
-        AddChild(ground);
+        ground.Prepare();   // природная земля — раньше сеток: по ней встают постройки, под ними — площадки
 
         string lookPath = Looks.First(p => ResourceLoader.Exists(p));
         var look = GD.Load<PackedScene>(lookPath).Instantiate<Node3D>();
         AddChild(look);
 
-        var placed = StartBuildings.Place(this, game, ground.HeightAt);
+        var placed = StartBuildings.Place(this, game, ground.NaturalAt);
         var roofs = StartBuildings.RoofPlaces(placed);
+        var pads = StartBuildings.Pads(placed);
         var houses = placed.Where(p => p.Type == "house").Select(p => p.At).ToList();
         string izbaPath = placed.FirstOrDefault(p => p.Type == "house" && p.Model.Length > 0)?.Model ?? "";
         var map = game.W.Map;
         Vector3 site = houses.Count > 0 ? houses[0]
             : new Vector3((map.StartX + 0.5f) * Ground.Cell, 0f, (map.StartY + 0.5f) * Ground.Cell);
-        site.Y = ground.HeightAt(site.X, site.Z);
 
         var smoke = placed.SelectMany(p => p.Smoke).ToList();
-        int village = TestVillage.Build(this, site, launch.Village, ground.HeightAt,
-            (x, z) => ground.HeightAt(x, z) > 0.2f && placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f), smoke, roofs);
+        int village = TestVillage.Build(this, site, launch.Village, ground.NaturalAt,
+            (x, z) => placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f), smoke, roofs, pads);
+        ground.Level(pads);
+        AddChild(ground);
+        site.Y = ground.HeightAt(site.X, site.Z);
         return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village, placed, smoke, missing, roofs);
     }
 

@@ -39,6 +39,17 @@ public sealed class RoofBody
     /// <summary>Рамка всего тела в осях модели.</summary>
     public Aabb Bounds { get; private set; }
 
+    /// <summary>Контур основания в плане (оси модели x, z): рамка брёвен сруба с выпусками на углах, крыльцо или вымостка.</summary>
+    public IReadOnlyList<Rect2> Plan => plan;
+
+    readonly List<Rect2> plan = [];
+
+    /// <summary>
+    /// Низ основания в осях модели: брёвна окладного венца и крыльцо утоплены в землю — у избы на 0,13–0,19 м. Берётся
+    /// мельче всех (крыльцо): земля под контуром не ниже — зазора под постройкой нет.
+    /// </summary>
+    public float Bottom { get; private set; }
+
     public int BoxCount => boxes.Count;
     public int TriangleCount => shell.Sum(s => s.Tris.Length / 3);
 
@@ -83,7 +94,12 @@ public sealed class RoofBody
             body.boxes.Add(Fit(p.Points, Basis.Identity));
         body.AddHouse(of.GetValueOrDefault(Part.Wall) ?? [], of.GetValueOrDefault(Part.Gable) ?? []);
         if (of.GetValueOrDefault(Part.Porch) is { Count: > 0 } porch)
+        {
             body.boxes.Add(Fit(porch.SelectMany(p => p.Points), Basis.Identity));   // крыльцо низкое — одной коробкой
+            var porchBox = AabbOf(porch.SelectMany(p => p.Points));
+            body.plan.Add(Flat(porchBox));
+            body.Bottom = MathF.Max(body.Bottom, porchBox.Position.Y);
+        }
         body.AddShell(pieces, partOf);
         var bounds = AabbOf(body.boxes.SelectMany(Corners));
         if (body.house.Count > 0)
@@ -103,6 +119,8 @@ public sealed class RoofBody
             return;
         }
         var box = AabbOf(all);
+        plan.Insert(0, Flat(box));
+        Bottom = box.Position.Y;
         var c = box.GetCenter();
         var midX = all.Where(p => MathF.Abs(p.Z - c.Z) < 0.3f * box.Size.Z).ToList();
         var midZ = all.Where(p => MathF.Abs(p.X - c.X) < 0.3f * box.Size.X).ToList();
@@ -173,6 +191,8 @@ public sealed class RoofBody
         return new Box(axes * ((lo + hi) * 0.5f), axes, half, half.Length(), plate);
     }
 
+    static Rect2 Flat(Aabb a) => new(a.Position.X, a.Position.Z, a.Size.X, a.Size.Z);
+
     static IEnumerable<Vector3> Corners(Box b)
     {
         for (int k = 0; k < 8; k++)
@@ -207,7 +227,7 @@ public sealed class RoofBody
         "slegi" => Part.Slega,
         "gable" => Part.Gable,
         "base" => Part.Wall,
-        "porch" => Part.Porch,
+        "porch" or "vymostka" => Part.Porch,
         "mark" => Part.Mark,
         _ when key.StartsWith("roof", StringComparison.Ordinal) => Part.Roof,
         _ when key.StartsWith("course", StringComparison.Ordinal) => Part.Wall,

@@ -6,13 +6,16 @@ namespace Votchina.Game;
 /// <summary>
 /// Земля по карте ядра (шаг 5 заявки «проект Godot»): рельеф и цвет — <see cref="GroundShape"/>, здесь — куски сетки.
 /// На карте — сетка 1 м кусками по 16 клеток (разведка 02), за краем — кайма четырьмя полосами с крупным шагом,
-/// без теней. Вода — одна плоскость на уровне 0, как у ядра.
+/// без теней. Вода — одна плоскость на уровне 0, как у ядра. Под постройками — площадки (Level): сетки строятся по ним,
+/// а природная земля (NaturalAt) остаётся для места построек и для сверки «окно = ядро».
 /// </summary>
 public partial class Ground : Node3D
 {
     public const float Cell = GroundShape.Cell;
     const int Chunk = 48;
     const float WaterLevel = 0f;
+    const float PadFlat = 1f;        // м: ровно и за контуром основания — клетки сетки 1 м у края контура почти целиком ровные
+    const float PadBlend = 1f;       // м: дальше — плавный переход к природной земле
 
     public MapData Map { get; init; } = null!;
     public int Seed { get; init; } = 1;
@@ -20,8 +23,8 @@ public partial class Ground : Node3D
     /// <summary>Подсадки самопроверки «окно = ядро»: height — вся земля на 0,3 м выше; seam — нормали края по шагу 1 м.</summary>
     public string Fault { get; init; } = "";
 
-    /// <summary>Высота узла сетки 1 м на карте (gx, gz — метры от угла).</summary>
-    public float FineHeight(int gx, int gz) => fine[gz * (side + 1) + gx];
+    /// <summary>Природная высота узла сетки 1 м на карте (gx, gz — метры от угла), без площадок под постройками.</summary>
+    public float FineHeight(int gx, int gz) => natural[gz * (side + 1) + gx];
 
     /// <summary>Вершины края карты у кусков карты и у каймы: высота и нормаль — то, что ушло в сетки (для охраны шва).</summary>
     readonly Dictionary<(int X, int Z), (float Y, Vector3 N)> edgeFine = [];
@@ -50,14 +53,58 @@ public partial class Ground : Node3D
     GroundShape shape = null!;
     int side;
     int step;                        // шаг вершин каймы, м: делит сторону карты
-    float[] fine = [];               // высоты сетки 1 м на карте, (side + 1)²
+    float[] fine = [];               // высоты сетки 1 м на карте, (side + 1)², с площадками
+    float[] natural = [];            // то же без площадок
 
-    public override void _Ready()
+    /// <summary>Рельеф без сеток: форма земли и высоты сетки 1 м — постройкам нужна природная земля раньше сеток.</summary>
+    public void Prepare()
     {
+        if (fine.Length > 0)
+            return;
         shape = new GroundShape(Map, Seed);
         side = shape.Side;
         step = side % 6 == 0 ? 6 : 3;
         fine = FineHeights();
+        natural = (float[])fine.Clone();
+    }
+
+    /// <summary>
+    /// Площадки под постройками (правило физики 2; разведка 9 — 01, п. 2): под контуром основания и на 0,5 м вокруг —
+    /// высота основания, дальше на 1 м — плавный переход к природной земле; где переходы соседей встречаются — весомее
+    /// ближняя площадка. Звать до того, как земля попадёт в сцену: сетки строятся уже по площадкам.
+    /// </summary>
+    public void Level(IEnumerable<Pad> pads)
+    {
+        ArgumentNullException.ThrowIfNull(pads);
+        Prepare();
+        int w = side + 1;
+        var weight = new float[w * w];
+        foreach (var pad in pads)
+        {
+            var inv = pad.At.AffineInverse();
+            float reach = PadFlat + PadBlend;
+            var box = pad.Plan.Aggregate(new Rect2(pad.Plan[0].Position, Vector2.Zero), (a, r) => a.Merge(r)).Grow(reach);
+            var corners = new[] { box.Position, new Vector2(box.End.X, box.Position.Y), new Vector2(box.Position.X, box.End.Y), box.End }
+                .Select(c => pad.At * new Vector3(c.X, 0f, c.Y)).ToList();
+            int x0 = Math.Max(0, (int)MathF.Floor(corners.Min(c => c.X))), x1 = Math.Min(side, (int)MathF.Ceiling(corners.Max(c => c.X)));
+            int z0 = Math.Max(0, (int)MathF.Floor(corners.Min(c => c.Z))), z1 = Math.Min(side, (int)MathF.Ceiling(corners.Max(c => c.Z)));
+            for (int gz = z0; gz <= z1; gz++)
+                for (int gx = x0; gx <= x1; gx++)
+                {
+                    var local = inv * new Vector3(gx, 0f, gz);
+                    float k = 1f - Mathf.SmoothStep(PadFlat, reach, Footing.Distance(pad.Plan, local.X, local.Z));
+                    int i = gz * w + gx;
+                    if (k <= weight[i])
+                        continue;
+                    weight[i] = k;
+                    fine[i] = Mathf.Lerp(natural[i], pad.Height, k);
+                }
+        }
+    }
+
+    public override void _Ready()
+    {
+        Prepare();
         var material = new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
@@ -75,7 +122,7 @@ public partial class Ground : Node3D
         AddChild(BuildWater(side));
     }
 
-    /// <summary>Высота земли в точке, м: на карте — по сетке 1 м, за краем — кайма.</summary>
+    /// <summary>Высота земли в точке, м: на карте — по сетке 1 м с площадками под постройками, за краем — кайма.</summary>
     public float HeightAt(float x, float z)
     {
         if (fine.Length == 0)
@@ -83,6 +130,15 @@ public partial class Ground : Node3D
         if (x < 0f || z < 0f || x > side || z > side)
             return shape.OuterHeight(x, z, FineAt);
         return FineAt(x, z);
+    }
+
+    /// <summary>Природная высота земли в точке, м — без площадок: место постройки и сверка «окно = ядро».</summary>
+    public float NaturalAt(float x, float z)
+    {
+        Prepare();
+        if (x < 0f || z < 0f || x > side || z > side)
+            return shape.OuterHeight(x, z, (a, b) => Sample(natural, a, b));
+        return Sample(natural, x, z);
     }
 
     float[] FineHeights()
@@ -115,15 +171,17 @@ public partial class Ground : Node3D
         }
     }
 
-    float FineAt(float x, float z)
+    float FineAt(float x, float z) => Sample(fine, x, z);
+
+    float Sample(float[] h, float x, float z)
     {
         x = Math.Clamp(x, 0f, side);
         z = Math.Clamp(z, 0f, side);
         int i = Math.Min((int)x, side - 1), j = Math.Min((int)z, side - 1);
         float fx = x - i, fz = z - j;
         int w = side + 1;
-        float top = Mathf.Lerp(fine[j * w + i], fine[j * w + i + 1], fx);
-        float bottom = Mathf.Lerp(fine[(j + 1) * w + i], fine[(j + 1) * w + i + 1], fx);
+        float top = Mathf.Lerp(h[j * w + i], h[j * w + i + 1], fx);
+        float bottom = Mathf.Lerp(h[(j + 1) * w + i], h[(j + 1) * w + i + 1], fx);
         return Mathf.Lerp(top, bottom, fz);
     }
 

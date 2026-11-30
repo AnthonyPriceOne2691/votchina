@@ -110,7 +110,7 @@ caught() {
   _cstatus=0
   guarded 300 "$log_dir/fault-$_what.log" "$@" || _cstatus=$?
   if [ "$_cstatus" -eq 0 ] || [ "$_cstatus" -eq 143 ] || ! grep -q "$_want" "$log_dir/fault-$_what.log"; then
-    echo "подсадка $_what: проверка её не поймала (код $_cstatus, «$_want» в логе нет) — out/log/fault-$_what.log" >&2
+    echo "подсадка ${_what}: проверка её не поймала (код ${_cstatus}, «${_want}» в логе нет) — out/log/fault-${_what}.log" >&2
     exit 1
   fi
 }
@@ -152,18 +152,19 @@ case "${1:-help}" in
       caught "$fault" "самопроверка камеры, мимо" "$godot" --headless --path . -- --selftest --fault "$fault"
     done
     # Подсадки «окно = ядро»: знак угла, Cx и Cy местами, земля выше, «откуда» за «куда», веса B-сплайна, сплайн без
-    # ограничения, нормали шва по шагу 1 м, дым против ветра — самопроверка обязана сказать «окно ≠ ядро».
-    for fault in angle transpose height from bspline unclamped seam upwind; do
+    # ограничения, нормали шва по шагу 1 м, дым против ветра, постройка без площадки по середине (footing) — самопроверка
+    # обязана сказать «окно ≠ ядро».
+    for fault in angle transpose height from bspline unclamped seam upwind footing; do
       caught "$fault" "окно ≠ ядро" "$godot" --headless --path . -- --check 5 --fault "$fault"
     done
     # Дым и постройки (правило физики 1): после прогрева ни один комок не заходит ни в одну постройку и не ниже земли —
     # 3 м/с днём (прогон check выше), штиль утром, 8,5 м/с утром под 37°; постройки под углами 37, 90, 180, 271.
-    # Подсадка roof — дым без столкновения: «дым сквозь постройки»; при 8,5 м/с — и «в земле» (прижатый дым за избой).
+    # Подсадка roof — дым без столкновения: «дым сквозь постройки»; sink — тяжёлый дым без земли: «дым в земле».
     _limit=300; strict roof-calm "$godot" --headless --path . -- --check 5 --hour 8 --wind 270 0
     _limit=300; strict roof-strong "$godot" --headless --path . -- --check 5 --hour 8 --wind 37 2
     grep -h "дым и постройки" "$log_dir/check.log" "$log_dir/roof-calm.log" "$log_dir/roof-strong.log"
     caught roof "дым сквозь постройки" "$godot" --headless --path . -- --check 5 --hour 8 --wind 270 0 --fault roof
-    caught roof-strong "дым сквозь постройки: .* в земле [1-9]" "$godot" --headless --path . -- --check 5 --hour 8 --wind 37 2 --fault roof
+    caught sink "дым в земле" "$godot" --headless --path . -- --check 5 --fault sink
     # Подсадка dishonest: первое зерно будто без честной карты — окно обязано сказать игроку и открыть карту по другому зерну.
     _limit=300; strict dishonest "$godot" --headless --path . -- --check 30 --fault dishonest
     if ! grep -q "игроку: По зерну 1 честной карты нет — карта по зерну 2" "$log_dir/dishonest.log" \
@@ -184,7 +185,7 @@ case "${1:-help}" in
       windline="нет экрана — ветер не проверен"
       echo "$windline" >&2
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, roof пойманы, нечестное зерно заменено" ;;
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, roof, sink пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate
