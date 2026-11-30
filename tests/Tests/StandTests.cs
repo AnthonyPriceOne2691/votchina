@@ -105,7 +105,14 @@ public static class StandTests
     [Test]
     public static void A5_building_before_its_worker()
     {
-        var r = Run("buildings", root => { Building(root, "bakery")["stage"] = "1"; return root; });
+        var r = Run("buildings", root =>
+        {
+            // без родителя: в дереве построек у хлебни родитель этапа 2, и правило этапов отказало бы раньше А5 (А1)
+            var bk = Building(root, "bakery");
+            bk["stage"] = "1";
+            bk.AsObject().Remove("unlocked_by");
+            return root;
+        });
         Red(r, "А5:role:bakery:baker", "хлебня на этапе 1, а хлебник — на 2");
     }
 
