@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Votchina.Core.Balance;
 using Votchina.Core.Maps;
@@ -13,19 +14,58 @@ public static class MapsCommandTests
 {
     static BalanceData B { get; } = BalanceLoader.Load(Repo.ReadBalance).Data ?? throw new InvalidOperationException("таблицы не загрузились");
 
-    static (int Code, string Out, string Err) Maps(string root, string? dir, params string[] args)
+    static (int Code, string Out, string Err) Maps(string root, string? dir, params string[] args) => Maps(root, dir, null, args);
+
+    static (int Code, string Out, string Err) Maps(string root, string? dir, MapsCommand.Generator? generate, params string[] args)
     {
         using var o = new StringWriter();
         using var e = new StringWriter();
-        int code = MapsCommand.Run(root, args, o, e, dir);
+        int code = MapsCommand.Run(root, args, o, e, dir, generate);
         return (code, o.ToString(), e.ToString());
+    }
+
+    /// <summary>
+    /// Подмена генератора: записывает каждый вызов (край, клеток, зерно) и отдаёт честную карту по зерну 1 — одну на край
+    /// и размер, без нового счёта. size — какого размера карту отдать на заказанный (подсадка «не тот размер»).
+    /// </summary>
+    internal static MapsCommand.Generator Recording(List<(string Region, int Cells, ulong Seed)> calls, Func<int, int>? size = null)
+    {
+        var made = new Dictionary<(string, int), (MapData, MapReport)>();
+        return (b, seed, cells, region) =>
+        {
+            calls.Add((region, cells, seed));
+            int real = size?.Invoke(cells) ?? cells;
+            if (!made.TryGetValue((region, real), out var m)) made[(region, real)] = m = MapGen.Generate(b, 1, real, region);
+            return m;
+        };
+    }
+
+    /// <summary>Временный корень с копией balance/; patch правит таблицы по имени файла.</summary>
+    static void WithTables(Action<string, JsonNode> patch, Action<string> act)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "votchina maps корень " + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "balance"));
+            foreach (string f in Directory.GetFiles(Repo.Balance, "*.json"))
+            {
+                var node = JsonNode.Parse(File.ReadAllText(f))!;
+                patch(Path.GetFileNameWithoutExtension(f), node);
+                File.WriteAllText(Path.Combine(root, "balance", Path.GetFileName(f)), node.ToJsonString());
+            }
+            act(root);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
     }
 
     [Probe("maps")]
     [Test("заявка ядра 29.11: maps — у старта дерево в 5 клетках — «мимо»")]
     public static void Maps_judge_catches_a_tree_at_the_start()
     {
-        var (map, report) = MapGen.Generate(B, 3, B.Map.Size.Normal.Value.Whole32, MapsCommand.Region);
+        var (map, report) = MapGen.Generate(B, 3, B.Map.Size.Normal.Value.Whole32, B.Regions.Regions[0].Id);
         Assert.Equal(null, MapsCommand.Judge(map, report, B), "честная карта — в норме");
         Assert.Contains("генератор назвал её нечестной", MapsCommand.Judge(map, report with { Honest = false }, B) ?? "", "признак генератора расходится с честностью — тоже «мимо»");
         int i = map.Index(map.StartX + 5, map.StartY);
@@ -48,6 +88,7 @@ public static class MapsCommandTests
             foreach (var (name, cells) in CoreArgs.Sizes(B))
                 Assert.Contains($"  {name} {cells}×{cells}: честных 2 из 2; попыток в среднем ", r.Out, $"размер {name}");
             Assert.Contains("итог: карт 6, нечестных 0 — в норме", r.Out, "итог");
+            Assert.Contains($"в норме (проба, не {MapsCommand.Promise} зёрен)", r.Out, "зёрен меньше обещанных 3.5 — проба, а не обещание");
             Assert.Equal(r.Out, File.ReadAllText(Path.Combine(dir, "maps.txt")), "итог — и в maps.txt");
         }
         finally
@@ -63,28 +104,73 @@ public static class MapsCommandTests
         Assert.Equal("попыток в среднем 1,75, худшее 3, не с первой — 2", MapsCommand.Attempts([1, 2, 1, 3]), "две карты из четырёх — со второй и третьей попытки");
 
     [Test("заявка ядра 29.11: maps — нечестные карты — «мимо» с зерном и размером, код 1")]
-    public static void Maps_says_miss_on_dishonest_maps()
-    {
-        string root = Path.Combine(Path.GetTempPath(), "votchina maps корень " + Guid.NewGuid().ToString("N"));
-        try
+    public static void Maps_says_miss_on_dishonest_maps() => WithTables(
+        (name, node) => { if (name == "map") node["honest"]!["trees"]!["v"] = 1_000_000; },
+        root =>
         {
-            Directory.CreateDirectory(Path.Combine(root, "balance"));
-            foreach (string f in Directory.GetFiles(Repo.Balance, "*.json")) File.Copy(f, Path.Combine(root, "balance", Path.GetFileName(f)));
-            string map = Path.Combine(root, "balance", "map.json");
-            var node = JsonNode.Parse(File.ReadAllText(map))!;
-            node["honest"]!["trees"]!["v"] = 1_000_000;
-            File.WriteAllText(map, node.ToJsonString());
             var r = Maps(root, null, "1");
             Assert.Equal(1, r.Code, "нечестные карты — код 1: " + r.Err);
             Assert.Contains($"мимо: зерно 1, small {B.Map.Size.Small.Value.Whole32}×", r.Out, "с зерном и размером");
             Assert.Contains(Honesty.Trees, r.Out, "со строкой честности");
+            Assert.Contains($"попыток в среднем {MapGen.MaxAttempts}, худшее {MapGen.MaxAttempts}, не с первой — 1", r.Out,
+                "строка попыток: генератор истратил все попытки (проверка 30.11 — строку не держал ни один тест)");
             Assert.Contains("итог: карт 3, нечестных 3 — мимо", r.Out, "итог");
-        }
-        finally
-        {
-            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
-        }
+        });
+
+    [Probe("maps")]
+    [Test("проверка 30.11: maps — карта не того размера, что заказан, — «мимо»")]
+    public static void Maps_checks_the_map_size()
+    {
+        int small = B.Map.Size.Small.Value.Whole32;
+        var r = Maps(Repo.Root, null, Recording([], _ => small), "1");
+        Assert.Equal(1, r.Code, r.Out);
+        foreach (var (name, cells) in CoreArgs.Sizes(B).Where(s => s.Cells != small))
+            Assert.Contains($"мимо: зерно 1, {name} {cells}×{cells}: карта {small}×{small}, а заказан размер {cells}×{cells}", r.Out, $"размер {name}: подписи верные, карта — малая");
+        Assert.Contains($"итог: карт {CoreArgs.Sizes(B).Count}, нечестных {CoreArgs.Sizes(B).Count - 1} — мимо", r.Out, "итог");
     }
+
+    [Probe("maps")]
+    [Test("проверка 30.11: maps — проверено каждое зерно каждого размера; «в норме» — только когда честных столько же, сколько зёрен")]
+    public static void Maps_checks_every_seed()
+    {
+        const int n = 14;
+        var calls = new List<(string Region, int Cells, ulong Seed)>();
+        var r = Maps(Repo.Root, null, Recording(calls), n.ToString(CultureInfo.InvariantCulture));
+        Assert.Equal(0, r.Code, r.Out);
+        foreach (var (name, cells) in CoreArgs.Sizes(B))
+        {
+            Assert.Equal(string.Join(" ", Enumerable.Range(1, n)), string.Join(" ", calls.Where(c => c.Cells == cells).Select(c => c.Seed)),
+                $"{name}: зёрна 1…{n} по порядку, ни одно не пропущено");
+            Assert.Contains($"  {name} {cells}×{cells}: честных {n} из {n}; ", r.Out, $"{name}: честных столько же, сколько зёрен");
+        }
+        Assert.Contains($"итог: карт {n * CoreArgs.Sizes(B).Count}, нечестных 0 — в норме", r.Out, "итог — по проверенным картам");
+    }
+
+    [Test("проверка 30.11: maps — каждый край из regions.json, второй не пропускается молча")]
+    public static void Maps_runs_every_region() => WithTables(
+        (name, node) =>
+        {
+            if (name != "regions") return;
+            var south = node["regions"]![0]!.DeepClone();
+            south["id"] = "south";
+            south["name"] = "край-проба";
+            node["regions"]!.AsArray().Add(south);
+        },
+        root =>
+        {
+            var calls = new List<(string Region, int Cells, ulong Seed)>();
+            var r = Maps(root, null, Recording(calls), "1");
+            Assert.Equal(0, r.Code, r.Err + r.Out);
+            string first = B.Regions.Regions[0].Id;
+            Assert.Contains($"края {first}, south", r.Out, "в шапке — оба края");
+            foreach (string region in new[] { first, "south" })
+                foreach (var (name, cells) in CoreArgs.Sizes(B))
+                {
+                    Assert.True(calls.Contains((region, cells, 1UL)), $"{region}, {name}: карта заказана");
+                    Assert.Contains($"  {region}, {name} {cells}×{cells}: честных 1 из 1; ", r.Out, $"строка {region}, {name}");
+                }
+            Assert.Contains($"итог: карт {2 * CoreArgs.Sizes(B).Count}, нечестных 0", r.Out, "итог — по обоим краям");
+        });
 
     [Test("заявка ядра 29.11: последний прогон maps — разделом в owner.md")]
     public static void Owner_report_shows_the_last_maps_run()

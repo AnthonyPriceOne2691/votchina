@@ -24,6 +24,9 @@ public static class Report
 
     static string Thresholds(Layer0Result r) => r.ThresholdsLine.Length > 0 ? r.ThresholdsLine : "пороги: не сверялись";
 
+    /// <summary>Последние прогоны отдельных команд (Runs): не посчитаны — так и сказано, а не молчание.</summary>
+    static IReadOnlyList<string> RunLines(Layer0Result r) => r.RunLines ?? ["прогоны команд: не сверялись"];
+
     public static string Digest(Layer0Result r)
     {
         var sb = new StringBuilder();
@@ -34,6 +37,7 @@ public static class Report
         sb.AppendLine($"проверено   {r.Coverage}");
         sb.AppendLine($"всего       {Counts(r.Findings)}");
         sb.AppendLine($"этапы {upTo}{new string(' ', Math.Max(1, 6 - upTo.Length))}{Counts(gate)}");
+        foreach (string l in RunLines(r)) sb.AppendLine(l); // «мимо» отдельных команд — в шапке, а не только разделом owner.md (проверка 30.11)
         void Block(string title, IEnumerable<Finding> fs, int max)
         {
             var l = fs.ToList();
@@ -88,7 +92,7 @@ public static class Report
         string json = Path.Combine(dir, "layer0.json");
         File.WriteAllText(digest, Digest(r) + "\n");
         // последние прогоны отдельных команд — разделами владельцу: замер скорости и честность карт
-        string speed = Path.Combine(dir, "speed.txt"), maps = Path.Combine(dir, "maps.txt");
+        string speed = Path.Combine(dir, Runs.Speed.File), maps = Path.Combine(dir, Runs.Maps.File);
         File.WriteAllText(owner, Owner(r) + (File.Exists(speed) ? Section("Скорость ядра — последний замер", File.ReadAllLines(speed)) : "")
             + (File.Exists(maps) ? Section("Честность карт — последний прогон", File.ReadAllLines(maps)) : ""));
         File.WriteAllText(json, JsonSerializer.Serialize(new
@@ -117,6 +121,7 @@ public static class Report
         sb.AppendLine();
         sb.AppendLine($"- Всего: {Counts(r.Findings)}.");
         sb.AppendLine($"- Этапы {upTo} (их «мимо» держит этап {r.CurrentStage}): {Counts(gate)}.");
+        foreach (string l in RunLines(r)) sb.AppendLine($"- {Sentence(l)}");
         sb.AppendLine();
 
         void Section(string title, IEnumerable<Finding> fs)

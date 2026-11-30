@@ -12,7 +12,7 @@ namespace Votchina.Tools.Stand;
 /// сломанный файл порогов может сделать стенд только строже, но не мягче.
 /// </summary>
 public sealed record Layer0Result(List<Finding> Findings, Paper? Paper, string TablesHash, double Seconds, string GateStage, string CurrentStage,
-    string Coverage = "", string ThresholdsLine = "")
+    string Coverage = "", string ThresholdsLine = "", IReadOnlyList<string>? RunLines = null)
 {
     public IEnumerable<Finding> Gate(string stage) => Findings.Where(x => x.UpTo(stage));
     /// <summary>Находки, которые держат этап: этапы до ворот включительно.</summary>
@@ -244,7 +244,8 @@ public static class Layer0Command
     public static int Run(string root, bool quiet, TextWriter output)
     {
         Report.Clear(root); // старый отчёт не должен пережить упавший прогон
-        var res = Layer0.Run(root) with { ThresholdsLine = Thresholds.Status(root) };
+        var res = Layer0.Run(root);
+        res = res with { ThresholdsLine = Thresholds.Status(root), RunLines = Runs.Lines(Path.Combine(root, "reports", "latest"), res.TablesHash) };
         var paths = Report.Write(root, res);
         output.WriteLine(Report.Digest(res));
         if (!quiet)
