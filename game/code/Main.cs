@@ -16,6 +16,7 @@ public partial class Main : Node3D
     static readonly string[] Izbas = ["res://art/models/bld_izba_s1.glb", "res://art/models/bld_izba_s2.glb"];
 
     Launch launch = new();
+    Wind? wind;
     int frames;
 
     public override void _Ready()
@@ -87,12 +88,14 @@ public partial class Main : Node3D
             Cascades = launch.Shadows,
         };
         AddChild(clock);
+        wind = AddWind();
         RenderModes.Apply(GetViewport(), launch.Aa);
         AddChild(new ViewPanel
         {
             Name = "ViewPanel",
             AaMode = launch.Aa,
             Clock = clock,
+            Wind = wind,
             World = scene.Look.GetChildren().OfType<WorldEnvironment>().First(),
             StartOpen = launch.Panel,
         });
@@ -156,6 +159,7 @@ public partial class Main : Node3D
                 LookSource = scene.LookPath,
                 IzbaAt = scene.Site,
                 AaMode = launch.Aa,
+                Wind = wind!,
             });
             return;
         }
@@ -200,6 +204,32 @@ public partial class Main : Node3D
             sites.Add(at);
         }
         return sites;
+    }
+
+    /// <summary>
+    /// Ветер сцены (до ветра ядра — из ключа и панели). На снимке и в проверке воздух стоит — кадр повторяется.
+    /// В проверке с окном — шейдер-проба во всё окно: по её цветам проверка видит, дошёл ли ветер до шейдеров.
+    /// </summary>
+    Wind AddWind()
+    {
+        var w = new Wind
+        {
+            Name = "Wind",
+            From = launch.WindSetting.From,
+            Force = launch.WindSetting.Force,
+            Frozen = launch.Snap is not null || launch.CheckFrames > 0,
+            FaultSkip = launch.Fault == "wind",
+        };
+        AddChild(w);
+        if (launch.CheckFrames > 0 && DisplayServer.GetName() != "headless")
+        {
+            var layer = new CanvasLayer { Name = "WindProbe", Layer = 100 };
+            var rect = new ColorRect { Material = new ShaderMaterial { Shader = Wind.ProbeShader() } };
+            rect.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+            layer.AddChild(rect);
+            AddChild(layer);
+        }
+        return w;
     }
 
     /// <summary>Надпись игроку сверху на десять секунд (нечестное зерно и другое, что окно должно сказать сразу).</summary>
@@ -248,6 +278,17 @@ public partial class Main : Node3D
         if (frames < launch.CheckFrames)
             return;
         GD.Print($"проверка: {frames} кадров, сцена собрана");
+        if (wind is not null && DisplayServer.GetName() != "headless")
+        {
+            var bad = wind.Verify(GetViewport().GetTexture().GetImage());
+            if (bad.Count > 0)
+            {
+                GD.PushError("ветер не дошёл до шейдеров: " + string.Join("; ", bad));
+                GetTree().Quit(1);
+                return;
+            }
+            GD.Print($"ветер: в шейдерах как задано — откуда {wind.NowFrom:0}°, сила {wind.NowForce:0.##}, куда ({wind.Dir.X:0.##}; {wind.Dir.Y:0.##})");
+        }
         GetTree().Quit();
     }
 }

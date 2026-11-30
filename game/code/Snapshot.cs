@@ -35,6 +35,7 @@ public partial class Snapshot : Node
     public string LookSource { get; set; } = "";
     public Vector3 IzbaAt { get; set; }
     public string AaMode { get; set; } = "msaa4";
+    public Wind Wind { get; set; } = null!;
 
     int frame;
     int quiet;
@@ -136,6 +137,18 @@ public partial class Snapshot : Node
                 ["угол_град"] = CameraRig.FovDegrees,
                 ["ближняя_м"] = R(Rig.Camera.Near, 2),
                 ["дальняя_м"] = R(Rig.Camera.Far, 1),
+            },
+            ["ветер"] = new JsonObject
+            {
+                ["откуда_град"] = R(Wind.NowFrom, 1),
+                ["сила"] = R(Wind.NowForce, 2),
+                ["куда_x"] = R(Wind.Dir.X, 3),
+                ["куда_z"] = R(Wind.Dir.Y, 3),
+                ["сила_шейдера"] = R(Wind.Strength, 3),
+                ["скорость_м_с"] = R(Wind.Speed, 2),
+                ["порыв"] = R(Wind.Gust, 3),
+                ["часы_с"] = R(Wind.Clock, 3),
+                ["стоит"] = Wind.Frozen,
             },
             ["солнце"] = new JsonObject
             {
