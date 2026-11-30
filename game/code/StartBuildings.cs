@@ -58,11 +58,11 @@ public static class StartBuildings
             Node3D? node = null;
             if (model.Length > 0)
             {
-                node = GD.Load<PackedScene>(model).Instantiate<Node3D>();
+                node = Res.Load<PackedScene>(model).Instantiate<Node3D>();
                 node.Name = $"{b.Type}_{b.Id}";
                 node.Transform = place;
                 if (b.Built && Props.TryGetValue(b.Type, out var props) && ResourceLoader.Exists(props))
-                    node.AddChild(GD.Load<PackedScene>(props).Instantiate<Node3D>());
+                    node.AddChild(Res.Load<PackedScene>(props).Instantiate<Node3D>());
                 parent.AddChild(node);
                 var stages = Stages(model);
                 float stakes = stages?["stakes_until"] is { } su ? (float)su.GetValue<double>() : float.NaN;
@@ -101,11 +101,15 @@ public static class StartBuildings
 
     static bool Declares(GeometryInstance3D g, string name)
     {
-        var materials = new List<Material?> { g.MaterialOverride };
+        // обёртки сеток, материалов и шейдеров — живыми (Res): иначе их финализатор гоняется с главным потоком
+        var materials = new List<Material?> { Res.Keep(g.MaterialOverride) };
         if (g is MeshInstance3D { Mesh: { } mesh })
+        {
+            Res.Keep(mesh);
             for (int i = 0; i < mesh.GetSurfaceCount(); i++)
-                materials.Add(mesh.SurfaceGetMaterial(i));
-        return materials.OfType<ShaderMaterial>().Any(m => m.Shader?.Code.Contains($"instance uniform float {name}", StringComparison.Ordinal) == true);
+                materials.Add(Res.Keep(mesh.SurfaceGetMaterial(i)));
+        }
+        return materials.OfType<ShaderMaterial>().Any(m => Res.Keep(m.Shader)?.Code.Contains($"instance uniform float {name}", StringComparison.Ordinal) == true);
     }
 
     /// <summary>Точки дыма из json стадий (оси модели, перед — +Z) — в мир; у дымника дым идёт вверх, из проёма — по нормали.</summary>

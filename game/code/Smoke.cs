@@ -108,7 +108,7 @@ public partial class Smoke : Node3D
 
     /// <summary>Вид комка техарта (smoke_puff.tres: к камере, свет шаром, край по шуму), а пока его нет — заглушка.</summary>
     static Material Look() =>
-        ResourceLoader.Exists(PuffMaterial) ? GD.Load<Material>(PuffMaterial) : Placeholder();
+        ResourceLoader.Exists(PuffMaterial) ? Res.Load<Material>(PuffMaterial) : Placeholder();
 
     const string PuffMaterial = "res://art/materials/smoke_puff.tres";
 
