@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Votchina.Core;
@@ -63,12 +64,22 @@ public static class Layer0
         return new(findings, paper, Hash(readBalance), sw.Elapsed.TotalSeconds, gate, current, Coverage(load.Data, sd, paper, findings));
     }
 
-    /// <summary>Ошибки схемы — находки А1 с путём и строкой.</summary>
-    static void Schema(List<Finding> findings, IEnumerable<LoadError> errors, string dir)
+    /// <summary>
+    /// Ошибки схемы — находки А1 с путём и строкой. Ключ — файл и путь, без пути — файл и начало текста: две ошибки
+    /// в одном файле — две находки, а не повтор ключа, с которым ./stand.sh diff не сверяет (проверка core/tree, 30.11).
+    /// Номер — только при полном повторе: исправленная соседняя ошибка не сдвигает ключи остальных.
+    /// </summary>
+    public static void Schema(List<Finding> findings, IEnumerable<LoadError> errors, string dir)
     {
+        var used = new HashSet<string>(findings.Select(x => x.Key), StringComparer.Ordinal);
         foreach (var e in errors)
-            findings.Add(new("А1", $"А1:{dir}{e.File}", Verdict.Miss, "0а", $"{dir}{e.File}: не по схеме",
+        {
+            string at = $"А1:{dir}{e.File}" + (e.Path.Length > 0 ? ":" + e.Path : ":" + (e.Text.Length <= 60 ? e.Text : e.Text[..60]));
+            string key = at;
+            for (int n = 2; !used.Add(key); n++) key = at + "#" + n.ToString(CultureInfo.InvariantCulture);
+            findings.Add(new("А1", key, Verdict.Miss, "0а", $"{dir}{e.File}: не по схеме",
                 $"{e.Path}{(e.Line is { } l ? $", строка {l}" : "")}: {e.Text}"));
+        }
     }
 
     /// <summary>Проверки таблиц и реестров: порядок в данных, цепочки, согласованность. Уровни находок — из stand/checks.json.</summary>

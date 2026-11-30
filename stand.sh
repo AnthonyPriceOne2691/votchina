@@ -30,8 +30,11 @@ trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT INT TERM
 case "${1:-help}" in
   check)
     build
-    dotnet artifacts/bin/Tests/release/Votchina.Tests.dll
-    dotnet artifacts/bin/Tools/release/stand.dll check ;;
+    # Тесты красные — слой 0 всё равно идёт: его сводка (А1 с файлом, путём и текстом) нужна автору данных.
+    tests=0
+    dotnet artifacts/bin/Tests/release/Votchina.Tests.dll || tests=$?
+    dotnet artifacts/bin/Tools/release/stand.dll check || exit $?
+    exit "$tests" ;;
   test)
     build
     shift
