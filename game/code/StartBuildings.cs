@@ -116,12 +116,13 @@ public static class StartBuildings
             if (point?["center"] is not JsonArray c || c.Count != 3)
                 continue;
             var local = new Vector3((float)c[0]!.GetValue<double>(), (float)c[1]!.GetValue<double>(), (float)c[2]!.GetValue<double>());
-            // Проём — волоковое окно, дверь (изба по-чёрному, слово владельца 30.11) — всё, кроме дымника: дым идёт по нормали из стены.
-            bool opening = (string?)point["kind"] != "дымник";
+            // Изба по-чёрному (слово владельца 30.11): дым — из волоковых окон и двери, по нормали из стены; дверь жирнее (2).
+            string kind = (string?)point["kind"] ?? "";
+            int code = kind switch { "дымник" => 0, "дверь" => 2, _ => 1 };
             var normal = Vector3.Up;
             if (point["normal"] is JsonArray nv && nv.Count == 3)
                 normal = new Vector3((float)nv[0]!.GetValue<double>(), (float)nv[1]!.GetValue<double>(), (float)nv[2]!.GetValue<double>());
-            yield return new SmokeSource(model * local, (model.Basis * normal).Normalized(), opening ? 1 : 0);
+            yield return new SmokeSource(model * local, (model.Basis * normal).Normalized(), code);
         }
     }
 

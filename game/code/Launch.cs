@@ -57,7 +57,8 @@ public sealed class Launch
     /// --fault pan|zoom|dishonest: подсадка. pan, zoom — сломать одно правило ввода, самопроверка обязана поймать;
     /// dishonest — первое зерно будто без честной карты, окно обязано сказать об этом и взять другое;
     /// wind — ветер не доходит до шейдеров, проверка в окне обязана поймать; angle, transpose, height, from — порча
-    /// постройки (знак угла, Cx и Cy местами), земли (+0,3 м) и «откуда дует»: самопроверка «окно = ядро» обязана поймать.
+    /// постройки (знак угла, Cx и Cy местами), земли (+0,3 м), сплайна (bspline, unclamped), шва (seam), «откуда дует»
+    /// и дыма против ветра (upwind): самопроверка «окно = ядро» обязана поймать.
     /// </summary>
     public string? Fault { get; private set; }
 
@@ -92,7 +93,7 @@ public sealed class Launch
     public string? CompareB { get; private set; }
 
     static readonly string[] Views = ["mid", "izba", "far", "close"];
-    static readonly string[] Faults = ["pan", "zoom", "dishonest", "wind", "angle", "transpose", "height", "from"];
+    static readonly string[] Faults = ["pan", "zoom", "dishonest", "wind", "angle", "transpose", "height", "from", "bspline", "unclamped", "seam", "upwind"];
 
     /// <summary>Ключи со значением и без: таблица, а не ветвление, — разбор не растёт с каждым ключом.</summary>
     static readonly Dictionary<string, Action<Launch, Func<string>>> Keys = new(StringComparer.Ordinal)
