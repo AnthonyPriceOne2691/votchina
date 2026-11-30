@@ -123,7 +123,7 @@ public static class SceneParts
             parent.AddChild(holder);
             var ground = new Ground { Name = "Ground", Map = party.Game.W.Map, Seed = (int)seed, Fault = launch.Fault ?? "" };
             ground.Prepare();
-            var placed = StartBuildings.Place(holder, party.Game, ground.NaturalAt);
+            var placed = StartBuildings.Place(holder, party.Game, ground.FootAt);
             ground.Level(StartBuildings.Pads(placed));
             holder.AddChild(ground);
             var bad = SceneCheck.Run(party.Game, ground, placed, missing);

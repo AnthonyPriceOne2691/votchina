@@ -28,7 +28,7 @@ public sealed class RoofBody
     /// </summary>
     readonly record struct Box(Vector3 Center, Basis Axes, Vector3 Half, float Reach, bool Plate = false);
 
-    enum Part { Other, Roof, Ridge, Barge, Slega, Gable, Wall, Porch, Mark }
+    enum Part { Other, Roof, Ridge, Barge, Slega, Gable, Wall, Porch, Mark, Stone, Canopy, CanopyRoof }
 
     readonly List<Box> boxes = [];
     readonly List<Plane> house = [];
@@ -39,16 +39,21 @@ public sealed class RoofBody
     /// <summary>Рамка всего тела в осях модели.</summary>
     public Aabb Bounds { get; private set; }
 
-    /// <summary>Контур основания в плане (оси модели x, z): рамка брёвен сруба с выпусками на углах, крыльцо или вымостка.</summary>
+    /// <summary>
+    /// Контур основания в плане (оси модели x, z): обвод готовой постройки из json техарта (footprint.box_built_m — стены с
+    /// концами брёвен, крыльцо, навес), а без него — рамка брёвен сруба с выпусками и крыльцо по модели.
+    /// </summary>
     public IReadOnlyList<Rect2> Plan => plan;
 
     readonly List<Rect2> plan = [];
 
     /// <summary>
-    /// Низ основания в осях модели: брёвна окладного венца и крыльцо утоплены в землю — у избы на 0,13–0,19 м. Берётся
-    /// мельче всех (крыльцо): земля под контуром не ниже — зазора под постройкой нет.
+    /// Опоры — куски, что опускаются до земли (низ не выше 5 см над землёй модели): камни цоколя, нижние ступени крыльца,
+    /// вымостка, пол, столбы и лаги навеса. Брёвна сруба лежат на камнях — не опоры. Каждая обязана касаться земли.
     /// </summary>
-    public float Bottom { get; private set; }
+    public IReadOnlyList<(Rect2 Plan, float Bottom)> Supports => supports;
+
+    readonly List<(Rect2 Plan, float Bottom)> supports = [];
 
     public int BoxCount => boxes.Count;
     public int TriangleCount => shell.Sum(s => s.Tris.Length / 3);
@@ -96,9 +101,20 @@ public sealed class RoofBody
         if (of.GetValueOrDefault(Part.Porch) is { Count: > 0 } porch)
         {
             body.boxes.Add(Fit(porch.SelectMany(p => p.Points), Basis.Identity));   // крыльцо низкое — одной коробкой
-            var porchBox = AabbOf(porch.SelectMany(p => p.Points));
-            body.plan.Add(Flat(porchBox));
-            body.Bottom = MathF.Max(body.Bottom, porchBox.Position.Y);
+            body.plan.Add(Flat(AabbOf(porch.SelectMany(p => p.Points))));
+        }
+        foreach (var p in of.GetValueOrDefault(Part.Canopy) ?? [])
+            body.boxes.Add(Fit(p.Points, Basis.Identity));                          // столбы, прогоны и лаги навеса
+        if (of.GetValueOrDefault(Part.CanopyRoof) is { Count: > 0 } shed)
+        {
+            var pts = shed.SelectMany(p => p.Points).ToList();
+            body.boxes.Add(Fit(pts, PlaneFrame(pts), plate: true));                 // тёс навеса — плитой по своей плоскости
+        }
+        body.AddSupports(pieces, partOf);
+        if (Footprint(stages) is { } built)
+        {
+            body.plan.Clear();
+            body.plan.Add(built);
         }
         body.AddShell(pieces, partOf);
         var bounds = AabbOf(body.boxes.SelectMany(Corners));
@@ -120,7 +136,6 @@ public sealed class RoofBody
         }
         var box = AabbOf(all);
         plan.Insert(0, Flat(box));
-        Bottom = box.Position.Y;
         var c = box.GetCenter();
         var midX = all.Where(p => MathF.Abs(p.Z - c.Z) < 0.3f * box.Size.Z).ToList();
         var midZ = all.Where(p => MathF.Abs(p.X - c.X) < 0.3f * box.Size.X).ToList();
@@ -193,6 +208,49 @@ public sealed class RoofBody
 
     static Rect2 Flat(Aabb a) => new(a.Position.X, a.Position.Z, a.Size.X, a.Size.Z);
 
+    /// <summary>Опоры: куски, что доходят до земли модели (кроме колышков, брёвен сруба и всего, что выше стен).</summary>
+    void AddSupports(Dictionary<int, (List<Vector3> Points, List<Vector3> Tris)> pieces, Func<int, Part> partOf)
+    {
+        foreach (var (n, piece) in pieces.OrderBy(kv => kv.Key))
+        {
+            var part = partOf(n);
+            if (part is Part.Mark or Part.Wall or Part.Roof or Part.Ridge or Part.Barge or Part.Slega or Part.Gable or Part.CanopyRoof)
+                continue;
+            var b = AabbOf(piece.Points);
+            if (b.Position.Y <= 0.05f)
+                supports.Add((Flat(b), MathF.Min(b.Position.Y, 0f)));   // лежит на земле модели — щель в сантиметры не в счёт
+        }
+    }
+
+    /// <summary>Обвод готовой постройки из json техарта: footprint.box_built_m — вынос от середины по сторонам; нет — null.</summary>
+    static Rect2? Footprint(JsonNode? stages)
+    {
+        if (stages?["footprint"]?["box_built_m"] is not JsonObject b)
+            return null;
+        float V(string k) => b[k] is { } v ? (float)v.GetValue<double>() : float.NaN;
+        float x0 = -V("-x"), x1 = V("+x"), z0 = -V("-z"), z1 = V("+z");
+        return float.IsNaN(x0 + x1 + z0 + z1) ? null : new Rect2(x0, z0, x1 - x0, z1 - z0);
+    }
+
+    /// <summary>Плоскость по точкам (наименьшие квадраты y = a·x + b·z + c): оси — вдоль x по плоскости, поперёк, нормаль вверх.</summary>
+    static Basis PlaneFrame(List<Vector3> pts)
+    {
+        double sxx = 0, sxz = 0, szz = 0, sx = 0, sz = 0, sxy = 0, szy = 0, sy = 0, n = pts.Count;
+        foreach (var p in pts)
+        {
+            sxx += p.X * p.X; sxz += p.X * p.Z; szz += p.Z * p.Z; sx += p.X; sz += p.Z;
+            sxy += p.X * p.Y; szy += p.Z * p.Y; sy += p.Y;
+        }
+        double det = sxx * (szz * n - sz * sz) - sxz * (sxz * n - sz * sx) + sx * (sxz * sz - szz * sx);
+        if (Math.Abs(det) < 1e-9)
+            return Basis.Identity;
+        double a = (sxy * (szz * n - sz * sz) - sxz * (szy * n - sz * sy) + sx * (szy * sz - szz * sy)) / det;
+        double b = (sxx * (szy * n - sy * sz) - sxy * (sxz * n - sz * sx) + sx * (sxz * sy - szy * sx)) / det;
+        var up = new Vector3((float)-a, 1f, (float)-b).Normalized();
+        var along = new Vector3(1f, (float)a, 0f).Normalized();
+        return new Basis(along, up.Cross(along).Normalized(), up);
+    }
+
     static IEnumerable<Vector3> Corners(Box b)
     {
         for (int k = 0; k < 8; k++)
@@ -227,8 +285,11 @@ public sealed class RoofBody
         "slegi" => Part.Slega,
         "gable" => Part.Gable,
         "base" => Part.Wall,
-        "porch" or "vymostka" => Part.Porch,
+        "porch" or "vymostka" or "floor" => Part.Porch,
         "mark" => Part.Mark,
+        "stones" => Part.Stone,
+        "canopy" => Part.Canopy,
+        "canopy_roof" => Part.CanopyRoof,
         _ when key.StartsWith("roof", StringComparison.Ordinal) => Part.Roof,
         _ when key.StartsWith("course", StringComparison.Ordinal) => Part.Wall,
         _ => Part.Other,

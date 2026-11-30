@@ -16,12 +16,14 @@ namespace Votchina.Game;
 /// - узел сетки 1 м вдали от воды выходит за высоты четырёх ближних середин — закон, без порога;
 /// - середина клетки воды не под водой или середина клетки суши не над ней;
 /// - по шву края карты у куска карты и у каймы разные высота или нормаль;
-/// - постройка не на опоре (правило физики 2): под контуром основания земля ниже низа брёвен и крыльца — угол висит
-///   (закон, 1 см на разницу сетки и выборки), или выше основания больше 5 см — постройка тонет в склоне;
+/// - постройка не на опоре (правило физики 2): опора (камень цоколя, нижняя ступень крыльца, вымостка, столб навеса) не
+///   касается земли — висит (закон, 1 см на разницу сетки и выборки); под контуром земля выше основания больше 5 см —
+///   постройка тонет в склоне; земля под контуром отошла от природной больше level_max — подсыпано или срезано лишнее;
 /// - «откуда дует» не по числам; дым после прогрева сносит не по ветру, или дыма нет;
 /// - после прогрева шар хоть одного комка заходит глубже 1 см в треугольники любой постройки (кровля, сруб с выпусками
 ///   на углах, фронтон, крыльцо) или в землю (правило физики 1; прогоны — штиль, 3 и 8,5 м/с, постройки под углами).
-/// Подсадки angle, transpose, height, from, bspline, unclamped, seam, upwind, roof, footing, sink — проверка обязана сказать «мимо».
+/// Подсадки angle, transpose, height, from, bspline, unclamped, seam, upwind, roof, footing, level, shore, sink — проверка обязана
+/// сказать «мимо».
 /// </summary>
 public static class SceneCheck
 {
@@ -32,7 +34,10 @@ public static class SceneCheck
     const float GapSlack = 0.01f;   // м: разница сетки (треугольники) и выборки высоты (билинейно) — не зазор (заявка, window.gap_slack_m)
     static readonly int[] Angles = [37, 90, 180, 271];
 
-    /// <summary>Стройки под углами — командой ядра у старта (как игрок); ответ — сколько углов не нашли места.</summary>
+    /// <summary>
+    /// Стройки проверки — командой ядра у старта (как игрок): под углами 37°, 90°, 180°, 271° и одна изба у самой воды
+    /// (охрана берега под обводом: растушёвка не опускает площадку). Ответ — скольким не нашлось места.
+    /// </summary>
     public static int AddAngled(Party game)
     {
         ArgumentNullException.ThrowIfNull(game);
@@ -51,7 +56,26 @@ public static class SceneCheck
             if (!done)
                 missing++;
         }
-        return missing;
+        return missing + (AddShore(game) ? 0 : 1);
+    }
+
+    /// <summary>Изба у воды: первое место по кругам от старта, где в двух клетках от середины есть вода, а ядро строить даёт.</summary>
+    static bool AddShore(Party game)
+    {
+        var map = game.W.Map;
+        for (int r = 3; r <= 40; r++)
+            for (int a = 0; a < 32; a++)
+            {
+                double t = a * Math.PI / 16;
+                int i = (int)(map.StartX + 0.5 + r * Math.Cos(t)), j = (int)(map.StartY + 0.5 + r * Math.Sin(t));
+                bool wet = false;
+                for (int b = -2; b <= 2 && !wet; b++)
+                    for (int c = -2; c <= 2 && !wet; c++)
+                        wet = map.In(i + c, j + b) && map.LandAt(i + c, j + b) == Land.Water;
+                if (wet && game.Submit(new Command.Build("house", i * 300 + 150, j * 300 + 150, 0)).Ok)
+                    return true;
+            }
+        return false;
     }
 
     public static List<string> Run(Party game, Ground ground, IReadOnlyList<Placed> placed, int missingAngles)
@@ -61,7 +85,7 @@ public static class SceneCheck
         ArgumentNullException.ThrowIfNull(placed);
         var bad = new List<string>();
         if (missingAngles > 0)
-            bad.Add($"стройкам под углами не нашлось места: {missingAngles} из {Angles.Length}");
+            bad.Add($"стройкам проверки (под углами и у воды) не нашлось места: {missingAngles} из {Angles.Length + 1}");
         Buildings(bad, game, placed);
         Footings(bad, ground, placed);
         var near = NearWaterCells(game.W.Map);
@@ -161,38 +185,81 @@ public static class SceneCheck
     }
 
     /// <summary>
-    /// Опора: под контуром основания каждой постройки с моделью (точки через 0,5 м) земля сцены не ниже низа основания
-    /// (брёвна окладного венца и крыльцо утоплены — RoofBody.Bottom) и не выше основания на 5 см. Для сводки — насыпь
-    /// (основание выше природной земли под контуром) и углы над водой: это ядру (core/physics).
+    /// Опора: у каждой постройки с моделью — каждая опора касается земли сцены (низ опоры не выше земли под ней, точки
+    /// через 0,5 м), под контуром основания земля не выше основания на 5 см и не дальше от природной, чем позволено:
+    /// level_max, а постройке на слишком крутом месте — сколько нужно срезать (Placed.Level). Такие постройки — в
+    /// сводку ядру (core/physics): ядро ставит их по серединам клеток, а контур модели шире.
     /// </summary>
     static void Footings(List<string> bad, Ground ground, IReadOnlyList<Placed> placed)
     {
-        float fill = 0f;
-        int count = 0, wet = 0;
+        float level = CoreGame.LevelMax(), fill = 0f, cut = 0f, open = 0f;
+        int count = 0;
+        var steep = new List<string>();
+        var crowded = Crowded(bad, placed);
         foreach (var p in placed)
         {
-            if (p.Node is null || p.Plan is not { Count: > 0 } plan || p.Roof is null)
+            if (p.Node is null || p.Plan is not { Count: > 0 } plan || p.Roof is null || crowded.Contains(p))
                 continue;
             count++;
             var t = p.Node.Transform;
-            float hang = 0f, sink = 0f, low = float.MaxValue;
-            foreach (var s in Footing.Samples(plan))
+            // позволенная срезка — своя, по суше без растушёвки (не по числам места постройки: их портит подсадка)
+            var (_, cutDry, steepDry) = Footing.Solve(t, plan, p.Roof.Supports, ground.DryAt, level);
+            float y = t.Origin.Y, sink = 0f, moved = 0f, hang = 0f, allowed = steepDry ? cutDry : level;
+            foreach (var w in Footing.Samples(plan).Select(s => t * s))
             {
-                var w = t * s;
-                float dev = ground.HeightAt(w.X, w.Z) - t.Origin.Y;
-                hang = MathF.Max(hang, -dev);
-                sink = MathF.Max(sink, dev);
-                low = MathF.Min(low, ground.NaturalAt(w.X, w.Z));
+                float g = ground.HeightAt(w.X, w.Z), n = ground.DryAt(w.X, w.Z);   // суша под обводом: растушёвка берега не в счёт
+                sink = MathF.Max(sink, g - y);
+                moved = MathF.Max(moved, g >= n ? g - n - level : n - g - allowed);   // подсыпка — до level, срезка — до позволенного
+                fill = MathF.Max(fill, g - n);
+                cut = MathF.Max(cut, n - g);
             }
-            fill = MathF.Max(fill, t.Origin.Y - low);
-            if (low < 0f)
-                wet++;
-            float gap = hang + p.Roof.Bottom;   // земля ниже низа основания — зазор
-            if (gap > GapSlack || sink > PadLimit)
+            foreach (var (spot, bottom) in p.Roof.Supports)
+                foreach (var w in Footing.Samples([spot]).Select(s => t * s))
+                {
+                    float gap = y + bottom - ground.HeightAt(w.X, w.Z);
+                    hang = MathF.Max(hang, gap);
+                    open = MathF.Max(open, y - ground.HeightAt(w.X, w.Z));
+                }
+            if (p.Steep)
+                steep.Add(string.Create(CultureInfo.InvariantCulture, $"{p.Node.Name} (срезать до {p.Cut:0.##} м)"));
+            if (hang > GapSlack || sink > PadLimit || moved > 1e-3f)
                 bad.Add(string.Create(CultureInfo.InvariantCulture,
-                    $"{p.Type} {p.Node.Name} не на опоре: под контуром зазор до {MathF.Max(gap, 0f):0.##} м под низом основания, земля выше основания до {sink:0.##} м (допуск {PadLimit})"));
+                    $"{p.Type} {p.Node.Name} не на опоре: опора над землёй до {MathF.Max(hang, 0f):0.##} м, земля выше основания до {sink:0.##} м " +
+                    $"(допуск {PadLimit}), подсыпано или срезано сверх позволенного на {MathF.Max(moved, 0f):0.##} м (подсыпать можно {level})"));
         }
-        GD.Print(string.Create(CultureInfo.InvariantCulture, $"опора: площадки под {count} постройками; насыпь до {fill:0.##} м; над водой по природной земле {wet}"));
+        string report = string.Create(CultureInfo.InvariantCulture,
+            $"опора: площадки под {count} постройками; подсыпано до {fill:0.##} м, срезано до {cut:0.##} м (можно {level}); от земли до основания у опор до {open:0.##} м");
+        GD.Print(steep.Count > 0 ? $"{report}; ядру — место круче предела: {string.Join(", ", steep)}" : report);
+
+    }
+
+    /// <summary>
+    /// Соседи: обводы моделей (footprint техарта) не ближе ровной зоны площадки, 1,5 м — иначе площадки делят землю и
+    /// опору не выровнять, а прохода с ношей между постройками нет (правила физики 2 и 3). Ответ — постройки, которые
+    /// стоят теснее: их опору не судим, причина названа строкой ядру.
+    /// </summary>
+    static HashSet<Placed> Crowded(List<string> bad, IReadOnlyList<Placed> placed)
+    {
+        var all = placed.Where(q => q.Node is not null && q.Plan is { Count: > 0 }).ToList();
+        var crowded = new HashSet<Placed>();
+        var pairs = new List<string>();
+        for (int i = 0; i < all.Count; i++)
+            for (int j = i + 1; j < all.Count; j++)
+            {
+                var (a, b) = (all[i], all[j]);
+                var tb = b.Node!.Transform.AffineInverse();
+                float d = Footing.Samples(a.Plan!).Select(s => tb * (a.Node!.Transform * s)).Min(q => Footing.Distance(b.Plan!, q.X, q.Z));
+                if (d >= Ground.PadFlat)
+                    continue;
+                crowded.Add(a);
+                crowded.Add(b);
+                pairs.Add(string.Create(CultureInfo.InvariantCulture, $"{a.Node!.Name}–{b.Node!.Name} {d:0.##} м"));
+            }
+        // До амбара 3×4 у ядра (модель техарта 9×12, в таблицах ещё 3×2) — строкой ядру; «мимо» — отдельной веткой охраны.
+        if (pairs.Count > 0)
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"ядру — обводы соседей ближе {Ground.PadFlat} м: {string.Join(", ", pairs)} — площадки делят землю, прохода с ношей нет"));
+        return crowded;
     }
 
     /// <summary>Закон без порога: узел сетки 1 м вдали от воды — между наименьшей и наибольшей высотой четырёх ближних середин.</summary>

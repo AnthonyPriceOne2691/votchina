@@ -14,7 +14,7 @@ public partial class Ground : Node3D
     public const float Cell = GroundShape.Cell;
     const int Chunk = 48;
     const float WaterLevel = 0f;
-    const float PadFlat = 1f;        // м: ровно и за контуром основания — клетки сетки 1 м у края контура почти целиком ровные
+    public const float PadFlat = 1.5f;   // м: ровно и за контуром — у клетки сетки 1 м, что задевает контур, все четыре узла ровные (√2 < 1,5)
     const float PadBlend = 1f;       // м: дальше — плавный переход к природной земле
 
     public MapData Map { get; init; } = null!;
@@ -55,6 +55,7 @@ public partial class Ground : Node3D
     int step;                        // шаг вершин каймы, м: делит сторону карты
     float[] fine = [];               // высоты сетки 1 м на карте, (side + 1)², с площадками
     float[] natural = [];            // то же без площадок
+    float[] dry = [];                // высота суши без береговой растушёвки — под обводами построек
 
     /// <summary>Рельеф без сеток: форма земли и высоты сетки 1 м — постройкам нужна природная земля раньше сеток.</summary>
     public void Prepare()
@@ -66,12 +67,33 @@ public partial class Ground : Node3D
         step = side % 6 == 0 ? 6 : 3;
         fine = FineHeights();
         natural = (float[])fine.Clone();
+        int w = side + 1;
+        dry = new float[w * w];
+        for (int gz = 0; gz <= side; gz++)
+            for (int gx = 0; gx <= side; gx++)
+                dry[gz * w + gx] = shape.LandHeight(gx, gz) + (Fault == "height" ? 0.3f : 0f);
     }
 
     /// <summary>
-    /// Площадки под постройками (правило физики 2; разведка 9 — 01, п. 2): под контуром основания и на 0,5 м вокруг —
-    /// высота основания, дальше на 1 м — плавный переход к природной земле; где переходы соседей встречаются — весомее
-    /// ближняя площадка. Звать до того, как земля попадёт в сцену: сетки строятся уже по площадкам.
+    /// Земля, на которой стоит постройка до площадки: суша без береговой растушёвки (у воды — высота соседней суши, как у
+    /// ядра). Подсадка shore — природная земля с растушёвкой: у берега площадка уходит ниже суши.
+    /// </summary>
+    public float FootAt(float x, float z) => Fault == "shore" ? NaturalAt(x, z) : DryAt(x, z);
+
+    /// <summary>Суша без береговой растушёвки — всегда (для охраны: подсадка shore её не портит).</summary>
+    public float DryAt(float x, float z)
+    {
+        Prepare();
+        if (x < 0f || z < 0f || x > side || z > side)
+            return shape.OuterHeight(x, z, (a, b) => Sample(dry, a, b));
+        return Sample(dry, x, z);
+    }
+
+    /// <summary>
+    /// Площадки под постройками (правило физики 2; разведка 9 — 01, п. 2): под контуром основания и на 1,5 м вокруг земля
+    /// идёт к высоте основания, но подсыпается не больше Fill и срезается не больше Cut; дальше на 1 м — переход к природной
+    /// земле; где переходы соседей встречаются — весомее ближняя площадка. Звать до того, как земля попадёт в сцену:
+    /// сетки строятся уже по площадкам.
     /// </summary>
     public void Level(IEnumerable<Pad> pads)
     {
@@ -79,6 +101,8 @@ public partial class Ground : Node3D
         Prepare();
         int w = side + 1;
         var weight = new float[w * w];
+        var near = new float[w * w];
+        Array.Fill(near, float.MaxValue);
         foreach (var pad in pads)
         {
             var inv = pad.At.AffineInverse();
@@ -92,12 +116,15 @@ public partial class Ground : Node3D
                 for (int gx = x0; gx <= x1; gx++)
                 {
                     var local = inv * new Vector3(gx, 0f, gz);
-                    float k = 1f - Mathf.SmoothStep(PadFlat, reach, Footing.Distance(pad.Plan, local.X, local.Z));
+                    float d = Footing.Distance(pad.Plan, local.X, local.Z);
+                    float k = 1f - Mathf.SmoothStep(PadFlat, reach, d);
                     int i = gz * w + gx;
-                    if (k <= weight[i])
+                    if (k <= 0f || k < weight[i] || (k == weight[i] && d >= near[i]))   // весомее — ближняя площадка
                         continue;
                     weight[i] = k;
-                    fine[i] = Mathf.Lerp(natural[i], pad.Height, k);
+                    near[i] = d;
+                    float foot = Fault == "shore" ? natural[i] : dry[i];   // под обводом — суша без береговой растушёвки
+                    fine[i] = Mathf.Lerp(natural[i], Math.Clamp(pad.Height, foot - pad.Cut, foot + pad.Fill), k);
                 }
         }
     }

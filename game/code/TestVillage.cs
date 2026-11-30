@@ -16,15 +16,17 @@ public static class TestVillage
     ];
 
     /// <summary>
-    /// Деревня замеров: heightAt — природная земля. Изба встаёт, только если под всем её контуром суша выше воды на 0,2 м и
-    /// перепад не больше 1 м (slope_max ядра); основание — по высшей точке контура, площадка — в pads (Ground.Level).
+    /// Деревня замеров: heightAt — природная земля, footAt — суша под обводом (Ground.FootAt). Изба встаёт, только если под
+    /// всем её контуром суша выше воды на 0,2 м и
+    /// опоры дотянутся до земли при подсыпке и срезке не больше level_max (Footing.Solve); площадка — в pads (Ground.Level).
     /// </summary>
     public static int Build(
-        Node3D parent, Vector3 center, int count, Func<float, float, float> heightAt, Func<float, float, bool> free, List<SmokeSource> smoke,
-        List<RoofPlace> roofs, List<Pad> pads)
+        Node3D parent, Vector3 center, int count, Func<float, float, float> heightAt, Func<float, float, float> footAt, Func<float, float, bool> free,
+        List<SmokeSource> smoke, List<RoofPlace> roofs, List<Pad> pads)
     {
         ArgumentNullException.ThrowIfNull(parent);
         ArgumentNullException.ThrowIfNull(heightAt);
+        ArgumentNullException.ThrowIfNull(footAt);
         ArgumentNullException.ThrowIfNull(free);
         ArgumentNullException.ThrowIfNull(smoke);
         ArgumentNullException.ThrowIfNull(roofs);
@@ -52,13 +54,19 @@ public static class TestVillage
             var place = new Transform3D(new Basis(Vector3.Up, Mathf.DegToRad((k * 5 % 4) * 90f)), new Vector3(x, 0f, z));
             var roof = StartBuildings.RoofOf(models[pick], izba);
             bool before = StartBuildings.Fault == "footing";   // подсадка: как до правила опоры — середина и без площадки
-            var (low, high) = roof is { Plan.Count: > 0 } && !before ? Footing.Range(place, roof.Plan, heightAt) : (heightAt(x, z), heightAt(x, z));
-            if (low < 0.2f || high - low > 1f)
+            float y = heightAt(x, z), cut = StartBuildings.Level;
+            bool fits = y >= 0.2f;
+            if (roof is { Plan.Count: > 0 } && !before)
+            {
+                (y, cut, bool steep) = Footing.Solve(place, roof.Plan, roof.Supports, footAt, StartBuildings.Level);
+                fits = !steep && Footing.Range(place, roof.Plan, heightAt).Low >= 0.2f;
+            }
+            if (!fits)
             {
                 izba.Free();
                 continue;
             }
-            place.Origin = place.Origin with { Y = high };
+            place.Origin = place.Origin with { Y = y };
             izba.Name = $"test_izba_{placed++}";
             izba.Transform = place;
             parent.AddChild(izba);
@@ -66,7 +74,7 @@ public static class TestVillage
                 continue;
             roofs.Add(new RoofPlace(roof, place));
             if (!before)
-                pads.Add(new Pad(place, roof.Plan, high));
+                pads.Add(new Pad(place, roof.Plan, y, StartBuildings.Level, cut));
             smoke.AddRange(StartBuildings.SmokeOfModel(models[pick], place, roof));   // дым и у изб замера — худший случай
         }
         return placed;

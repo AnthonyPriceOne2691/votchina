@@ -129,7 +129,7 @@ public partial class Main : Node3D
         var look = GD.Load<PackedScene>(lookPath).Instantiate<Node3D>();
         AddChild(look);
 
-        var placed = StartBuildings.Place(this, game, ground.NaturalAt);
+        var placed = StartBuildings.Place(this, game, ground.FootAt);
         var roofs = StartBuildings.RoofPlaces(placed);
         var pads = StartBuildings.Pads(placed);
         var houses = placed.Where(p => p.Type == "house").Select(p => p.At).ToList();
@@ -139,7 +139,7 @@ public partial class Main : Node3D
             : new Vector3((map.StartX + 0.5f) * Ground.Cell, 0f, (map.StartY + 0.5f) * Ground.Cell);
 
         var smoke = placed.SelectMany(p => p.Smoke).ToList();
-        int village = TestVillage.Build(this, site, launch.Village, ground.NaturalAt,
+        int village = TestVillage.Build(this, site, launch.Village, ground.NaturalAt, ground.FootAt,
             (x, z) => placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f), smoke, roofs, pads);
         ground.Level(pads);
         AddChild(ground);

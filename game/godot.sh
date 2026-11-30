@@ -95,7 +95,7 @@ guarded() {
   _dog=$!
   # Ctrl+C: фоновый Godot в sh сигнал прерывания не получает — гасим его сами и сторожа с его sleep (иначе тот позже
   # пошлёт kill по старому номеру, а номер может оказаться чужим); выход потом снимает замки.
-  trap 'kill "$_pid" 2>/dev/null; pkill -P "$_dog" 2>/dev/null; kill "$_dog" 2>/dev/null; exit 130' INT TERM
+  trap 'kill "$_pid" 2>/dev/null || true; pkill -P "$_dog" 2>/dev/null || true; kill "$_dog" 2>/dev/null || true; exit 130' INT TERM
   { wait "$_pid" || _gstatus=$?; } 2>/dev/null
   trap 'exit 130' INT TERM
   pkill -P "$_dog" 2>/dev/null || true; kill "$_dog" 2>/dev/null || true
@@ -151,11 +151,14 @@ case "${1:-help}" in
     for fault in pan zoom; do
       caught "$fault" "самопроверка камеры, мимо" "$godot" --headless --path . -- --selftest --fault "$fault"
     done
-    # Подсадки «окно = ядро»: знак угла, Cx и Cy местами, земля выше, «откуда» за «куда», веса B-сплайна, сплайн без
-    # ограничения, нормали шва по шагу 1 м, дым против ветра, постройка без площадки по середине (footing) — самопроверка
-    # обязана сказать «окно ≠ ядро».
-    for fault in angle transpose height from bspline unclamped seam upwind footing; do
-      caught "$fault" "окно ≠ ядро" "$godot" --headless --path . -- --check 5 --fault "$fault"
+    # Подсадки «окно = ядро» — каждая со своей причиной «мимо» (не просто «окно ≠ ядро»): знак угла, Cx и Cy местами,
+    # земля выше, «откуда» за «куда», веса B-сплайна, сплайн без ограничения, нормали шва по шагу 1 м, дым против ветра,
+    # постройка без площадки по середине (footing), площадка без предела подсыпки (level), площадка у берега по
+    # растушёвке, а не по суше (shore).
+    for pair in "angle|перед смотрит" "transpose|середина" "height|высоты отходят" "from|ветер откуда" \
+      "bspline|высоты отходят" "unclamped|узлов сетки вне" "seam|шов у" "upwind|дым сносит не по ветру" \
+      "footing|не на опоре" "level|сверх позволенного" "shore|сверх позволенного"; do
+      caught "${pair%%|*}" "${pair#*|}" "$godot" --headless --path . -- --check 5 --fault "${pair%%|*}"
     done
     # Дым и постройки (правило физики 1): после прогрева ни один комок не заходит ни в одну постройку и не ниже земли —
     # 3 м/с днём (прогон check выше), штиль утром, 8,5 м/с утром под 37°; постройки под углами 37, 90, 180, 271.
@@ -185,7 +188,7 @@ case "${1:-help}" in
       windline="нет экрана — ветер не проверен"
       echo "$windline" >&2
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, roof, sink пойманы, нечестное зерно заменено" ;;
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, level, shore, roof, sink пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate

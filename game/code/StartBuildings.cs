@@ -7,7 +7,7 @@ namespace Votchina.Game;
 /// <summary>Постройка старта на сцене: тип из buildings.json, середина на земле, модель (пусто — модели нет), источники дыма.</summary>
 public sealed record Placed(
     string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke, Node3D? Node, LupaCut? Lupa, int StakeMeshes = 0, RoofBody? Roof = null,
-    IReadOnlyList<Rect2>? Plan = null);
+    IReadOnlyList<Rect2>? Plan = null, float Cut = 0f, bool Steep = false);
 
 /// <summary>
 /// Постройки старта из ядра — моделями техарта (механика 14.5). Начало модели — середина участка, она же середина постройки
@@ -32,9 +32,12 @@ public static class StartBuildings
 
     /// <summary>
     /// Подсадка для самопроверки «окно = ядро»: angle — знак угла наоборот, transpose — Cx и Cy местами; footing — постройка
-    /// по высоте земли в середине и без площадки, как до правила опоры.
+    /// по высоте земли в середине и без площадки, как до правила опоры; level — площадка без предела подсыпки.
     /// </summary>
     public static string Fault { get; set; } = "";
+
+    /// <summary>Насколько земля под площадкой может отойти от природной (construction.level_max; под подсадкой level — без предела).</summary>
+    public static float Level => Fault == "level" ? 1000f : CoreGame.LevelMax();
 
     /// <summary>Место постройки в окне: середина (Cx, Cy — см от угла карты) на высоте height, поворот −Angle вокруг +Y.</summary>
     public static Transform3D Placement(int cx, int cy, int angle, float height)
@@ -68,6 +71,8 @@ public static class StartBuildings
             LupaCut? lupa = null;
             int meshes = 0;
             RoofBody? roof = null;
+            float cut = Level;
+            bool steep = false;
             if (model.Length > 0)
             {
                 node = GD.Load<PackedScene>(model).Instantiate<Node3D>();
@@ -75,7 +80,10 @@ public static class StartBuildings
                 var stages = Stages(model);
                 roof = RoofBody.Of(model, node, stages);
                 if (roof is { Plan.Count: > 0 } && Fault != "footing")
-                    place.Origin = place.Origin with { Y = Footing.Range(place, roof.Plan, heightAt).High };
+                {
+                    (float height, cut, steep) = Footing.Solve(place, roof.Plan, roof.Supports, heightAt, Level);
+                    place.Origin = place.Origin with { Y = height };
+                }
                 at = place.Origin;
                 node.Transform = place;
                 if (b.Built && Props.TryGetValue(b.Type, out var props) && ResourceLoader.Exists(props))
@@ -92,7 +100,7 @@ public static class StartBuildings
                 GD.Print($"постройка {b.Type} {b.Id}: колышки до куска {stakes} (сеток {meshes}), точек дыма {smoke.Count}, " +
                     $"тело кровли — коробок {roof?.BoxCount ?? 0}, треугольников охраны {roof?.TriangleCount ?? 0}");
             }
-            placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes, roof, roof?.Plan));
+            placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes, roof, roof?.Plan, cut, steep));
         }
         return placed;
     }
@@ -105,7 +113,7 @@ public static class StartBuildings
 
     /// <summary>Площадки под постройками старта (под подсадкой footing — нет: земля как до правила опоры).</summary>
     public static List<Pad> Pads(IEnumerable<Placed> placed) => Fault == "footing" ? []
-        : placed.Where(p => p.Node is not null && p.Plan is { Count: > 0 }).Select(p => new Pad(p.Node!.Transform, p.Plan!, p.At.Y)).ToList();
+        : placed.Where(p => p.Node is not null && p.Plan is { Count: > 0 }).Select(p => new Pad(p.Node!.Transform, p.Plan!, p.At.Y, Level, p.Cut)).ToList();
 
     /// <summary>Тела кровли построек старта на их местах — дыму (столкновение) и охране.</summary>
     public static List<RoofPlace> RoofPlaces(IEnumerable<Placed> placed) =>
