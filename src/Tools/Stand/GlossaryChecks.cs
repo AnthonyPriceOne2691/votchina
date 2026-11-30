@@ -100,9 +100,11 @@ public static class GlossaryChecks
     /// <summary>Статус термина — из тех, что знает код; иначе К0 и null: «вместо» у термина не проверяется, и это видно.</summary>
     static string? Status(JsonObject t, string id, string word, Levels? lv, List<Finding> f)
     {
-        string status = t["status"] is JsonValue v && v.TryGetValue(out string? s) ? s : "";
-        if (Known.Contains(status)) return status;
-        f.Add(K0(lv, $"К0:glossary:{id}:status", $"stand/glossary.json: у «{word}» статус «{status}» не из списка",
+        string? status = t["status"] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
+        if (status is not null && Known.Contains(status)) return status;
+        // не строка — сырой JSON: «статус 5», «статус null», а не пустые «» (проверка 30.11)
+        string shown = status is not null ? $"«{status}»" : t.TryGetPropertyValue("status", out var raw) ? Cut(raw?.ToJsonString() ?? "null") : "— нет поля";
+        f.Add(K0(lv, $"К0:glossary:{id}:status", $"stand/glossary.json: у «{word}» статус {shown} не из списка",
             $"статусы — {string.Join(", ", Known)}; пока статус не из них, «вместо» у термина не проверяется"));
         return null;
     }
@@ -206,8 +208,9 @@ public static class GlossaryChecks
 
     /// <summary>
     /// Слова «вместо» по терминам; одно слово у нескольких терминов — одна запись: строгое, если строго хоть у одного.
-    /// Слово, которое уже в ушедших, здесь не проверяется. Порядок — длинные первыми: место берёт длинное слово
-    /// («водяная мельница», а не «мельница» внутри неё).
+    /// Слово, которое уже в ушедших, здесь не проверяется. Порядок — сначала строгие, потом подсказки, внутри — длинные
+    /// первыми: место берёт длинное слово («водяная мельница», а не «мельница» внутри неё), а строгое слово внутри длинной
+    /// подсказки не прячется под ней (проверка 30.11).
     /// </summary>
     static List<Avoided> Avoid(Glossary g)
     {
@@ -226,7 +229,7 @@ public static class GlossaryChecks
                 a.Ok.AddRange(t.Ok);
             }
         }
-        return [.. avoid.Values.OrderByDescending(a => Norm(a.Word).Length).ThenBy(a => a.Word, StringComparer.Ordinal)];
+        return [.. avoid.Values.OrderByDescending(a => a.Strict).ThenByDescending(a => Norm(a.Word).Length).ThenBy(a => a.Word, StringComparer.Ordinal)];
     }
 
     sealed class Avoided(string word)
