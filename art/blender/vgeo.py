@@ -435,9 +435,13 @@ def merge_mb(groups):
     return out
 
 
-def make_object(name, mb, mat, parent=None, uv=False, piece_uv=False, stakes=()):
+def make_object(name, mb, mat, parent=None, uv=False, piece_uv=False, stakes=(), wind=None):
     """stakes — номера кусков-колышков (разметка стройки, не материал): у них во втором UV v = 1, у остальных 0.
-    glTF переворачивает v, поэтому в Godot UV2.y = 1 у постоянных частей и 0 у колышков (шейдер их убирает)."""
+    glTF переворачивает v, поэтому в Godot UV2.y = 1 у постоянных частей и 0 у колышков (шейдер их убирает).
+    wind — веса ветра по вершинам (sway, flutter, phase[, spare]) для шейдеров tree_wind и grass_wind: третий и
+    четвёртый UV («Wind» и «Wind2», в glTF TEXCOORD_2 и TEXCOORD_3), в Godot — CUSTOM0 = (sway, flutter, phase, spare).
+    Первые два UV тогда есть всегда (пустые, если не заданы), чтобы ветер лёг на свои номера. v в Blender пишем как
+    1 − значение: glTF переворачивает v, и в Godot приходит само значение."""
     me = bpy.data.meshes.new(name)
     me.from_pydata([tuple(p) for p in mb.V], [], [tuple(f) for f in mb.F])
     me.polygons.foreach_set("use_smooth", mb.S)
@@ -465,6 +469,21 @@ def make_object(name, mb, mat, parent=None, uv=False, piece_uv=False, stakes=())
         st = set(stakes)
         lay2.data.foreach_set("uv", [x for f in mb.F for i in f
                                      for x in (float(mb.P[i]), 1.0 if mb.P[i] in st else 0.0)])
+        me.uv_layers.active = me.uv_layers["UVMap"]
+        me.uv_layers["UVMap"].active_render = True
+    if wind is not None:
+        if len(wind) != len(mb.V):
+            raise ValueError(f"{name}: весов ветра {len(wind)}, вершин {len(mb.V)}")
+        n_loops = sum(map(len, mb.F))
+        if not (uv or piece_uv):
+            me.uv_layers.new(name="UVMap").data.foreach_set("uv", [0.0] * (2 * n_loops))
+        if not piece_uv:
+            me.uv_layers.new(name="Piece").data.foreach_set("uv", [0.0] * (2 * n_loops))
+        w4 = [tuple(w) + (0.0,) * (4 - len(w)) for w in wind]
+        me.uv_layers.new(name="Wind").data.foreach_set(
+            "uv", [x for f in mb.F for i in f for x in (float(w4[i][0]), 1.0 - float(w4[i][1]))])
+        me.uv_layers.new(name="Wind2").data.foreach_set(
+            "uv", [x for f in mb.F for i in f for x in (float(w4[i][2]), 1.0 - float(w4[i][3]))])
         me.uv_layers.active = me.uv_layers["UVMap"]
         me.uv_layers["UVMap"].active_render = True
     me.update()

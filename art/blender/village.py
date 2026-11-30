@@ -27,10 +27,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import bpy                    # noqa: E402
+import numpy as np            # noqa: E402
 from mathutils import Matrix, Vector   # noqa: E402
 
 import vcloth                 # noqa: E402
 import vfence                 # noqa: E402
+import vground                # noqa: E402
 import vgeo as g              # noqa: E402
 import vprops                 # noqa: E402
 import vlook                  # noqa: E402
@@ -55,8 +57,17 @@ HOUSES = [  # (файл, x середины, y середины, поворот�
     ("bld_izba_s3.glb", -7.0, FRONT_S - 3.0, 180.0),
 ]
 DOOR_IZBA = (-0.9, -2.86)                           # середина двери избы в её осях (json стадий, поле door)
-TOWN = [(-27.0, -10.5), (-1.5, -10.5), (-1.0, -2.6), (27.0, -2.3), (27.0, 11.8), (-27.0, 11.8)]
+# Утоптанная земля — у дворов и улицы, дальше луг: тропы идут по траве (отзыв владельца 30.11 «тропинки
+# реалистичнее»). Прежняя зона во весь кадр (54×22 м) с мелким слоем давала «щебёнку» во дворах.
+TOWN = [(-16.0, -10.8), (-2.2, -10.8), (-1.6, -2.6), (15.8, -2.4), (15.8, 10.4), (-16.0, 10.4)]
+SMOKE_OFF = {"bld_izba_s3.glb"}  # изба за улицей не топит: её шлейф по ветру шёл через двор амбара к камере
+# Мелкий слой земли (vtown.FINE): щепа и камешки втрое тише — светлые крапины по всей земле читались щебёнкой;
+# тон почвы и комья — как есть. Щепа гуще — только у стройки (ключ sites), у готовых изб — своя щепа земли города.
+REAL = dict(chips=False)
+TOWN_CHIP = 0.45                 # щепа земли города мягче (vtown.TOWN_CHIP): серые крапины старой щепы — не гравий
+FINE_SUMMER = dict(chip=0.35, peb=0.3)
 GARDEN = [(2.0, -9.5), (12.5, -9.5), (12.5, -3.8), (2.0, -3.8)]
+BOULDER = (6.2, 11.6, 0.45)                           # на тропке в лес: тропа его огибает (ключ obstacles у vtown)
 FOREST = [[(-32.0, 20.0), (32.0, 20.0), (32.0, 25.0), (-32.0, 25.0)]]
 CAM28 = dict(target=(0.0, 2.5, 1.99), dist=28.0, yaw=-20.0)
 CAM14 = dict(target=(-3.0, 2.2, 2.5), dist=14.0, yaw=-20.0)
@@ -153,7 +164,7 @@ def main():
             doors.append(P(*DOOR_IZBA))
             plots.append((x, y, 4.3, 4.3, rot))
             top = smoke_top(ms, os.path.join(A.src, fn.replace(".glb", "_stages.json")))
-            if top:
+            if top and fn not in SMOKE_OFF:
                 smoke_from.append(top)
         else:
             doors.append(P(0.0, -1.6))
@@ -221,11 +232,21 @@ def main():
               [(-1.6, -1.3), (-1.2, -4.0), (1.6, -6.5)]]                      # к огороду
     layout = dict(size=SIZE, town=TOWN, plots=plots, street=STREET, paths=paths, forest=FOREST,
                   roads=[dict(pts=STREET["pts"], width=3.2, passes=36, gauge=1.30)],
-                  fields=[dict(poly=GARDEN, rows_deg=0.0, kind="garden")], scraps=0)
+                  fields=[dict(poly=GARDEN, rows_deg=0.0, kind="garden")], scraps=0,
+                  real=REAL, obstacles=[BOULDER])           # тропы «как в жизни» (отзыв владельца 30.11), валун на тропке
     e = bpy.data.objects.new("ground", None)          # render_png не ставит свою плоскую землю
     bpy.context.scene.collection.objects.link(e)
     t = time.perf_counter()
-    ginfo = vtown.build_ground(layout, season="summer", seed=A.seed, px_per_m=A.px)
+    vtown.FINE["summer"] = dict(vtown.FINE["summer"], **FINE_SUMMER)
+    vtown.TOWN_CHIP["alpha"] = TOWN_CHIP
+    ginfo = vtown.build_ground(layout, season="summer", seed=A.seed, px_per_m=A.px, keep=True)
+    kp = ginfo.pop("_keep")
+    bx, by, _ = BOULDER                               # валун, который тропка огибает (как в road_probe)
+    V, Fc, C = vtown.stone_mesh(kp["F"].G, kp["Hm"], bx, by, 0.55, 0.42, 0.40, 0.4, np.random.default_rng(7),
+                                sink=0.42, col_hex="#8E897F")    # темнее и глубже в землю: светлый — «яйцо»
+    vground.np_object("boulder", V, Fc, C, mat=vground.vcol_material("mat_vcol_boulder", 0.8))
+    del kp
+    vtown.give_back()
     num["ground"] = dict(ginfo, seconds=round(time.perf_counter() - t, 2))
     num["features"]["roads"] = "roads" in vtown.__doc__
     num["features"]["fields"] = "fields" in vtown.__doc__
@@ -233,8 +254,11 @@ def main():
     # ---- дым по ветру из дымников
     num["features"]["smoke"] = bool(vsmoke and hasattr(vsmoke, "plume"))
     if num["features"]["smoke"]:
-        for i, top in enumerate(smoke_from):
-            vsmoke.plume("smoke_%d" % i, top, wind=WIND, seed=A.seed * 10 + i)
+        vsmoke.set_wind(*WIND)                        # ветер один на сцену (свойство сцены wind_ms)
+        num["smoke"] = []
+        for i, top in enumerate(smoke_from):          # чуть ниже кромки: дым идёт из короба (как smoke_probe)
+            objs = vsmoke.plume("smoke_%d" % i, (top[0], top[1], top[2] - 0.12), seed=A.seed * 10 + i)
+            num["smoke"].append({k: objs[0][k] for k in ("height_m", "length_m", "lean_deg") if k in objs[0]})
     num["smoke_from"] = [[round(c, 2) for c in s_] for s_ in smoke_from]
 
     # ---- люди
@@ -260,6 +284,8 @@ def main():
     if not A.no_render:
         tr = time.perf_counter()
         for tag, cam in (("28", CAM28), ("14", CAM14)):
+            if num["features"]["smoke"]:
+                vsmoke.eevee_volumes(bpy.context.scene, cam["dist"])     # сетка объёма дыма — под камеру
             raw = os.path.join(A.out, "village_%s_raw.png" % tag)
             g.render_png(raw, res=(1280, 720), engine="eevee", samples=32, game=cam)
             pth = os.path.join(A.previews, "village_%s.png" % tag)

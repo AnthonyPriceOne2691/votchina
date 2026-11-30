@@ -22,7 +22,9 @@ public static class ThresholdTests
     static Layer0Result Checks(Func<JsonNode, JsonNode> patch, Func<string, string[]?>? readDoc = null) =>
         Run(new() { ["checks"] = patch }, readDoc);
 
-    static Finding? Get(Layer0Result r, string key) => r.Findings.FirstOrDefault(f => f.Key == key);
+    /// <summary>По ключу; «А1:файл» — первая находка А1 этого файла: у А1 в ключе ещё путь или начало текста.</summary>
+    static Finding? Get(Layer0Result r, string key) => r.Findings.FirstOrDefault(f => f.Key == key)
+        ?? (key.StartsWith("А1:", StringComparison.Ordinal) ? r.Findings.FirstOrDefault(f => f.Key.StartsWith(key + ":", StringComparison.Ordinal)) : null);
 
     static JsonObject Band(double? lo, double? hi)
     {

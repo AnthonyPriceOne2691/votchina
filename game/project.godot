@@ -33,3 +33,30 @@ textures/default_filters/anisotropic_filtering_level=4
 anti_aliasing/quality/msaa_3d=2
 anti_aliasing/quality/use_debanding=true
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+
+[shader_globals]
+
+wind_dir={
+"type": "vec2",
+"value": Vector2(0, 1)
+}
+wind_strength={
+"type": "float",
+"value": 0.55
+}
+wind_speed={
+"type": "float",
+"value": 5.5
+}
+wind_offset={
+"type": "vec2",
+"value": Vector2(0, 0)
+}
+wind_gust={
+"type": "float",
+"value": 0.5
+}
+wind_time={
+"type": "float",
+"value": 0.0
+}
