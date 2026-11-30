@@ -25,10 +25,8 @@ internal sealed class PathFinder
     long[] heapF = [], heapG = [];
     int[] heapCell = [];
     int count, stamp;
-    bool dirty = true;
-
-    /// <summary>Постройки поменялись — номера областей и занятые клетки пересчитать при следующем поиске.</summary>
-    public void Invalidate() => dirty = true;
+    /// <summary>Каких построек кэш: занятые клетки и области суши пересобираются, когда версия списка построек другая.</summary>
+    int builtFor = -1;
 
     void Ensure(Game game)
     {
@@ -48,9 +46,9 @@ internal sealed class PathFinder
             heapG = new long[cells * 8 + 1];
             heapCell = new int[cells * 8 + 1];
             stamp = 0;
-            dirty = true;
+            builtFor = -1;
         }
-        if (dirty) Rebuild(game);
+        if (builtFor != game.W.Buildings.Version) Rebuild(game);
     }
 
     /// <summary>Занятые постройками клетки и области суши по четырём соседям (без среза углов это та же связность, что у поиска).</summary>
@@ -84,7 +82,7 @@ internal sealed class PathFinder
                 }
             }
         }
-        dirty = false;
+        builtFor = game.W.Buildings.Version;
     }
 
     bool Open(MapData map, int i, bool ice) => !blocked[i] && Reach.Passable(map, i % n, i / n, ice);

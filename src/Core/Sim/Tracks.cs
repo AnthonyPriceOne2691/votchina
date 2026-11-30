@@ -53,13 +53,8 @@ public sealed partial class Game
             _ when w >= path => Surface.Path,
             _ => Surface.Grass,
         };
-        if (want == now) return;
-        map.SurfaceLayer[i] = (byte)want;
-        NetworkChanged();
+        map.SetSurface(i, want); // версия покрытия поднимется — поля к входам построек пересчитаются сами
     }
-
-    /// <summary>Сеть поменялась (тропа встала или заросла): поля к входам построек пересчитаются.</summary>
-    void NetworkChanged() => fieldVersion++;
 
     /// <summary>
     /// Ширина тропы в клетке, см — для клиента (рисует полосой через соседние натоптанные клетки). Растёт и убывает

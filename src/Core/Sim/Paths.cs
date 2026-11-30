@@ -14,20 +14,28 @@ public readonly record struct PathRequest(long Seq, int Resident, int To, bool F
 /// </summary>
 public sealed partial class Game
 {
-    /// <summary>Узлов поиска пути на тик (производство §9; замер 30.11: путь на карте 128 — 3–4 тыс. узлов, до 0,4 мс).</summary>
+    /// <summary>
+    /// Узлов поиска пути на тик (производство §9). Первый запрос тика считается целиком, какой бы длины ни был: обычный путь
+    /// на карте 128 — 3–4 тыс. узлов, до 0,4 мс, худший (через всю область) — около 15 тыс., 4,6 мс; на 256 — до 60 тыс.
+    /// Пересчёт поля к входу (Дейкстра по области, около 5 мс на 128) в бюджет не входит: плата — длина пути, чтобы ход
+    /// игры не зависел от тёплого или холодного кэша; поле пересчитывается раз на правку построек или сети (проверка 30.11).
+    /// </summary>
     public const int PathNodesPerTick = 4000;
 
     Steps? steps;
     PathFinder? finder;
     readonly Dictionary<int, Field> fields = [];
-    int fieldVersion;
+    int fieldsPrunedFor = -1;
 
-    /// <summary>Поле к входу постройки (кэш): следующая клетка к входу от каждой клетки; Version — каких построек.</summary>
+    /// <summary>Поле к входу постройки (кэш): следующая клетка к входу от каждой клетки; Version — каких построек и сети.</summary>
     sealed class Field(int cells)
     {
         public int[] Next { get; } = new int[cells];
-        public int Version { get; set; } = -1;
+        public long Version { get; set; } = -1;
     }
+
+    /// <summary>Версия того, от чего зависит поле: список построек и слой покрытия (сеть троп).</summary>
+    long FieldVersion => (long)W.Buildings.Version << 32 | (uint)W.Map.SurfaceVersion;
 
     internal Steps Steps => steps ??= new Steps(B, W.Settings.Season);
 
@@ -57,11 +65,12 @@ public sealed partial class Game
 
     internal PathFinder Finder => finder ??= new PathFinder();
 
-    /// <summary>Постройки поменялись: кэш путей и поля к входам пересоберутся; поля снесённых построек — вон.</summary>
-    internal void BuildingsChanged()
+    /// <summary>Поля снесённых построек — вон (раз на версию списка построек; выделяет только тогда).</summary>
+    void PruneFields()
     {
-        finder?.Invalidate();
-        fieldVersion++;
+        if (fieldsPrunedFor == W.Buildings.Version) return;
+        fieldsPrunedFor = W.Buildings.Version;
+        if (fields.Count == 0) return;
         foreach (int id in fields.Keys.Where(id => FindBuilding(id) is null).ToList()) fields.Remove(id);
     }
 
@@ -75,13 +84,20 @@ public sealed partial class Game
     internal void SendTo(Resident r, MapBuilding b, bool free = false) =>
         Enqueue(r, W.Map.Index(b.Entry.X, b.Entry.Y), free, free ? 0 : b.Id);
 
+    /// <summary>
+    /// Запрос в очередь. У жителя в очереди не больше одного запроса: новый встаёт на место прежнего (очередь не растёт
+    /// без предела, житель не теряет своё место).
+    /// </summary>
     void Enqueue(Resident r, int to, bool free, int building)
     {
         r.Target = to;
         r.Free = free;
         r.TargetBuilding = building;
         r.PathSeq = W.NextSeq++;
-        W.PathRequests.Add(new PathRequest(r.PathSeq, r.Id, to, free, building));
+        var q = new PathRequest(r.PathSeq, r.Id, to, free, building);
+        int at = W.PathRequests.FindIndex(x => x.Resident == r.Id);
+        if (at >= 0) W.PathRequests[at] = q;
+        else W.PathRequests.Add(q);
     }
 
     /// <summary>
@@ -108,10 +124,10 @@ public sealed partial class Game
             f = new Field(W.Map.Cells);
             fields[b.Id] = f;
         }
-        if (f.Version != fieldVersion)
+        if (f.Version != FieldVersion)
         {
             Finder.Field(this, W.Map.Index(b.Entry.X, b.Entry.Y), f.Next);
-            f.Version = fieldVersion;
+            f.Version = FieldVersion;
         }
         return f.Next;
     }
@@ -119,6 +135,7 @@ public sealed partial class Game
     void ProcessPaths()
     {
         // бюджет в начале тика больше нуля, поэтому первый запрос тика считается всегда — и целиком
+        PruneFields();
         int budget = PathNodesPerTick;
         while (W.PathRequests.Count > 0 && budget > 0)
         {

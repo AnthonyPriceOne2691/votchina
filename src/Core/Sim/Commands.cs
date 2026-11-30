@@ -127,7 +127,6 @@ public sealed partial class Game
         if (place is not null) return place;
         NewId();
         W.Buildings.Add(site);
-        BuildingsChanged();
         Emit(new GameEvent("site_placed", site.Id, site.Entry.X, site.Entry.Y, def.Name));
         return Outcome.Done($"заложена стройка «{def.Name}» №{site.Id}", site.Id);
     }
@@ -139,7 +138,6 @@ public sealed partial class Game
         if (bl.Settlement != c.Settlement) return Outcome.No("not_yours", $"№{c.Id} — постройка чужого поселения");
         if (bl.Built) return Outcome.No("built", $"№{c.Id} уже построена — снос появится на этапе 1");
         W.Buildings.Remove(bl);
-        BuildingsChanged();
         Emit(new GameEvent("site_cancelled", bl.Id, bl.Entry.X, bl.Entry.Y, B.BuildingOrThrow(bl.Type).Name));
         return Outcome.Done($"стройка №{c.Id} снята", bl.Id);
     }

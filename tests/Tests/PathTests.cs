@@ -242,24 +242,23 @@ public static class PathTests
         Assert.True(path.All(p => p.Y == 10), "зимой — по льду, он сам дорога: " + Show(path));
     }
 
+    [Probe("путь: бюджет тика")]
     [Test("13.7")]
-    public static void Old_request_of_a_resident_sent_again_spends_no_budget()
+    public static void Resident_sent_again_keeps_one_place_in_the_queue()
     {
         var g = New(Meadow(128));
         var a = g.W.Residents[0];
         var b = g.W.Residents[1];
-        a.X = 2;
-        a.Y = 2;
-        b.X = 2;
-        b.Y = 4;
+        (a.X, a.Y) = (2, 2);
+        (b.X, b.Y) = (2, 4);
         Assert.True(g.Submit($"cheat walk {a.Id} 110 10").Ok, "первый через всю карту");
         Assert.True(g.Submit($"cheat walk {b.Id} 110 30").Ok, "второй через всю карту");
         Assert.True(g.Submit($"cheat walk {a.Id} 3 2").Ok, "первого передумали: в соседнюю клетку");
+        Assert.Equal(2, g.W.PathRequests.Count, "у жителя в очереди один запрос: новый встал на место прежнего, очередь не растёт");
         g.Tick();
-        Assert.True(b.Path.Count > 0, "старый запрос первого пропущен и бюджет не съел: второй посчитан в первый же тик");
-        Assert.Equal(1, g.W.PathRequests.Count, "новый запрос первого — за вторым, ждёт следующего тика");
-        g.Tick();
-        Assert.Equal($"{2 * 128 + 3}", string.Join(" ", a.Path), "первый идёт к новой цели — в соседнюю клетку");
+        Assert.Equal($"{2 * 128 + 3}", string.Join(" ", a.Path), "первый — первым и к новой цели: место в очереди за ним");
+        Assert.True(b.Path.Count > 0, "дальний путь первого не считали — бюджет хватил и второму");
+        Assert.Equal(0, g.W.PathRequests.Count, "очередь пуста");
     }
 
     [Test("вопрос 9")]
@@ -380,6 +379,7 @@ public static class PathTests
         {
             g.Tick();
             b.Tick();
+            Assert.Equal(g.PathNodesLastTick, b.PathNodesLastTick, $"тик {t}: плата из бюджета от кэша не зависит");
         }
         Assert.Equal(g.Hash(), b.Hash(), "тёплое поле и холодное после загрузки — одна игра");
     }
@@ -498,5 +498,36 @@ public static class PathTests
         int t = 1;
         while ((r.X, r.Y) != (102, 102)) { g.Tick(); t++; }
         Assert.Equal(3367, t, "100 диагоналей");
+    }
+
+    [Probe("путь: поле к входу")]
+    [Test("13.7")]
+    public static void Field_gives_the_cheapest_way_from_every_cell()
+    {
+        // поле — Дейкстра; поиск A* с честной оценкой — эталон цены. От каждой открытой клетки цены равны
+        var m = Meadow();
+        Trail(m, 1, 10, 22, 10);
+        Trail(m, 22, 10, 22, 30);
+        Trail(m, 5, 3, 5, 28);
+        for (int x = 9; x <= 14; x++) m.LandLayer[m.Index(x, 18)] = (byte)Land.Water;
+        var g = New(m);
+        var barn = Barn(g);
+        var r = g.W.Residents[0];
+        int compared = 0;
+        for (int i = 0; i < g.W.Map.Cells; i++)
+        {
+            int x = i % 32, y = i / 32;
+            if (g.W.Map.LandAt(x, y) == Land.Water || g.W.Buildings.Any(b => b.Covers(i)) || (x, y) == barn.Entry) continue;
+            (r.X, r.Y) = (x, y);
+            Assert.True(g.Submit($"cheat go {r.Id} {barn.Id}").Ok, "по полю");
+            g.Tick();
+            long field = g.PathChoiceCost(x, y, r.Path, free: false);
+            (r.X, r.Y) = (x, y);
+            Assert.True(g.Submit($"cheat walk {r.Id} {barn.Entry.X} {barn.Entry.Y}").Ok, "поиском");
+            g.Tick();
+            Assert.Equal(g.PathChoiceCost(x, y, r.Path, free: false), field, $"от ({x}, {y})");
+            compared++;
+        }
+        Assert.True(compared > 900, $"сравнено клеток {compared}");
     }
 }
