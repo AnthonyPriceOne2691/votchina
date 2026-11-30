@@ -430,7 +430,7 @@ public sealed class Building
     /// открыта со старта, а с <see cref="NeedHouses"/> — как только изб хватит. Правило — с меню стройки, этап 1.
     /// </summary>
     public string? UnlockedBy { get; init; }
-    /// <summary>Кусок линии (тын): постройка 1×1, ставится ломаной, кусок — 3 м (заявка «дерево построек»). Правило ломаной — этап 6, до него стройка — отказ line_not_ready.</summary>
+    /// <summary>Кусок линии (тын): постройка 1×1, ставится ломаной, кусок — 3 м (заявка «дерево построек»). Правило ломаной — этап 5 (тын в плане и данных — этап 5), до него стройка — отказ line_not_ready.</summary>
     public bool Line { get; init; }
     [Whole]
     public Fx? Places { get; init; }

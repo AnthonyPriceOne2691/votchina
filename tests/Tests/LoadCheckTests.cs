@@ -47,7 +47,7 @@ public static class LoadCheckTests
             ("map", r => r["land"]!["ash_sites"]!["lo"] = 1.5, "map.land.ash_sites.lo", "целое число"),
             ("map", r => r["size"]!["cell_m"]!["v"] = 3.005, "map.size.cell_m", "сантиметров"),
             ("buildings", r => r["construction"]!["door_ahead"]!["v"] = 2.005, "buildings.construction.door_ahead", "сантиметров"),
-            ("buildings", r => r["buildings"]!.AsArray().First(b => (string?)b!["id"] == "house")!["places"] = 2.5, "buildings.buildings.house.places", "целое число"),
+            ("buildings", r => r["buildings"]!.AsArray().First(b => (string?)b!["id"] == "house")!["places"] = 2.5, "buildings.house.places", "целое число"),
         })
         {
             string e = Refused(Patched(file, patch), path);

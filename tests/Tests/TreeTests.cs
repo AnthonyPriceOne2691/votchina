@@ -122,8 +122,12 @@ public static class TreeTests
                 Assert.True(r.Ok, $"«{place}», радиус {good} — можно: " + Errors(r));
             }
         }
+        // радиус берут целым и у других построек (лесорубы, лечец, церковь — по перепроверке 30.11): дробный — ошибка у любой
         var water = Patched(a => { Bld(a, "carpentry")["place"] = Building.PlaceWater; Bld(a, "carpentry")["radius"] = 2.5m; });
-        Assert.True(water.Ok, "«у воды» радиуса не ищет — дробный радиус ему не помеха: " + Errors(water));
+        Refused(water, "«у воды» с радиусом 2,5");
+        Assert.Contains("buildings.carpentry.radius", Paths(water), "одна ошибка, на поле радиуса");
+        Assert.Equal(1, water.Errors.Count, "на поле — одна ошибка: " + Errors(water));
+        Assert.True(Patched(a => { Bld(a, "carpentry")["place"] = Building.PlaceWater; Bld(a, "carpentry")["radius"] = 3; }).Ok, "целый радиус у воды — можно");
     }
 
     [Probe("таблицы: кусок линии")]
@@ -218,7 +222,51 @@ public static class TreeTests
         m.Waters[0].Fish = Fx.Zero;
         var g = Game.New(TestWorld.B, new Settings(1, 32, Season.Summer), m);
         Assert.Equal("not_near_water", g.Submit(TestWorld.Build("fishery", 6, 2)).Code, "то же место, а в озере рыбы нет — не «у воды»");
-        var odd = Patched(a => { Bld(a, "carpentry")["place"] = Building.PlaceWater; Bld(a, "carpentry")["radius"] = 2.5m; });
-        Assert.True(New(odd).Submit(Carpentry(6, 2)).Ok, "«у воды» с дробным радиусом: радиус не берут — стройка не падает");
+        var odd = Patched(a => { Bld(a, "carpentry")["place"] = Building.PlaceWater; Bld(a, "carpentry")["radius"] = 3; });
+        Assert.True(New(odd).Submit(Carpentry(6, 2)).Ok, "«у воды» с радиусом: радиус «у воды» не нужен — стройка идёт");
+    }
+
+    [Probe("таблицы: дерево построек")]
+    [Test("дерево построек")]
+    public static void Circle_through_the_whole_table_is_found()
+    {
+        // круг из всех построек держится на пределе шагов обхода: на шаг меньше — и круг не замечен (перепроверка 30.11)
+        var r = Patched(a =>
+        {
+            for (int i = 0; i < a.Count; i++) a[i]!["unlocked_by"] = (string?)a[(i + 1) % a.Count]!["id"];
+        });
+        Assert.False(r.Ok, "круг через всю таблицу — ошибка");
+        Assert.Equal(1, r.Errors.Count(e => e.Text.Contains("круг", StringComparison.Ordinal)), "круг назван один раз: " + Errors(r));
+    }
+
+    [Probe("закладка: места")]
+    [Test("дерево построек: места")]
+    public static void Work_radius_counts_a_cell_exactly_r_away()
+    {
+        // постройка 3×3 серединой в середине клетки (12, 6); глина ровно в 4 клетках — в радиусе 4, в 5 — уже нет
+        foreach (var (x, ok) in new[] { (16, true), (17, false) })
+        {
+            var t = Patched(a => { var c = Bld(a, "carpentry"); c["place"] = Building.PlaceClay; c["radius"] = 4; c["size"] = new JsonArray(3, 3); });
+            Assert.True(t.Ok, Errors(t));
+            var m = TestWorld.Map();
+            m.ItemLayer[m.Index(x, 6)] = (byte)Item.Clay;
+            var g = Game.New(t.Data!, new Settings(1, 32, Season.Summer), m);
+            var o = g.Submit("build carpentry 3750 1950");
+            if (ok) Assert.True(o.Ok, $"глина в ({x}, 6) — ровно в 4 клетках: " + o.Text);
+            else Assert.Equal("not_near_clay", o.Code, $"глина в ({x}, 6) — в 5 клетках: " + o.Text);
+        }
+    }
+
+    [Test("дерево построек: места")]
+    public static void Refusal_says_cells_in_good_russian()
+    {
+        foreach (var (radius, words) in new[] { (1, "(1 клетка)"), (3, "(3 клетки)"), (10, "(10 клеток)"), (21, "(21 клетка)") })
+        {
+            var t = Patched(a => { var c = Bld(a, "carpentry"); c["place"] = Building.PlaceClay; c["radius"] = radius; });
+            var o = Game.New(t.Data!, new Settings(1, 32, Season.Summer), TestWorld.Map()).Submit(Carpentry(12, 4));
+            Assert.Equal("not_near_clay", o.Code, o.Text);
+            Assert.Contains(words, o.Text, $"радиус {radius}");
+        }
+        Assert.Equal("клеток клетки клетка клеток клеток клетка", string.Join(" ", new long[] { 0, 2, 1, 11, 112, 101 }.Select(n => Ru.Plural(n, "клетка", "клетки", "клеток"))), "склонение");
     }
 }

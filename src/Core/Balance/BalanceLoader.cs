@@ -139,15 +139,22 @@ public static class BalanceLoader
         }
     }
 
+    /// <summary>
+    /// Место — из известных. Радиус работы — целое число клеток от 1 до 256 у любой постройки, где он есть (ядро берёт его
+    /// целым: лесорубы, лечец, церковь, рудокопы — с этапа 1 и позже), а у мест по радиусу он ещё и обязателен.
+    /// </summary>
     static void CheckPlace(Building bl, List<LoadError> errors)
     {
-        if (bl.Place is not { } pl) return;
-        if (!Building.KnownPlaces.Contains(pl))
+        if (bl.Place is { } pl && !Building.KnownPlaces.Contains(pl))
+        {
             errors.Add(new("buildings.json", $"buildings.{bl.Id}.place", null,
                 $"неизвестное место «{pl}»: можно {string.Join(", ", Building.KnownPlaces.Select(p => $"«{p}»"))}"));
-        else if (Building.RadiusPlaces.Contains(pl) && bl.Radius is not { IsWhole: true, Raw: > 0 and <= Building.RadiusMax * Fx.Scale })
-            errors.Add(new("buildings.json", $"buildings.{bl.Id}.radius", null,
-                $"«{pl}» ищут в радиусе работы от середины, а радиус {(bl.Radius is { } r ? $"— {r}" : "не задан")}: нужно целое число клеток от 1 до {Building.RadiusMax}"));
+            return;
+        }
+        bool needs = bl.Place is { } place && Building.RadiusPlaces.Contains(place);
+        if (bl.Radius is { } r ? r is { IsWhole: true, Raw: > 0 and <= Building.RadiusMax * Fx.Scale } : !needs) return;
+        string why = needs ? $"«{bl.Place}» ищут в радиусе работы от середины, а радиус {(bl.Radius is { } x ? $"— {x}" : "не задан")}" : $"радиус работы — {bl.Radius}";
+        errors.Add(new("buildings.json", $"buildings.{bl.Id}.radius", null, $"{why}: нужно целое число клеток от 1 до {Building.RadiusMax}"));
     }
 
     /// <summary>

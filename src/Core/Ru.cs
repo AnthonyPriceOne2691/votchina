@@ -26,4 +26,12 @@ public static class Ru
     }
 
     public static string Num(long v) => Num((decimal)v, 0);
+
+    /// <summary>Слово при числе: 1 клетка, 3 клетки, 5 клеток, 11 клеток, 21 клетка.</summary>
+    public static string Plural(long n, string one, string few, string many)
+    {
+        long m100 = Math.Abs(n) % 100, m10 = m100 % 10;
+        if (m100 is >= 11 and <= 14) return many;
+        return m10 switch { 1 => one, >= 2 and <= 4 => few, _ => many };
+    }
 }

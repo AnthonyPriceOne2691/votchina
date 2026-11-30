@@ -65,7 +65,8 @@ internal static class LoadChecks
         foreach (var (name, value, whole) in Fields(node))
         {
             string at = $"{path}.{name}";
-            if (whole is null) Whole(value, at, file, errors);
+            // постройки, товары, края — по ключу: «buildings.house.places», как в остальных ошибках загрузчика
+            if (whole is null) Whole(value, value is Array { Length: > 0 } a && a.GetValue(0) is { } first && KeyOf(first) is not null ? path : at, file, errors);
             else
                 foreach (var (sub, x) in Numbers(value))
                     if (x.Raw * whole.Scale % Fx.Scale != 0)
