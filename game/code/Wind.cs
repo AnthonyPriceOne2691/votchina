@@ -37,6 +37,9 @@ public partial class Wind : Node
     /// <summary>Подсадка: параметры не доходят до шейдеров — проверка окна обязана поймать.</summary>
     public bool FaultSkip { get; set; }
 
+    /// <summary>Подсадка from: «откуда» принято за «куда» (без +180°) — самопроверка «окно = ядро» обязана поймать.</summary>
+    public static bool FaultFrom { get; set; }
+
     /// <summary>Сейчас (сглажено): откуда, градусы, и сила.</summary>
     public float NowFrom { get; private set; }
     public float NowForce { get; private set; }
@@ -51,6 +54,7 @@ public partial class Wind : Node
     public float Clock => (float)time;
 
     double time;
+    bool pinned;
     readonly FastNoiseLite gustNoise = new()
     {
         Seed = 11,
@@ -62,7 +66,7 @@ public partial class Wind : Node
     /// <summary>Куда движется воздух: дует «откуда» — значит, к азимуту From + 180°; север — −Z, восток — +X.</summary>
     public static Vector2 DirOf(float fromDeg)
     {
-        float to = Mathf.DegToRad(fromDeg + 180f);
+        float to = Mathf.DegToRad(fromDeg + (FaultFrom ? 0f : 180f));
         return new Vector2(MathF.Sin(to), -MathF.Cos(to));
     }
 
@@ -76,7 +80,8 @@ public partial class Wind : Node
     {
         NowFrom = Mathf.PosMod(From, 360f);
         NowForce = Math.Clamp(Force, 0f, 2f);
-        Gust = GustAt(0.0);
+        if (!pinned)
+            Gust = GustAt(0.0);
         Push();
     }
 
@@ -92,6 +97,17 @@ public partial class Wind : Node
             Offset += Dir * Speed * dt;
             Gust = GustAt(time);
         }
+        Push();
+    }
+
+    /// <summary>Проба: воздух стоит на заданных значениях не по умолчанию — проверка видит все шесть параметров.</summary>
+    public void FreezeAt(Vector2 offset, double clock, float gust)
+    {
+        Frozen = true;
+        pinned = true;
+        Offset = offset;
+        time = clock;
+        Gust = gust;
         Push();
     }
 
@@ -122,16 +138,19 @@ public partial class Wind : Node
         ArgumentNullException.ThrowIfNull(frame);
         var bad = new List<string>();
         Color Band(int i) => frame.GetPixel((int)((i + 0.5f) / ProbeBands * frame.GetWidth()), frame.GetHeight() / 2);
-        Color dir = Band(0), force = Band(1), clock = Band(2);
-        Near(bad, DirKey + ".x", dir.R, Dir.X * 0.5f + 0.5f);
-        Near(bad, DirKey + ".y", dir.G, Dir.Y * 0.5f + 0.5f);
-        Near(bad, StrengthKey, force.R, Strength);
-        Near(bad, SpeedKey + "/10", force.G, Speed / 10f);
-        Near(bad, GustKey, force.B, Gust);
-        Near(bad, OffsetKey + ".x/100", clock.R, Offset.X / 100f - MathF.Floor(Offset.X / 100f));
-        Near(bad, TimeKey + "/100", clock.G, Math.Clamp(Clock / 100f, 0f, 1f));
+        Color first = Band(0), second = Band(1), third = Band(2);
+        Near(bad, DirKey + ".x", first.R, Dir.X * 0.5f + 0.5f);
+        Near(bad, DirKey + ".y", first.G, Dir.Y * 0.5f + 0.5f);
+        Near(bad, GustKey, first.B, Gust);
+        Near(bad, StrengthKey, second.R, Strength);
+        Near(bad, SpeedKey + "/10", second.G, Speed / 10f);
+        Near(bad, TimeKey + "/100", second.B, Math.Clamp(Clock / 100f, 0f, 1f));
+        Near(bad, OffsetKey + ".x/100", third.R, Frac(Offset.X / 100f));
+        Near(bad, OffsetKey + ".y/100", third.G, Frac(Offset.Y / 100f));
         return bad;
     }
+
+    static float Frac(float v) => v - MathF.Floor(v);
 
     static void Near(List<string> bad, string what, float seen, float want)
     {
@@ -140,7 +159,7 @@ public partial class Wind : Node
     }
 
     /// <summary>
-    /// Шейдер-проба для проверки в окне: во весь экран три полосы — направление; сила, скорость и порыв; смещение и часы.
+    /// Шейдер-проба для проверки в окне: во весь экран три полосы — направление и порыв; сила, скорость и часы; смещение.
     /// Нет объявления общих параметров в project.godot — Godot его не соберёт, а значения видны в цвете полос.
     /// </summary>
     public static Shader ProbeShader() => new()
@@ -155,9 +174,9 @@ public partial class Wind : Node
             global uniform float wind_time;
             void fragment() {
                 float band = floor(UV.x * 3.0);
-                vec3 c = vec3(wind_dir * 0.5 + 0.5, 0.0);
-                if (band > 0.5) c = vec3(wind_strength, wind_speed / 10.0, wind_gust);
-                if (band > 1.5) c = vec3(fract(wind_offset.x / 100.0), clamp(wind_time / 100.0, 0.0, 1.0), 0.0);
+                vec3 c = vec3(wind_dir * 0.5 + 0.5, wind_gust);
+                if (band > 0.5) c = vec3(wind_strength, wind_speed / 10.0, clamp(wind_time / 100.0, 0.0, 1.0));
+                if (band > 1.5) c = vec3(fract(wind_offset / 100.0), 0.0);
                 COLOR = vec4(c, 1.0);
             }
             """,

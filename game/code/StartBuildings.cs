@@ -5,7 +5,7 @@ using Party = Votchina.Core.Sim.Game;
 namespace Votchina.Game;
 
 /// <summary>Постройка старта на сцене: тип из buildings.json, середина на земле, модель (пусто — модели нет), источники дыма.</summary>
-public sealed record Placed(string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke);
+public sealed record Placed(string Type, Vector3 At, string Model, IReadOnlyList<SmokeSource> Smoke, Node3D? Node);
 
 /// <summary>
 /// Постройки старта из ядра — моделями техарта (механика 14.5). Начало модели — середина участка, она же середина постройки
@@ -28,6 +28,19 @@ public static class StartBuildings
         ["barn"] = "res://art/models/bld_barn_s1_props.glb",
     };
 
+    /// <summary>Подсадка для самопроверки «окно = ядро»: angle — знак угла наоборот, transpose — Cx и Cy местами.</summary>
+    public static string Fault { get; set; } = "";
+
+    /// <summary>Место постройки в окне: середина (Cx, Cy — см от угла карты) на высоте height, поворот −Angle вокруг +Y.</summary>
+    public static Transform3D Placement(int cx, int cy, int angle, float height)
+    {
+        float x = cx / 100f, z = cy / 100f;
+        if (Fault == "transpose")
+            (x, z) = (z, x);
+        float turn = Fault == "angle" ? angle : -angle;
+        return new Transform3D(new Basis(Vector3.Up, Mathf.DegToRad(turn)), new Vector3(x, height, z));
+    }
+
     public static List<Placed> Place(Node3D parent, Party game, Func<float, float, float> heightAt)
     {
         ArgumentNullException.ThrowIfNull(parent);
@@ -37,16 +50,17 @@ public static class StartBuildings
         var used = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var b in game.W.Buildings)
         {
-            float x = b.Cx / 100f, z = b.Cy / 100f;
-            var at = new Vector3(x, heightAt(x, z), z);
+            var place = Placement(b.Cx, b.Cy, b.Angle, 0f);
+            place.Origin = place.Origin with { Y = heightAt(place.Origin.X, place.Origin.Z) };
+            var at = place.Origin;
             string model = Pick(b.Type, used);
             var smoke = new List<SmokeSource>();
+            Node3D? node = null;
             if (model.Length > 0)
             {
-                var node = GD.Load<PackedScene>(model).Instantiate<Node3D>();
+                node = GD.Load<PackedScene>(model).Instantiate<Node3D>();
                 node.Name = $"{b.Type}_{b.Id}";
-                node.Position = at;
-                node.RotationDegrees = new Vector3(0f, -b.Angle, 0f);
+                node.Transform = place;
                 if (b.Built && Props.TryGetValue(b.Type, out var props) && ResourceLoader.Exists(props))
                     node.AddChild(GD.Load<PackedScene>(props).Instantiate<Node3D>());
                 parent.AddChild(node);
@@ -56,7 +70,7 @@ public static class StartBuildings
                 smoke.AddRange(SmokeOf(stages, node.Transform));
                 GD.Print($"постройка {b.Type} {b.Id}: колышки до куска {stakes} (сеток {meshes}), точек дыма {smoke.Count}");
             }
-            placed.Add(new Placed(b.Type, at, model, smoke));
+            placed.Add(new Placed(b.Type, at, model, smoke, node));
         }
         return placed;
     }
