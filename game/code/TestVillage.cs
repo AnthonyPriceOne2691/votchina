@@ -23,7 +23,7 @@ public static class TestVillage
         ArgumentNullException.ThrowIfNull(free);
         ArgumentNullException.ThrowIfNull(smoke);
         var models = Models.Where(m => ResourceLoader.Exists(m)).ToList();
-        var scenes = models.Select(m => GD.Load<PackedScene>(m)).ToList();
+        var scenes = models.Select(m => Res.Load<PackedScene>(m)).ToList();
         if (scenes.Count == 0 || count <= 0)
             return 0;
         int side = (int)Math.Ceiling(Math.Sqrt(count + 1)) + 8;
