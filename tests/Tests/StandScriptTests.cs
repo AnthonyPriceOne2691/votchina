@@ -237,8 +237,8 @@ public static class StandScriptTests
 
         """;
 
-    /// <summary>Временная папка: копия stand.sh, сборка-пустышка, поддельный dotnet и свой TMPDIR.</summary>
-    static void InPlayDir(Action<string, ProcessStartInfo> act)
+    /// <summary>Временная папка: копия stand.sh, сборка-пустышка, поддельный dotnet и свой TMPDIR; команда — play, maps или speed.</summary>
+    static void InPlayDir(Action<string, ProcessStartInfo> act, string cmd = "play")
     {
         string dir = Path.Combine(Path.GetTempPath(), "votchina play.sh " + Guid.NewGuid().ToString("N"));
         try
@@ -254,8 +254,8 @@ public static class StandScriptTests
             File.WriteAllText(Path.Combine(dir, "calls.txt"), "");
             var psi = new ProcessStartInfo("/bin/sh") { WorkingDirectory = dir, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
             psi.ArgumentList.Add(Path.Combine(dir, "stand.sh"));
-            psi.ArgumentList.Add("play");
-            psi.ArgumentList.Add("1");
+            psi.ArgumentList.Add(cmd);
+            if (cmd == "play") psi.ArgumentList.Add("1");
             psi.Environment["PATH"] = Path.Combine(dir, "bin") + ":/usr/bin:/bin";
             psi.Environment["CALLS"] = Path.Combine(dir, "calls.txt");
             psi.Environment["TMPDIR"] = Path.Combine(dir, "tmp") + "/";
@@ -300,6 +300,25 @@ public static class StandScriptTests
         Assert.True(LockFree(dir), "замок свободен, пока партия идёт");
         Assert.Equal(0, Finish(p, 15_000), "партия кончилась");
     });
+
+    [Test("проверка 30.11: maps и speed идут из копии сборки и не держат замок весь прогон (maps держал 23–31 с)")]
+    public static void Maps_and_speed_run_from_a_copy_without_the_lock()
+    {
+        foreach (string cmd in new[] { "maps", "speed" })
+            InPlayDir((dir, psi) =>
+            {
+                psi.Environment["FAKE_SLEEP"] = "3";
+                Directory.CreateDirectory(Path.Combine(dir, "tmp", "stand-play.999999")); // мёртвая копия другой команды
+                using var p = Process.Start(psi)!;
+                var sw = Stopwatch.StartNew();
+                string calls = Path.Combine(dir, "calls.txt");
+                while (!File.ReadAllText(calls).Contains("stand.dll", StringComparison.Ordinal) && sw.ElapsedMilliseconds < 10_000) Thread.Sleep(20);
+                Assert.Contains($"{Path.Combine(dir, "tmp")}/stand-{cmd}.{p.Id}/stand.dll", File.ReadAllText(calls), $"{cmd} идёт из своей копии");
+                Assert.True(LockFree(dir), $"{cmd}: замок снят, пока прогон идёт");
+                Assert.False(Directory.Exists(Path.Combine(dir, "tmp", "stand-play.999999")), $"{cmd}: мёртвая копия другой команды убрана");
+                Assert.Equal(0, Finish(p, 15_000), cmd);
+            }, cmd);
+    }
 
     [Test("проверка 30.11: play — SIGTERM обвязки агента останавливает партию сразу")]
     public static void Play_stops_on_sigterm() => InPlayDir((dir, psi) =>
