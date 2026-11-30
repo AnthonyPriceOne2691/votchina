@@ -48,7 +48,8 @@ public sealed partial class Game
         {
             int x = c % map.Size, y = c / map.Size;
             bool diag = x != px && y != py;
-            sum += (long)Steps.Of(map, c) * (diag ? 1414 : 1000) * (free || Steps.Network(map, c) ? 1000 : Steps.OffnetRaw) / 1000;
+            sum += (long)Steps.Of(map, c) * (diag ? PathFinder.Diagonal : PathFinder.Straight)
+                * (free || Steps.Network(map, c) ? PathFinder.Straight : Steps.OffnetRaw) / PathFinder.Straight;
             (px, py) = (x, y);
         }
         return sum;
@@ -67,8 +68,12 @@ public sealed partial class Game
     /// <summary>Послать жителя к клетке: запрос встаёт в очередь, путь посчитает тик. Новый запрос отменяет прежний.</summary>
     internal void Send(Resident r, int to, bool free) => Enqueue(r, to, free, 0);
 
-    /// <summary>Послать жителя к постройке: путь к её входу — по полю, без поиска (частые ходки: изба → амбар, амбар → стройка).</summary>
-    internal void SendTo(Resident r, MapBuilding b) => Enqueue(r, W.Map.Index(b.Entry.X, b.Entry.Y), false, b.Id);
+    /// <summary>
+    /// Послать жителя к постройке: путь к её входу — по полю, без поиска (частые ходки: изба → амбар, амбар → стройка).
+    /// «Свободный» путь (воин) сети не держится — ему поле с ×offnet не годится, он идёт обычным поиском.
+    /// </summary>
+    internal void SendTo(Resident r, MapBuilding b, bool free = false) =>
+        Enqueue(r, W.Map.Index(b.Entry.X, b.Entry.Y), free, free ? 0 : b.Id);
 
     void Enqueue(Resident r, int to, bool free, int building)
     {
@@ -138,7 +143,12 @@ public sealed partial class Game
             while (r.PathAt < r.Path.Count)
             {
                 int next = r.Path[r.PathAt];
-                if (Finder.Blocked(this, next))
+                bool diag = next % n != r.X && next / n != r.Y;
+                // путь перегородили: клетка впереди или, на шаге по диагонали, одна из боковых — под постройкой;
+                // кто стоит в постройке (её поставили на него), выходит из неё через её клетки
+                bool inside = Finder.Blocked(this, r.Y * n + r.X);
+                bool cut = diag && (Finder.Blocked(this, r.Y * n + next % n) || Finder.Blocked(this, next / n * n + r.X));
+                if (!inside && (Finder.Blocked(this, next) || cut))
                 {
                     // путь перегородила новая постройка — искать заново от того места, где стоит
                     r.Path.Clear();
@@ -149,7 +159,7 @@ public sealed partial class Game
                     break;
                 }
                 long cost = Steps.Of(W.Map, next);
-                if (next % n != r.X && next / n != r.Y) cost = cost * 1414 / 1000;
+                if (diag) cost = cost * PathFinder.Diagonal / PathFinder.Straight;
                 if (r.Progress < cost) break;
                 r.Progress -= cost;
                 r.X = next % n;

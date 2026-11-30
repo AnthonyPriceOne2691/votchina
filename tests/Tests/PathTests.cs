@@ -437,4 +437,66 @@ public static class PathTests
         // сейчас 201: оценка — по самому быстрому шагу (мостовая), он в 1,6 раза быстрее травы; без оценки — весь круг, больше тысячи
         Assert.True(nodes is > 20 and <= 400, $"прямая в 20 клеток: узлов {nodes} — оценка остатка ведёт поиск, а не обход всего круга");
     }
+
+    // ---------- по проверке core/path 30.11 ----------
+
+    [Probe("путь: житель в постройке")]
+    [Test("13.7")]
+    public static void Resident_under_a_new_building_walks_out_of_it()
+    {
+        foreach (var (cmd, what) in new[] { (TestWorld.Build("garden", 5, 5), "огород 3×3 — житель в средней клетке"), ("build house 1950 1950 45", "изба под 45° на жителе") })
+        {
+            var g = New(Meadow());
+            var r = g.W.Residents[0];
+            (r.X, r.Y) = (6, 6);
+            var o = g.Submit(cmd);
+            Assert.True(o.Ok, what + ": " + o.Text);
+            var b = g.FindBuilding(o.Id)!;
+            Assert.True(b.Covers(g.W.Map.Index(6, 6)), what + ": клетка жителя под постройкой");
+            Assert.True(g.Submit($"cheat walk {r.Id} 20 6").Ok, what + ": куда идти — дойти можно, выйдя из постройки");
+            bool outside = false;
+            for (int t = 0; t < 2000 && (r.X, r.Y) != (20, 6); t++)
+            {
+                g.Tick();
+                bool inBuilding = b.Covers(g.W.Map.Index(r.X, r.Y));
+                Assert.False(outside && inBuilding, $"{what}: вышел и зашёл обратно — ({r.X}, {r.Y})");
+                outside |= !inBuilding;
+            }
+            Assert.Equal((20, 6), (r.X, r.Y), what + ": вышел и дошёл");
+        }
+    }
+
+    [Probe("путь: недостижимое за узел")]
+    [Test("производство §9")]
+    public static void Request_to_a_cell_built_over_costs_one_node()
+    {
+        var g = New(Meadow());
+        var r = g.W.Residents[0];
+        (r.X, r.Y) = (2, 2);
+        Assert.True(g.Submit($"cheat walk {r.Id} 11 11").Ok, "клетка свободна");
+        Assert.True(g.Submit(TestWorld.Build("house", 10, 10)).Ok, "а до тика на неё поставили избу");
+        g.Tick();
+        Assert.Equal(1, g.PathNodesLastTick, "цель под постройкой — отказ за один узел, без поиска");
+        Assert.Equal(0, r.Path.Count, "житель стоит");
+    }
+
+    [Test("13.7")]
+    public static void Corner_of_water_is_not_cut_from_either_side()
+    {
+        var m = Meadow();
+        m.LandLayer[m.Index(5, 6)] = (byte)Land.Water;
+        Assert.Equal("(6,5) (6,6)", Show(Walk(New(m), (5, 5), (6, 6))), "вода снизу — в обход через клетку справа");
+    }
+
+    [Test("13.4")]
+    public static void Hundred_diagonal_steps_take_1_414_not_1_415()
+    {
+        var g = New(Meadow(128));
+        var r = g.W.Residents[0];
+        Assert.Equal(100, Walk(g, (2, 2), (102, 102), free: true).Count, "100 шагов по диагонали");
+        // шаг по диагонали — 23 810 × 1414 / 1000 = 33 667 тысячных тика; 100 шагов — на 3367-м тике (с ×1,415 — на 3370-м)
+        int t = 1;
+        while ((r.X, r.Y) != (102, 102)) { g.Tick(); t++; }
+        Assert.Equal(3367, t, "100 диагоналей");
+    }
 }

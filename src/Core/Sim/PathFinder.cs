@@ -7,12 +7,14 @@ namespace Votchina.Core.Sim;
 /// проходимы (углы построек и берегов не срезают). Цена — время шага (<see cref="Steps"/>), а при выборе пути вход
 /// в клетку вне сети — ×offnet_cost: житель держится троп, пока крюк меньше чем вчетверо. «Свободный» путь (воины,
 /// бегущие, звери) — без множителя. Цены — в миллионных тика, чтобы диагональ ×1,414 считалась без округлений.
-/// Ничьи — по номеру клетки: одна карта и одни постройки дают один путь.
-/// Это кэш, а не состояние: буферы и номера областей суши пересобираются и на ход игры не влияют.
+/// Ничьи — у большей пройденной цены (ближе к цели — меньше узлов на ровном лугу), потом по номеру клетки:
+/// одна карта и одни постройки дают один путь. Житель внутри постройки (её поставили на него) сначала выходит
+/// к ближней открытой клетке. Это кэш, а не состояние: буферы и номера областей суши пересобираются и на ход игры не влияют.
 /// </summary>
 internal sealed class PathFinder
 {
-    const int Diagonal = 1414, Straight = 1000;
+    /// <summary>Цена шага по диагонали к шагу по стороне — ×1414/1000 (одна константа для поиска, поля и шага).</summary>
+    internal const int Diagonal = 1414, Straight = 1000;
     static ReadOnlySpan<int> Dx => [1, -1, 0, 0, 1, -1, 1, -1];
     static ReadOnlySpan<int> Dy => [0, 0, 1, -1, 1, 1, -1, -1];
 
@@ -20,7 +22,8 @@ internal sealed class PathFinder
     long[] g = [];
     int[] parent = [], seen = [], done = [], area = [], queue = [];
     bool[] blocked = [];
-    long[] heap = [];
+    long[] heapF = [], heapG = [];
+    int[] heapCell = [];
     int count, stamp;
     bool dirty = true;
 
@@ -41,7 +44,9 @@ internal sealed class PathFinder
             area = new int[cells];
             queue = new int[cells];
             blocked = new bool[cells];
-            heap = new long[cells * 8 + 1];
+            heapF = new long[cells * 8 + 1];
+            heapG = new long[cells * 8 + 1];
+            heapCell = new int[cells * 8 + 1];
             stamp = 0;
             dirty = true;
         }
@@ -98,19 +103,59 @@ internal sealed class PathFinder
         return blocked[i];
     }
 
-    /// <summary>Из from в to можно дойти: обе открыты и в одной области суши. Клетка, где житель стоит, считается открытой.</summary>
+    /// <summary>Из from в to можно дойти: to открыта, и они в одной области суши. Житель в постройке — от клетки, куда он выйдет.</summary>
     public bool Reachable(Game game, int from, int to)
     {
         Ensure(game);
-        if (!Open(game.W.Map, to, game.Steps.IceWalkable)) return false;
-        if (area[from] != 0) return area[from] == area[to];
         var map = game.W.Map;
-        for (int k = 0; k < 4; k++)
+        bool ice = game.Steps.IceWalkable;
+        if (!Open(map, to, ice)) return false;
+        int start = blocked[from] ? Escape(map, from, ice, null, out _) : from;
+        return start >= 0 && area[start] == area[to];
+    }
+
+    /// <summary>
+    /// Выход из постройки: обход в ширину по суше (через клетки построек) до ближней открытой клетки. prefix — шаги
+    /// выхода, без своей клетки, с открытой. −1 — выйти некуда. visited — узлы обхода, это плата из бюджета.
+    /// </summary>
+    int Escape(MapData map, int from, bool ice, List<int>? prefix, out int visited)
+    {
+        if (++stamp == int.MaxValue)
         {
-            int nx = from % n + Dx[k], ny = from / n + Dy[k];
-            if (map.In(nx, ny) && area[ny * n + nx] == area[to]) return true;
+            Array.Clear(seen);
+            Array.Clear(done);
+            stamp = 1;
         }
-        return false;
+        int head = 0, tail = 0;
+        seen[from] = stamp;
+        queue[tail++] = from;
+        while (head < tail)
+        {
+            int c = queue[head++], x = c % n, y = c / n;
+            if (!blocked[c])
+            {
+                visited = tail;
+                if (prefix is not null)
+                {
+                    int at = prefix.Count;
+                    for (int i = c; i != from; i = parent[i]) prefix.Add(i);
+                    prefix.Reverse(at, prefix.Count - at);
+                }
+                return c;
+            }
+            for (int k = 0; k < 4; k++)
+            {
+                int nx = x + Dx[k], ny = y + Dy[k];
+                if (!map.In(nx, ny)) continue;
+                int j = ny * n + nx;
+                if (seen[j] == stamp || !Reach.Passable(map, nx, ny, ice)) continue;
+                seen[j] = stamp;
+                parent[j] = c;
+                queue[tail++] = j;
+            }
+        }
+        visited = tail;
+        return -1;
     }
 
     /// <summary>
@@ -121,10 +166,23 @@ internal sealed class PathFinder
     {
         path.Clear();
         if (from == to) return 1;
-        if (!Reachable(game, from, to)) return 1;
+        Ensure(game);
         var map = game.W.Map;
         var steps = game.Steps;
         bool ice = steps.IceWalkable;
+        if (!Open(map, to, ice)) return 1;
+        int nodes = 0;
+        if (blocked[from])
+        {
+            from = Escape(map, from, ice, path, out nodes);
+            if (from < 0 || area[from] != area[to])
+            {
+                path.Clear();
+                return nodes + 1;
+            }
+            if (from == to) return nodes;
+        }
+        else if (area[from] != area[to]) return 1;
         int off = free ? Straight : steps.OffnetRaw;
         if (++stamp == int.MaxValue)
         {
@@ -132,21 +190,21 @@ internal sealed class PathFinder
             Array.Clear(done);
             stamp = 1;
         }
-        int tx = to % n, ty = to / n, nodes = 0;
+        int tx = to % n, ty = to / n, at = path.Count;
         count = 0;
         g[from] = 0;
         seen[from] = stamp;
-        Push(Estimate(from, tx, ty, steps.Fastest) << 16 | (uint)from);
+        Push(Estimate(from, tx, ty, steps.Fastest), 0, from);
         while (count > 0)
         {
-            int c = (int)(Pop() & 0xFFFF);
+            int c = Pop();
             if (done[c] == stamp) continue;
             done[c] = stamp;
             nodes++;
             if (c == to)
             {
                 for (int i = to; i != from; i = parent[i]) path.Add(i);
-                path.Reverse();
+                path.Reverse(at, path.Count - at);
                 return nodes;
             }
             int cx = c % n, cy = c / n;
@@ -164,7 +222,7 @@ internal sealed class PathFinder
                 seen[j] = stamp;
                 g[j] = next;
                 parent[j] = c;
-                Push((next + Estimate(j, tx, ty, steps.Fastest)) << 16 | (uint)j);
+                Push(next + Estimate(j, tx, ty, steps.Fastest), next, j);
             }
         }
         return nodes;
@@ -193,10 +251,10 @@ internal sealed class PathFinder
         g[entry] = 0;
         seen[entry] = stamp;
         next[entry] = entry;
-        Push(entry);
+        Push(0, 0, entry);
         while (count > 0)
         {
-            int v = (int)(Pop() & 0xFFFF);
+            int v = Pop();
             if (done[v] == stamp) continue;
             done[v] = stamp;
             int vx = v % n, vy = v / n;
@@ -215,7 +273,7 @@ internal sealed class PathFinder
                 seen[u] = stamp;
                 g[u] = d;
                 next[u] = v;
-                Push(d << 16 | (uint)u);
+                Push(d, 0, u);
             }
         }
     }
@@ -227,31 +285,47 @@ internal sealed class PathFinder
         return fastest * (Straight * Math.Max(dx, dy) + (Diagonal - Straight) * Math.Min(dx, dy));
     }
 
-    void Push(long key)
+    /// <summary>Порядок кучи: меньше цена, при равной — больше пройденная, потом меньший номер клетки.</summary>
+    bool Less(int a, int b) =>
+        heapF[a] != heapF[b] ? heapF[a] < heapF[b] : heapG[a] != heapG[b] ? heapG[a] > heapG[b] : heapCell[a] < heapCell[b];
+
+    void Swap(int a, int b)
+    {
+        (heapF[a], heapF[b]) = (heapF[b], heapF[a]);
+        (heapG[a], heapG[b]) = (heapG[b], heapG[a]);
+        (heapCell[a], heapCell[b]) = (heapCell[b], heapCell[a]);
+    }
+
+    void Push(long f, long g, int cell)
     {
         int i = count++;
-        heap[i] = key;
+        heapF[i] = f;
+        heapG[i] = g;
+        heapCell[i] = cell;
         while (i > 0)
         {
             int p = (i - 1) / 2;
-            if (heap[p] <= heap[i]) break;
-            (heap[p], heap[i]) = (heap[i], heap[p]);
+            if (!Less(i, p)) break;
+            Swap(i, p);
             i = p;
         }
     }
 
-    long Pop()
+    int Pop()
     {
-        long top = heap[0];
-        heap[0] = heap[--count];
+        int top = heapCell[0];
+        count--;
+        heapF[0] = heapF[count];
+        heapG[0] = heapG[count];
+        heapCell[0] = heapCell[count];
         int i = 0;
         while (true)
         {
             int l = 2 * i + 1, r = l + 1, m = i;
-            if (l < count && heap[l] < heap[m]) m = l;
-            if (r < count && heap[r] < heap[m]) m = r;
+            if (l < count && Less(l, m)) m = l;
+            if (r < count && Less(r, m)) m = r;
             if (m == i) break;
-            (heap[m], heap[i]) = (heap[i], heap[m]);
+            Swap(m, i);
             i = m;
         }
         return top;
