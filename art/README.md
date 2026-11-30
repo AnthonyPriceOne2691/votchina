@@ -55,6 +55,10 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/smoke_probe.py -- --out art/out/smoke --previews art/previews
 # дорога с колеёй, огород и поле, тропы «как в жизни», мелкий слой земли (vtown.py): art/previews/road_probe.png
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/road_probe.py -- --out art/out/road --previews art/previews
+# деревья для игры с весами ветра и листом коры → game/art/models/tree_*.glb и tex/bark_*.png, числа art/out/trees
+blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/trees.py -- --out art/out/trees --game game/art/models
+# проба деревьев: породы, сезоны, кадры с 70, 28 и 14 м → art/previews/trees_look.png
+blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/trees_look.py -- --out art/out/trees --previews art/previews
 # пучки травы для игры с весами ветра → game/art/models/grass_tuft_a..c.glb, числа art/out/grass/grass.json
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/grass.py -- --out art/out/grass --game game/art/models
 # проба плотности изб (после главной команды избы): превью art/previews/density_probe.png и числа
@@ -88,7 +92,8 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 | art/blender/piles.py | кучи и бревно-ноша: GLB, проверки, превью у избы на стройке |
 | art/blender/vfence.py | тын (колья вплотную, жердь, ворота на двух столбах) и деревянная мостовая (три лаги, плахи-половинки поперёк) по ломаной или кривой (агент техарта) |
 | art/blender/fence_probe.py | проба тына и мостовой: угол двора, числа, повтор |
-| art/blender/vtown.py | земля уголка города: бурый гумус со щепой, тропы и следы, вымостки, луг, лесная подстилка, река с берегом, осокой и камешками; зимой снег и лёд (агент техарта) |
+| art/blender/vtown.py | земля уголка города: бурый гумус со щепой, тропы и следы, вымостки, луг, лесная подстилка, река с берегом, осокой и камешками; зимой снег и лёд (агент техарта). С 30.11 — дорога с колеёй, огород и поле, тропы «как в жизни» (`real`), мелкий слой кодом (`FINE`) и фотофактуры CC0 (`PHOTO`, по умолчанию выкл., общий вид включает) |
+| art/textures/ground/ | фотофактуры земли Poly Haven, CC0 — как на сайте, md5 сверены (docs/лицензии.md): цвет и нормали 2K, шероховатость и высота 1K |
 | art/blender/town_probe.py | проба земли города: лето и зима, палитра по картинке, повтор |
 | art/blender/diorama.py | мини-диорама: шесть изб (одна строится, с кучами), тыны, мостовая, лес, земля, река; камера игры, четыре света |
 | art/blender/vbuild.py | облик построек: фигурка аниматора для масштаба (art/anim/out/chr_man.glb, поза «стоит») и пара кадров камерой игры (28 и 14 м, крупно — ближе ко входу) для страницы выбора |
@@ -101,6 +106,10 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 | art/blender/vsmoke.py | дым курной избы объёмом EEVEE (агент техарта, 30.11): клубы «кочанами» 0,5→1,5 м, у устья плотнее, выше тают, рвутся только в хвосте, низ темнее; ветер один на сцену (`set_wind`), `plume` — дымник, `window_smoke` — волоковое окно, `eevee_volumes` — настройка объёмов под дальность камеры |
 | art/blender/smoke_probe.py | проба дыма: изба, штиль, 3 и 6 м/с, кадры с 28 и 14 м; числа струи (высота, длина по ветру, ширина, клубов) и время кадра с дымом и без |
 | art/blender/road_probe.py | проба дороги и пашни (агент техарта, 30.11): колея телеги и санный след, огород грядами и поле бороздами, тропы «как в жизни» (ключ `real`), стройка (`sites`), валун на тропе (`obstacles`); глубины колеи, чёткость до и после мелкого слоя |
+| art/blender/vtrees.py | деревья в настоящий рост (агент техарта, 30.11): берёза, сосна, ель, рябина, куст; комья на концах ветвей с просветами, кора по породам, сухие сучья, плакучие пряди; весна, лето, осень, зима (голые ветви); веса ветра `mb.wind` — sway с ростом дерева, flutter, phase по комьям |
+| art/blender/vbark.py | лист коры и листвы кодом: семь полос (берёза, комель берёзы, низ и верх сосны, ель, листва, хвоя), 3 мм на точку, среднее 0,80 |
+| art/blender/trees_look.py | проба деревьев: ряд пород с фигуркой, лето, осень, зима; треугольники по породам и бюджетам, повтор по зерну |
+| art/blender/trees.py | деревья для игры: 16 GLB (берёза 24 м ×3, молодая 7 м ×2, сосна 28 м ×3, ель 26 м ×3, рябина ×2, куст ×3), узел у корня, цвет вершин ÷ 0,80, развёртка по листу коры, веса ветра в CUSTOM0; повтор побайтный |
 | art/blender/grass.py | пучки травы для игры: травинки как в пробе земли (кончик закруглён, корень темнее), три вида — 0,12, 0,21 и 0,34 м, 140–220 треугольников; веса ветра в CUSTOM0; открыты только корни — в земле |
 | art/blender/density_probe.py | проба плотности (вопрос 12): 3×3 избы с зазором 3; 4,5 и 6 м камерой игры — по маскам Workbench доля видимой земли в зазорах и видимых крылец; превью art/previews/density_probe.png, числа art/out/density/density_probe.json |
 | art/blender/vsrub.py | сруб общего вида — изба, обобщённая на прямоугольный план: венцы «в обло», проёмы списком, фронтоны со стёсом, слеги, тёс, охлупень; без кровли — для подклета и пристроек; `lift` — на «стульях» (толстые вкопанные чурбаки под углами и стенами), `poval` — повал верхних венцов; `canopy()` — навес на столбах, односкатный или двускатный, прогоны вдоль, тёс вдоль ската; `gable_roof()` — общая кровля (тёс или дрань рядами), `dvoinya()` — две клети и каркасные сени, `porch()` — крыльцо или рундук со ступенями-колодами, `shegla()`, `vymostka()`; свес и выпуски с двух концов разные, проём без двери, поворот и сдвиг постройки |
@@ -350,6 +359,10 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 | game/art/materials/tree_birch, tree_pine, tree_spruce, tree_rowan, tree_bush.tres | породы ветром: берёза лёгкая (дрожь и мерцание сильнее всех), у сосны крона ходит целиком, еловые лапы тяжёлые, куст — частота выше |
 | game/art/materials/grass_meadow.tres | материал пучков травы |
 | game/art/models/grass_tuft_a..c.glb | пучки травы — копии `grass.py`; материал `mat_grass` → `grass_meadow.tres` в `.import` |
+| game/art/models/tree_*.glb, tex/bark_col.png, bark_nrm.png | деревья — копии `trees.py`; материал `mat_tree_<порода>` → `tree_<порода>.tres` в `.import`; у коры мипмапы и сжатие, как у дерева |
+| game/art/shaders/smoke_puff.gdshader, materials/smoke_puff.tres | комок дыма под пачку окна (`game/code/Smoke.cs`): квадрат к камере, объём светом (нормаль шара, низ темнее), край кочанами по шуму, мягкий стык с кровлей по глубине; источник 1 — окно (жиже), 2 — дверь |
+| game/art/shaders/smoke_fog.gdshader, materials/smoke_fog.tres | дым объёмным туманом (FogVolume) — запасной путь на ближних видах: ось X объёма — от устья по шлейфу |
+| game/art/tools/check_shaders.gd | шейдеры без окна: Godot разбирает код полным разборщиком (имена, типы); параметров столько, сколько объявлено; `--fault` — подсадка, прогон обязан упасть. Компиляцию под Metal проверяет снимок окна |
 | game/art/tools/check_wind.gd | веса ветра: CUSTOM0 есть, sway растёт с высотой и у земли 0, у листвы есть дрожь; после импорта CUSTOM0 цел и материал на шейдере ветра; подсадки ловит сама. `game/godot.sh tool res://art/tools/check_wind.gd [файлы]` |
 | game/art/look/summer.tscn | свет игры: профиль «день» из `vlook.py`, собирается командой — руками не править |
 | game/art/tools/check_look.gd | проверка света числами: узлы, силы и цвета в единицах Blender; нет солнца — провал |

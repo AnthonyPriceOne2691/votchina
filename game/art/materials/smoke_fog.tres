@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://art/shaders/smoke_fog.gdshader" id="1_shader"]
+
+[resource]
+resource_name = "smoke_fog"
+shader = ExtResource("1_shader")
+shader_parameter/density_mouth = 1.5
+shader_parameter/lump_m = 0.9
+shader_parameter/edge = 0.4
+shader_parameter/rise_ms = 0.6

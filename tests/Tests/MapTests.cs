@@ -23,7 +23,7 @@ public static class MapTests
     static MapData Make(ulong seed, int size) => MapGen.Generate(Data, seed, size, North).Map;
 
     /// <summary>Первый слой, где карты расходятся, или пустая строка.</summary>
-    static string Diff(MapData a, MapData b)
+    internal static string Diff(MapData a, MapData b)
     {
         if (a.Size != b.Size || a.StartX != b.StartX || a.StartY != b.StartY) return "старт";
         if (!a.Height.AsSpan().SequenceEqual(b.Height)) return "высота";

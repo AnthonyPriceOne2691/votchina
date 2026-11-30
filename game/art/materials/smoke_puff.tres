@@ -1,0 +1,18 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3]
+
+[ext_resource type="Shader" path="res://art/shaders/smoke_puff.gdshader" id="1_shader"]
+
+[resource]
+resource_name = "smoke_puff"
+render_priority = 0
+shader = ExtResource("1_shader")
+shader_parameter/bottom_dark = 0.66
+shader_parameter/wrap = 0.6
+shader_parameter/glow = 0.5
+shader_parameter/lumps = 2.4
+shader_parameter/bump = 0.55
+shader_parameter/erode_young = 0.22
+shader_parameter/erode_old = 0.55
+shader_parameter/window_thin = 0.7
+shader_parameter/door_k = 1.0
+shader_parameter/soft_m = 0.45

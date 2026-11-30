@@ -65,6 +65,7 @@ SMOKE_OFF = {"bld_izba_s3.glb"}  # изба за улицей не топит: �
 # тон почвы и комья — как есть. Щепа гуще — только у стройки (ключ sites), у готовых изб — своя щепа земли города.
 REAL = dict(chips=False)
 TOWN_CHIP = 0.45                 # щепа земли города мягче (vtown.TOWN_CHIP): серые крапины старой щепы — не гравий
+PHOTO_K = 1.0                    # фотофактуры CC0 земли (vtown.PHOTO; слово владельца 30.11 «ещё выше разрешением»)
 FINE_SUMMER = dict(chip=0.35, peb=0.3)
 GARDEN = [(2.0, -9.5), (12.5, -9.5), (12.5, -3.8), (2.0, -3.8)]
 BOULDER = (6.2, 11.6, 0.45)                           # на тропке в лес: тропа его огибает (ключ obstacles у vtown)
@@ -239,6 +240,7 @@ def main():
     t = time.perf_counter()
     vtown.FINE["summer"] = dict(vtown.FINE["summer"], **FINE_SUMMER)
     vtown.TOWN_CHIP["alpha"] = TOWN_CHIP
+    vtown.PHOTO["k"] = PHOTO_K
     ginfo = vtown.build_ground(layout, season="summer", seed=A.seed, px_per_m=A.px, keep=True)
     kp = ginfo.pop("_keep")
     bx, by, _ = BOULDER                               # валун, который тропка огибает (как в road_probe)
