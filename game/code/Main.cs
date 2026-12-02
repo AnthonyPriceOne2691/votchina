@@ -8,9 +8,6 @@ namespace Votchina.Game;
 /// </summary>
 public partial class Main : Node3D
 {
-    /// <summary>Свет и окружение: сначала профиль техарта, иначе временный свой.</summary>
-    static readonly string[] Looks = ["res://art/look/summer.tscn", "res://scenes/look_temp.tscn"];
-
     Launch launch = new();
     Wind? wind;
     Smoke? smoke;
@@ -68,7 +65,7 @@ public partial class Main : Node3D
 
     void Build()
     {
-        var scene = BuildWorld();
+        var scene = SceneWorld.Build(this, launch);
         var rig = new CameraRig
         {
             Name = "CameraRig",
@@ -110,41 +107,6 @@ public partial class Main : Node3D
         GD.Print($"Вотчина: окно готово; карта {w.Map.Size}×{w.Map.Size} клеток, зерно {w.Settings.Seed}; " +
             $"свет — {scene.LookPath}, построек старта {w.Buildings.Count}, изб {scene.Houses.Count}, модель избы — {(scene.IzbaPath.Length > 0 ? scene.IzbaPath : "нет")}, " +
             $"источников дыма {scene.Smoke.Count}");
-    }
-
-    /// <summary>Мир сцены: партия ядра по зерну, земля по её карте, свет, избы старта и (для замеров) деревня.</summary>
-    Scenery BuildWorld()
-    {
-        var party = CoreGame.New(launch.Seed, launch.MapCells, launch.Fault == "dishonest" ? launch.Seed : null);
-        var game = party.Game;
-        SceneParts.Faults(launch);
-        int missing = launch.CheckFrames > 0 ? SceneCheck.AddAngled(game) : 0;   // стройки под углами — только в проверке
-        var ground = new Ground
-        {
-            Name = "Ground", Map = game.W.Map, Seed = (int)(game.W.Settings.Seed % int.MaxValue), Fault = launch.Fault ?? "",
-        };
-        ground.Prepare();   // природная земля — раньше сеток: по ней встают постройки, под ними — площадки
-
-        string lookPath = Looks.First(p => ResourceLoader.Exists(p));
-        var look = Res.Load<PackedScene>(lookPath).Instantiate<Node3D>();
-        AddChild(look);
-
-        var placed = StartBuildings.Place(this, game, ground.FootAt);
-        var roofs = StartBuildings.RoofPlaces(placed);
-        var pads = StartBuildings.Pads(placed);
-        var houses = placed.Where(p => p.Type == "house").Select(p => p.At).ToList();
-        string izbaPath = placed.FirstOrDefault(p => p.Type == "house" && p.Model.Length > 0)?.Model ?? "";
-        var map = game.W.Map;
-        Vector3 site = houses.Count > 0 ? houses[0]
-            : new Vector3((map.StartX + 0.5f) * Ground.Cell, 0f, (map.StartY + 0.5f) * Ground.Cell);
-
-        var smoke = placed.SelectMany(p => p.Smoke).ToList();
-        int village = TestVillage.Build(this, site, launch.Village, ground.NaturalAt, ground.FootAt,
-            (x, z) => placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f), smoke, roofs, pads);
-        ground.Level(pads);
-        AddChild(ground);
-        site.Y = ground.HeightAt(site.X, site.Z);
-        return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village, placed, smoke, missing, roofs);
     }
 
     /// <summary>Что делает окно: замер, снимок или игра (с самопроверкой камеры по ключу).</summary>
@@ -263,8 +225,3 @@ public partial class Main : Node3D
         GetTree().Quit();
     }
 }
-
-/// <summary>Что построено на сцене: партия ядра, земля, свет, избы старта; Site — первая изба (точка камеры).</summary>
-internal sealed record Scenery(
-    NewParty Party, Ground Ground, Node3D Look, string LookPath, string IzbaPath, List<Vector3> Houses, Vector3 Site, int Village,
-    IReadOnlyList<Placed> Placed, IReadOnlyList<SmokeSource> Smoke, int MissingAngles, IReadOnlyList<RoofPlace> Roofs);
