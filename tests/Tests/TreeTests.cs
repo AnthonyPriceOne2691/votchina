@@ -21,6 +21,16 @@ public static class TreeTests
 
     static JsonNode Bld(JsonArray all, string id) => all.First(x => (string?)x!["id"] == id)!;
 
+    /// <summary>Постройка другого размера: сдвиг двери, обвод и конёк — числа её модели, на другой размер они не ложатся — снять.</summary>
+    static void Resize(JsonArray all, string id, JsonArray size)
+    {
+        var b = Bld(all, id).AsObject();
+        b["size"] = size;
+        b.Remove("door_offset");
+        b.Remove("outline");
+        b.Remove("ridge");
+    }
+
     static string Errors(LoadResult r) => string.Join(" ", r.Errors.Select(e => e.Text));
 
     static string Paths(LoadResult r) => string.Join(" ", r.Errors.Select(e => e.Path));
@@ -138,13 +148,13 @@ public static class TreeTests
         foreach (var size in new[] { new JsonArray(1, 2), new JsonArray(2, 1) })
         {
             string s = size.ToJsonString();
-            var r = Patched(a => { Bld(a, "carpentry")["line"] = true; Bld(a, "carpentry")["size"] = size; });
+            var r = Patched(a => { Bld(a, "carpentry")["line"] = true; Resize(a, "carpentry", size); });
             Assert.Contains("buildings.carpentry.size", Paths(r), $"кусок линии {s} — не 1×1");
             Refused(r, $"кусок линии {s}");
         }
-        var piece = Patched(a => { Bld(a, "carpentry")["line"] = true; Bld(a, "carpentry")["size"] = new JsonArray(1, 1); });
+        var piece = Patched(a => { Bld(a, "carpentry")["line"] = true; Resize(a, "carpentry", new JsonArray(1, 1)); });
         Assert.True(piece.Ok, "кусок линии 1×1 грузится: " + Errors(piece));
-        var plain = Patched(a => Bld(a, "carpentry")["size"] = new JsonArray(1, 1));
+        var plain = Patched(a => Resize(a, "carpentry", new JsonArray(1, 1)));
         string cmd = $"build carpentry {12 * 300 + 150} {4 * 300 + 150}";
         Assert.True(New(plain).Submit(cmd).Ok, "то же место без линии годится");
         Assert.Equal("line_not_ready", New(piece).Submit(cmd).Code, "тын ставят ломаной — правило этапа 5, пока честный отказ");

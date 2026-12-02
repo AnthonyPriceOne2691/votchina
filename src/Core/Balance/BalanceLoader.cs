@@ -174,12 +174,15 @@ public static class BalanceLoader
 
     /// <summary>
     /// Обвод основания (физика): у каждого куска x и z — по два числа, «от» меньше «до», в целых сантиметрах и не дальше
-    /// 50 м от середины участка — иначе опора и занятые клетки считались бы по выдумке.
+    /// 50 м от середины участка — иначе опора и занятые клетки считались бы по выдумке; хоть один кусок непроходимый — по
+    /// ним кольцо перепада и занятые клетки.
     /// </summary>
     static void CheckOutline(Building bl, List<LoadError> errors)
     {
         if (bl.Outline is not { } parts) return;
         if (parts.Length == 0) errors.Add(new("buildings.json", $"buildings.{bl.Id}.outline", null, "обвод без кусков: убери поле или задай куски"));
+        else if (parts.All(p => p.Walk))
+            errors.Add(new("buildings.json", $"buildings.{bl.Id}.outline", null, "обвод только из ходовых кусков: стены постройки тело не пропускают — задай их непроходимым куском"));
         for (int k = 0; k < parts.Length; k++)
             foreach (var (axis, v) in new[] { ("x", parts[k].X), ("z", parts[k].Z) })
             {
