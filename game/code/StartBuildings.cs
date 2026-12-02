@@ -33,7 +33,8 @@ public static class StartBuildings
     /// <summary>
     /// Подсадка для самопроверки «окно = ядро»: angle — знак угла наоборот, transpose — Cx и Cy местами; footing — постройка
     /// по высоте земли в середине и без площадки, как до правила опоры; level — площадка без предела подсыпки; nodone —
-    /// готовая постройка сеткой стройки, doneall — и стройка готовой сеткой (охрана сеток обязана поймать).
+    /// готовая постройка сеткой стройки, doneall — и стройка готовой сеткой, donedoor — дверь готовой материалом корпуса
+    /// (охрана сеток обязана поймать).
     /// </summary>
     public static string Fault { get; set; } = "";
 
@@ -47,6 +48,18 @@ public static class StartBuildings
         ArgumentNullException.ThrowIfNull(model);
         bool done = Fault switch { "nodone" => false, "doneall" => true, _ => built };
         return done && ResourceLoader.Exists(DonePath(model)) ? DonePath(model) : model;
+    }
+
+    /// <summary>
+    /// Экземпляр того, что рисовать (Shown). Подсадка donedoor: дверь готовой — материалом корпуса wood_done, как в готовой
+    /// сетке до двери отдельным узлом (днём не откроется): охрана двери обязана поймать.
+    /// </summary>
+    static Node3D Instance(string model, bool built)
+    {
+        var node = Res.Load<PackedScene>(Shown(model, built)).Instantiate<Node3D>();
+        if (Fault == "donedoor" && node.FindChild("door", true, false) is MeshInstance3D door)
+            door.SetSurfaceOverrideMaterial(0, Res.Load<Material>(LupaCut.WoodDonePath));
+        return node;
     }
 
     /// <summary>Готовая сетка модели: bld_X.glb → bld_X_done.glb (art/blender/far_lod.py).</summary>
@@ -91,7 +104,7 @@ public static class StartBuildings
             bool steep = false;
             if (model.Length > 0)
             {
-                node = Res.Load<PackedScene>(Shown(model, b.Built)).Instantiate<Node3D>();
+                node = Instance(model, b.Built);
                 node.Name = $"{b.Type}_{b.Id}";
                 var stages = Stages(model);
                 // подсадка nobody: у изб s2 будто нет тела — охрана «у дыма нет тела постройки» обязана поймать

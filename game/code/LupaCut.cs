@@ -19,9 +19,9 @@ public partial class LupaCut : Node3D
     const float CeilInside = 0.25f;    // убранство выше «верх стен − 0,25 м» срезано целиком
     const float NoStub = 99f;
     static readonly Color Glow = Color.FromHtml("#FFC870");   // свет лучины в окне (визуальный стиль §4)
-    const string WoodPath = "res://art/materials/wood_izba.tres";
+    internal const string WoodPath = "res://art/materials/wood_izba.tres";
     const string WoodLupaPath = "res://art/materials/wood_izba_lupa.tres";     // изнанка среза (cull_disabled) — только у открытой
-    const string WoodDonePath = "res://art/materials/wood_done.tres";          // готовая постройка: выреза не знает — у открытой тот же wood_izba_lupa
+    internal const string WoodDonePath = "res://art/materials/wood_done.tres";          // готовая постройка: выреза не знает — у открытой тот же wood_izba_lupa
     const string GlowCardPath = "res://art/materials/lupa_glow_card.tres";
 
     public bool Hovered { get; set; }
@@ -219,7 +219,11 @@ public partial class LupaCut : Node3D
                 mi.MaterialOverride = null;
     }
 
-    static bool Uses(MeshInstance3D mi, string path)
+    /// <summary>Куски двери постройки (UV2.x, от и до) — из json стадий; двери нет — (−10, −10).</summary>
+    public Vector2 DoorPieces => doorPieces;
+
+    /// <summary>Сетка рисуется материалом path (у поверхности или поверх неё).</summary>
+    internal static bool Uses(MeshInstance3D mi, string path)
     {
         if (Res.Keep(mi.Mesh) is not { } mesh)
             return false;

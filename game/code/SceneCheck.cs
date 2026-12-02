@@ -159,6 +159,7 @@ public static class SceneCheck
             if (placed[k].Lupa is { CutMeshCount: 0 })
                 bad.Add($"{b.Type} {b.Id}: вырез лупы не знает ни одна сетка — шейдер стройки без lupa_cut?");
             Drawn(bad, $"{b.Type} {b.Id}", b.Built, placed[k]);
+            DoneDoor(bad, $"{b.Type} {b.Id}", placed[k]);
             // высоту основания решает опора (Footings): середина сверяется в плане
             float apart = new Vector2(placed[k].At.X - b.Cx / 100f, placed[k].At.Z - b.Cy / 100f).Length();
             placeWorst = MathF.Max(placeWorst, apart);
@@ -183,6 +184,44 @@ public static class SceneCheck
             bad.Add($"{what}: готовая, а нарисована сеткой стройки ({node.SceneFilePath.GetFile()}) — есть {done.GetFile()}");
         if (!built && asDone)
             bad.Add($"{what}: стройка, а нарисована готовой сеткой — кусков стройки не открыть");
+    }
+
+    /// <summary>
+    /// Дверь готовой постройки — сеткой стройки (шейдер поворачивает её днём на петле), в корпусе wood_done её кусков нет:
+    /// wood_done вершины не двигает, и дверь в корпусе днём стояла бы закрытой (техарт, дверь отдельным узлом). Смотрим
+    /// только сетки модели (Owner — корень), не убранство и не свет двери. Подсадка donedoor.
+    /// </summary>
+    static void DoneDoor(List<string> bad, string what, Placed p)
+    {
+        if (p.Node is not { } node || p.Lupa is not { } lupa || lupa.DoorPieces.X < 0f || node.SceneFilePath != StartBuildings.DonePath(p.Model))
+            return;
+        int lo = (int)MathF.Round(lupa.DoorPieces.X), hi = (int)MathF.Round(lupa.DoorPieces.Y);
+        bool moving = false;
+        foreach (var mi in node.FindChildren("*", "MeshInstance3D", true, false).OfType<MeshInstance3D>().Where(m => m.Owner == node))
+        {
+            int door = PiecesOf(mi).Count(k => k >= lo && k <= hi);
+            if (door > 0 && LupaCut.Uses(mi, LupaCut.WoodDonePath))
+                bad.Add($"{what}: дверь готовой рисует wood_done ({mi.Name}) — вершин не двигает, днём не откроется");
+            else if (door == hi - lo + 1 && LupaCut.Uses(mi, LupaCut.WoodPath))
+                moving = true;
+        }
+        if (!moving)
+            bad.Add($"{what}: у готовой нет двери сеткой стройки (куски {lo}–{hi})");
+    }
+
+    /// <summary>Номера кусков (UV2.x) в сетке.</summary>
+    static HashSet<int> PiecesOf(MeshInstance3D mi)
+    {
+        var set = new HashSet<int>();
+        if (Res.Keep(mi.Mesh) is not { } mesh)   // обёртку сетки — живой (Res): гонка финализатора
+            return set;
+        for (int s = 0; s < mesh.GetSurfaceCount(); s++)
+        {
+            var arrays = mesh.SurfaceGetArrays(s);
+            if (arrays[(int)Mesh.ArrayType.TexUV2].VariantType != Variant.Type.Nil)
+                set.UnionWith(arrays[(int)Mesh.ArrayType.TexUV2].AsVector2Array().Select(uv => (int)MathF.Round(uv.X)));
+        }
+        return set;
     }
 
     /// <summary>Середина — (Cx/100, …, Cy/100), перед модели (+Z) — нормаль ядра (−sin, cos) в осях x — восток, z — юг.</summary>
