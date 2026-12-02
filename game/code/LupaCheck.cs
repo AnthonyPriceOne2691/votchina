@@ -26,9 +26,12 @@ public static class LupaCheck
         if (houses.Count < 2)
             return ["лупу не проверить: построек с вырезом меньше двух"];
         int most = 0;
+        float least = 1f, others = 0f;   // запас: наведённая открыта не меньше, прочие — не больше
         foreach (var target in houses)
         {
             most = Math.Max(most, Drive(lupa, target, 0.8f));
+            least = MathF.Min(least, target.Openness);
+            others = MathF.Max(others, lupa.Cuts.Where(c => c != target).Select(c => c.Openness).DefaultIfEmpty(0f).Max());
             if (target.Openness < 0.99f)
                 bad.Add($"лупа: {Name(target)} не открылась — открыта на {target.Openness:0.##}");
             foreach (var other in lupa.Cuts.Where(c => c != target && c.Openness > 0.01f))
@@ -41,6 +44,7 @@ public static class LupaCheck
         if (most > 1)
             bad.Add($"лупа: открыты две — больше наполовину открыто {most} построек сразу");
         Drive(lupa, null, 0.8f);
+        float left = lupa.Cuts.Select(c => c.Openness).DefaultIfEmpty(0f).Max();
         foreach (var cut in lupa.Cuts.Where(c => c.Openness > 0.01f))
             bad.Add(string.Create(CultureInfo.InvariantCulture, $"лупа: {Name(cut)} не закрывается — курсор увели, открыта на {cut.Openness:0.##}"));
         // правило физики 5: свет не идёт сквозь закрытое — у каждого огня постройки (дверь, печь, лучина) есть тень
@@ -52,6 +56,8 @@ public static class LupaCheck
             bad.Add($"убранство загружено сразу у всех: у {loaded} построек, наводили на {houses.Count}");
         foreach (var cut in lupa.Cuts)
             cut.Force(0f);
+        GD.Print(string.Create(CultureInfo.InvariantCulture,
+            $"лупа: наведённая открыта не меньше {least:0.###}, прочие не больше {others:0.###}, после ухода курсора не больше {left:0.###} (пороги 0.99, 0.01)"));
         GD.Print($"лупа: проверено {houses.Count} изб, больше наполовину открыто сразу не больше {most}, убранство загружено у {loaded}" +
             (renderer ? ", lupa_open в шейдерах сверен" : ", lupa_open без экрана не сверить"));
         return bad;

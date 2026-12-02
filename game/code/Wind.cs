@@ -149,6 +149,7 @@ public partial class Wind : Node
     {
         ArgumentNullException.ThrowIfNull(frame);
         var bad = new List<string>();
+        ProbeWorst = 0f;
         Color Band(int i) => frame.GetPixel((int)((i + 0.5f) / ProbeBands * frame.GetWidth()), frame.GetHeight() / 2);
         Color first = Band(0), second = Band(1), third = Band(2);
         Near(bad, DirKey + ".x", first.R, Dir.X * 0.5f + 0.5f);
@@ -164,8 +165,12 @@ public partial class Wind : Node
 
     static float Frac(float v) => v - MathF.Floor(v);
 
-    static void Near(List<string> bad, string what, float seen, float want)
+    /// <summary>Худший отход полосы пробы от значения ветра при последней сверке — запас до допуска 3/255.</summary>
+    public float ProbeWorst { get; private set; }
+
+    void Near(List<string> bad, string what, float seen, float want)
     {
+        ProbeWorst = MathF.Max(ProbeWorst, MathF.Abs(seen - want));
         if (!(MathF.Abs(seen - want) <= 3f / 255f))
             bad.Add($"{what}: в шейдере {seen:0.###}, у ветра {want:0.###}");
     }

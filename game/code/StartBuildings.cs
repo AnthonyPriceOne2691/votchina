@@ -104,9 +104,33 @@ public static class StartBuildings
             placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes, roof, roof?.Plan, cut, steep));
         }
         overlapRoofs.Clear();
+        Probe(parent, placed);
+        return placed;
+    }
+
+    /// <summary>Подсадки построек после расстановки: overlap — тела наложены, crowded — соседи теснее ровной зоны.</summary>
+    static void Probe(Node3D parent, List<Placed> placed)
+    {
         if (Fault == "overlap")
             Overlap(parent, placed);
-        return placed;
+        else if (Fault == "crowded")
+            Crowd(placed);
+    }
+
+    /// <summary>
+    /// Подсадка crowded: вторая изба старта — рядом с первой, тем же поворотом, обводы в 1 м (теснее ровной зоны площадки,
+    /// 1,5 м): охрана соседей обязана сказать «мимо». Дым — с ней на новом месте.
+    /// </summary>
+    static void Crowd(List<Placed> placed)
+    {
+        var houses = placed.Where(p => p.Type == "house" && p.Node is not null && p.Plan is { Count: > 0 }).Take(2).ToList();
+        if (houses.Count < 2)
+            return;
+        var (a, b) = (houses[0], houses[1]);
+        var place = a.Node!.Transform;
+        place.Origin += place.Basis.X * (a.Plan!.Max(r => r.End.X) - b.Plan!.Min(r => r.Position.X) + 1f);
+        b.Node!.Transform = place;
+        placed[placed.IndexOf(b)] = b with { At = place.Origin, Smoke = SmokeOf(Stages(b.Model), place, b.Lupa?.Box.End.Y ?? 5.2f, b.Roof).ToList() };
     }
 
     /// <summary>

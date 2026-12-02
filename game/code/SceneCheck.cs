@@ -104,11 +104,20 @@ public static class SceneCheck
         return false;
     }
 
+    /// <summary>
+    /// Худшее на деле по числам «мимо», которых ещё нет в разделе window (заявка судье 02.12, «хвосты раздела window»): по этой
+    /// строке судья видит запас до порога. Числа порогов здесь — те же, что в коде проверок.
+    /// </summary>
+    static readonly List<string> Worst = [];
+    static float placeWorst;
+
     public static List<string> Run(Party game, Ground ground, IReadOnlyList<Placed> placed, int missingAngles)
     {
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(ground);
         ArgumentNullException.ThrowIfNull(placed);
+        Worst.Clear();
+        placeWorst = 0f;
         if (!WindowLimits.Ready())
             return [WindowLimits.Error];   // пороги — из stand/checks.json; без них не судим, а говорим «мимо» с причиной
         var bad = new List<string>();
@@ -120,9 +129,13 @@ public static class SceneCheck
         Heights(bad, game.W.Map, ground, near);
         Bounds(bad, game.W.Map, ground, near);
         bad.AddRange(ground.SeamMismatches().Take(5));
+        Worst.Add(string.Create(CultureInfo.InvariantCulture,
+            $"шов: высоты врозь до {ground.SeamWorst.Height:0.#####} м, нормали до {ground.SeamWorst.Angle:0.###}° (допуски 0.001 м, 0.1°)"));
         WindNumbers(bad);
         WindLevels(bad);
         DeclareCases(bad);
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"окно = ядро: середины и перед построек врозь до {placeWorst:0.#####} (допуск 0.001)"));
+        GD.Print("запас окна: " + string.Join("; ", Worst));
         return bad;
     }
 
@@ -146,7 +159,9 @@ public static class SceneCheck
             if (placed[k].Lupa is { CutMeshCount: 0 })
                 bad.Add($"{b.Type} {b.Id}: вырез лупы не знает ни одна сетка — шейдер стройки без lupa_cut?");
             // высоту основания решает опора (Footings): середина сверяется в плане
-            if (new Vector2(placed[k].At.X - b.Cx / 100f, placed[k].At.Z - b.Cy / 100f).Length() > 1e-3f)
+            float apart = new Vector2(placed[k].At.X - b.Cx / 100f, placed[k].At.Z - b.Cy / 100f).Length();
+            placeWorst = MathF.Max(placeWorst, apart);
+            if (apart > 1e-3f)
                 bad.Add($"{b.Type} {b.Id}: середина в окне ({placed[k].At.X}; {placed[k].At.Z}), у ядра ({b.Cx / 100f}; {b.Cy / 100f})");
         }
         foreach (int angle in Angles.Where(a => !angles.Contains(a)))
@@ -159,6 +174,7 @@ public static class SceneCheck
         var front = t.Basis * Vector3.Back;
         float rad = Mathf.DegToRad(angle);
         var want = new Vector3(-MathF.Sin(rad), 0f, MathF.Cos(rad));
+        placeWorst = MathF.Max(placeWorst, MathF.Max(front.DistanceTo(want), new Vector2(t.Origin.X - cx / 100f, t.Origin.Z - cy / 100f).Length()));
         if (front.DistanceTo(want) > 1e-3f)
             bad.Add($"{what}: перед смотрит на {front}, у ядра {want}");
         if (new Vector2(t.Origin.X - cx / 100f, t.Origin.Z - cy / 100f).Length() > 1e-3f)
@@ -222,7 +238,7 @@ public static class SceneCheck
     /// </summary>
     static void Footings(List<string> bad, Ground ground, IReadOnlyList<Placed> placed)
     {
-        float level = CoreGame.LevelMax(), fill = 0f, cut = 0f, open = 0f;
+        float level = CoreGame.LevelMax(), fill = 0f, cut = 0f, open = 0f, over = 0f;
         int count = 0;
         var steep = new List<string>();
         var crowded = Crowded(bad, placed);
@@ -250,6 +266,7 @@ public static class SceneCheck
                     hang = MathF.Max(hang, gap);
                     open = MathF.Max(open, y - ground.HeightAt(w.X, w.Z));
                 }
+            over = MathF.Max(over, moved);
             if (p.Steep)
                 steep.Add(string.Create(CultureInfo.InvariantCulture, $"{p.Node.Name} (срезать до {p.Cut:0.##} м)"));
             if (hang > WindowLimits.GapSlack || sink > WindowLimits.Pad || moved > 1e-3f)
@@ -260,35 +277,40 @@ public static class SceneCheck
         string report = string.Create(CultureInfo.InvariantCulture,
             $"опора: площадки под {count} постройками; подсыпано до {fill:0.##} м, срезано до {cut:0.##} м (можно {level}); от земли до основания у опор до {open:0.##} м");
         GD.Print(steep.Count > 0 ? $"{report}; ядру — место круче предела: {string.Join(", ", steep)}" : report);
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"сверх позволенного подсыпано или срезано до {over:0.#####} м (допуск 0.001)"));
 
     }
 
     /// <summary>
     /// Соседи: обводы моделей (footprint техарта) не ближе ровной зоны площадки, 1,5 м — иначе площадки делят землю и
-    /// опору не выровнять, а прохода с ношей между постройками нет (правила физики 2 и 3). Ответ — постройки, которые
-    /// стоят теснее: их опору не судим, причина названа строкой ядру.
+    /// опору не выровнять, а прохода с ношей между постройками нет (правила физики 2 и 3). Теснее — «мимо» (судья 01.12:
+    /// иначе закон для них молчит; подсадка crowded). Ответ — постройки, которые стоят теснее: их опору не судим.
     /// </summary>
     static HashSet<Placed> Crowded(List<string> bad, IReadOnlyList<Placed> placed)
     {
         var all = placed.Where(q => q.Node is not null && q.Plan is { Count: > 0 }).ToList();
         var crowded = new HashSet<Placed>();
         var pairs = new List<string>();
+        float nearest = float.PositiveInfinity;
         for (int i = 0; i < all.Count; i++)
             for (int j = i + 1; j < all.Count; j++)
             {
                 var (a, b) = (all[i], all[j]);
                 var tb = b.Node!.Transform.AffineInverse();
                 float d = Footing.Samples(a.Plan!).Select(s => tb * (a.Node!.Transform * s)).Min(q => Footing.Distance(b.Plan!, q.X, q.Z));
+                nearest = MathF.Min(nearest, d);
                 if (d >= Ground.PadFlat)
                     continue;
                 crowded.Add(a);
                 crowded.Add(b);
                 pairs.Add(string.Create(CultureInfo.InvariantCulture, $"{a.Node!.Name}–{b.Node!.Name} {d:0.##} м"));
             }
-        // До амбара 3×4 у ядра (модель техарта 9×12, в таблицах ещё 3×2) — строкой ядру; «мимо» — отдельной веткой охраны.
+        // с амбаром 3×4 у ядра (core/sizes) тесных соседей на 24 картах нет — теснота больше не строка ядру, а «мимо»
+        Worst.Add(string.Create(CultureInfo.InvariantCulture,
+            $"обводы соседей ближе всего {(float.IsPositiveInfinity(nearest) ? "—" : nearest.ToString("0.##", CultureInfo.InvariantCulture))} м (ровная зона {Ground.PadFlat} м)"));
         if (pairs.Count > 0)
-            GD.Print(string.Create(CultureInfo.InvariantCulture,
-                $"ядру — обводы соседей ближе {Ground.PadFlat} м: {string.Join(", ", pairs)} — площадки делят землю, прохода с ношей нет"));
+            bad.Add(string.Create(CultureInfo.InvariantCulture,
+                $"обводы соседей ближе {Ground.PadFlat} м: {string.Join(", ", pairs)} — площадки делят землю, прохода с ношей нет"));
         return crowded;
     }
 
@@ -296,7 +318,7 @@ public static class SceneCheck
     static void Bounds(List<string> bad, MapData map, Ground ground, bool[] near)
     {
         int n = map.Size, side = (int)ground.Size, broken = 0;
-        float worst = 0f;
+        float worst = 0f, most = 0f;
         for (int gz = 1; gz < side; gz++)
             for (int gx = 1; gx < side; gx++)
             {
@@ -307,12 +329,14 @@ public static class SceneCheck
                 float a = map.Height[j0 * n + i0], b = map.Height[j0 * n + i1], c = map.Height[j1 * n + i0], d = map.Height[j1 * n + i1];
                 float lo = MathF.Min(MathF.Min(a, b), MathF.Min(c, d)) / 100f, hi = MathF.Max(MathF.Max(a, b), MathF.Max(c, d)) / 100f;
                 float h = ground.FineHeight(gx, gz), off = MathF.Max(lo - h, h - hi);
+                most = MathF.Max(most, off);
                 if (off > 1e-3f)
                 {
                     broken++;
                     worst = MathF.Max(worst, off);
                 }
             }
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"узлы сетки выходят за высоты четырёх середин до {most:0.#####} м (допуск 0.001)"));
         if (broken > 0)
             bad.Add(string.Create(CultureInfo.InvariantCulture, $"узлов сетки вне высот четырёх ближних середин: {broken}, до {worst:0.###} м"));
     }
@@ -343,6 +367,8 @@ public static class SceneCheck
     static void WindLevels(List<string> bad)
     {
         (float Force, float Speed)[] levels = [(0f, 1f), (1f, 3f), (2f, 8.5f)];
+        float most = levels.Max(l => MathF.Abs(Wind.SpeedOf(l.Force) - l.Speed));
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"уровни ветра врозь с решением до {most:0.#####} м/с (допуск 0.001)"));
         foreach (var (force, speed) in levels)
             if (MathF.Abs(Wind.SpeedOf(force) - speed) > 1e-3f)
                 bad.Add(string.Create(CultureInfo.InvariantCulture, $"уровень ветра {force}: {Wind.SpeedOf(force)} м/с, а решено {speed}"));
@@ -352,6 +378,7 @@ public static class SceneCheck
     static void WindNumbers(List<string> bad)
     {
         (float From, Vector2 To)[] cases = [(270f, new(1f, 0f)), (0f, new(0f, 1f)), (90f, new(-1f, 0f)), (180f, new(0f, -1f))];
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"стороны ветра врозь до {cases.Max(c => Wind.DirOf(c.From).DistanceTo(c.To)):0.#####} (допуск 0.001)"));
         foreach (var (from, to) in cases)
             if (Wind.DirOf(from).DistanceTo(to) > 1e-3f)
                 bad.Add($"ветер откуда {from}°: дует на {Wind.DirOf(from)}, а должен на {to}");
@@ -371,10 +398,12 @@ public static class SceneCheck
         if (smoke.Sources == 0)
             return bad;
         var (drift, count, alpha) = smoke.Stats();
-        GD.Print(string.Create(CultureInfo.InvariantCulture, $"дым: комков {count}, средний снос ({drift.X:0.##}; {drift.Y:0.##}) м, непрозрачность {alpha:0.##}"));
+        float along = drift.Length() > 0f ? drift.Normalized().Dot(wind.Dir) : 0f;   // косинус сноса к ветру
+        GD.Print(string.Create(CultureInfo.InvariantCulture,
+            $"дым: комков {count}, средний снос ({drift.X:0.##}; {drift.Y:0.##}) м — {drift.Length():0.##} м, косинус к ветру {along:0.###}, непрозрачность {alpha:0.####} (пороги 0.5 м, 0.7, 0.02)"));
         if (count == 0 || alpha < 0.02f)
             bad.Add($"дыма нет: комков {count}, непрозрачность {alpha:0.###}");
-        else if (drift.Length() < 0.5f || drift.Normalized().Dot(wind.Dir) < 0.7f)
+        else if (drift.Length() < 0.5f || along < 0.7f)
             bad.Add($"дым сносит не по ветру: снос {drift}, ветер на {wind.Dir}");
         var (crossing, depth, touches, bodies, under, underAge, inGround) = smoke.RoofCheck();
         GD.Print(string.Create(CultureInfo.InvariantCulture,
