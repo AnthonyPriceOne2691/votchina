@@ -46,7 +46,7 @@ public partial class LupaCut : Node3D
 
     /// <summary>
     /// Подсадки самопроверки лупы (SceneParts.Faults): lupastuck — открытая не закрывается; lupaparam — lupa_open не
-    /// уходит в шейдер; lupaload — убранство грузится сразу у всех построек.
+    /// уходит в шейдер; lupaload — убранство грузится сразу у всех построек; lantern — прежний фонарь у двери без тени.
     /// </summary>
     public static string Fault { get; set; } = "";
 
@@ -66,8 +66,11 @@ public partial class LupaCut : Node3D
     float open, doorOpen, doorGoal = 1f, sinceLeave = 999f;
     double clock;
     readonly FastNoiseLite noise = new() { Frequency = 1f };
-    OmniLight3D? lamp;
+    SpotLight3D? lamp;                                     // свет из-под двери на крыльцо — узкий прожектор с тенью
+    OmniLight3D? lantern;                                  // подсадка lantern: прежний фонарь 3 м без тени
     MeshInstance3D? card;
+    readonly List<MeshInstance3D> strips = [];             // щели вокруг закрытой двери — светятся сами, ничего не освещают
+    List<MeshInstance3D> camCut = [];                      // сетки, чей шейдер знает lupa_cam (тень огня без среза)
     float doorHeight = 1.5f;
     bool inside;
     bool pendingLoad;
@@ -86,6 +89,7 @@ public partial class LupaCut : Node3D
         if (Fault == "lupaload")
             pendingLoad = true;
         shellCut = meshes.Where(m => StartBuildings.Declares(m, "lupa_open")).ToList();
+        camCut = shellCut.Where(m => StartBuildings.Declares(m, "lupa_cam")).ToList();
         ReadSizes(info?["params"] ?? stages?["params"]);
         ReadDoor(stages);
         interiorPath = interior;
@@ -158,16 +162,36 @@ public partial class LupaCut : Node3D
         Push(e, Mathf.SmoothStep(0f, 1f, doorOpen));
         interior?.SetOpen(e, Night, clock);
         float flick = 1f + 0.12f * noise.GetNoise1D((float)clock * 7f) + 0.06f * noise.GetNoise1D((float)clock * 19f + 40f);
-        if (lamp is not null)
-        {
-            lamp.LightEnergy = (Night ? 1.1f : 0.25f) * flick * (1f - e);
-            lamp.Visible = lamp.LightEnergy > 0.005f;
-        }
+        DoorLight(e, flick);
+    }
+
+    /// <summary>
+    /// Свет двери (правило физики 5: свет не идёт сквозь закрытое; правка аниматора 7b18178): днём — отсвет печи в
+    /// открытом проёме, ночью — светящиеся щели у закрытой двери; на крыльцо — узкий прожектор с тенью. Открыли лупой —
+    /// гаснет: свет даёт само убранство.
+    /// </summary>
+    void DoorLight(float e, float flick)
+    {
+        float energy = (Night ? 3f : 0.3f) * flick * (1f - e);
         if (card is not null)
         {
-            float energy = (Night ? 3f : 0.3f) * flick * (1f - e);   // днём — отсвет печи в проёме, ночью — щели у двери
             card.Visible = energy > 0.01f;
             card.SetInstanceShaderParameter("glow_energy", energy);
+        }
+        foreach (var s in strips)
+        {
+            s.Visible = energy > 0.01f && doorOpen < 0.5f;   // щели — только у закрытой двери
+            s.SetInstanceShaderParameter("glow_energy", energy);
+        }
+        if (lamp is not null)
+        {
+            lamp.LightEnergy = (Night ? 0.6f : 0.2f) * flick * (1f - e);
+            lamp.Visible = lamp.LightEnergy > 0.005f;
+        }
+        if (lantern is not null)
+        {
+            lantern.LightEnergy = 1.1f * flick * (1f - e);
+            lantern.Visible = lantern.LightEnergy > 0.005f;
         }
     }
 
@@ -203,6 +227,8 @@ public partial class LupaCut : Node3D
         AddChild(interior);
         interior.Build(interiorPath, interiorInfo);
         insideCut = interior.CutMeshes.Where(m => StartBuildings.Declares(m, "lupa_open")).ToList();
+        // и убранству — место камеры: без него lupa_cam стоит в (0, 1e6, 0), и главная камера сойдёт за «тень огня» (техарт)
+        camCut.AddRange(insideCut.Where(m => StartBuildings.Declares(m, "lupa_cam")));
     }
 
     /// <summary>Числа выреза в каждую сетку: плоскость — к камере по (x, z), высоты — верх стен, пенёк, верх постройки.</summary>
@@ -225,6 +251,8 @@ public partial class LupaCut : Node3D
             if (Fault != "lupaparam")
                 mi.SetInstanceShaderParameter("lupa_open", e);
             mi.SetInstanceShaderParameter("lupa_plane", new Vector4(n.X, n.Y, n.Dot(new Vector2(c.X, c.Z)), 0f));
+            if (camCut.Contains(mi))   // место камеры игры: в проходе тени огня срез не делаем — свет печи наружу не идёт
+                mi.SetInstanceShaderParameter("lupa_cam", new Vector4(eye.X, eye.Y, eye.Z, 0f));
             bool soot = !shell && mi.Name.ToString().Contains("soot", StringComparison.Ordinal);
             if (!shell && !soot)
             {
@@ -245,23 +273,58 @@ public partial class LupaCut : Node3D
     {
         if (doorWidth <= 0f)
             return;
-        lamp = new OmniLight3D
+        // свет из-под двери на крыльцо: узкий прожектор наружу и вниз, с тенью; стена у двери — позади его конуса
+        lamp = new SpotLight3D
         {
-            LightColor = Glow, OmniRange = 3f, OmniAttenuation = 1.6f, ShadowEnabled = false,
-            Position = doorCenter + new Vector3(0f, 1.2f, 0.9f),
+            LightColor = Glow, SpotRange = 1.3f, SpotAngle = 35f, SpotAttenuation = 1.5f, ShadowEnabled = true,
+            Position = doorCenter + new Vector3(0f, 0.04f, 0.05f),
         };
         AddChild(lamp);
+        lamp.LookAt(lamp.GlobalPosition + (GlobalBasis * new Vector3(0f, -0.55f, 0.8f)), Vector3.Up);
+        if (Fault == "lantern")
+        {
+            lantern = new OmniLight3D
+            {
+                LightColor = Glow, OmniRange = 3f, OmniAttenuation = 1.6f, ShadowEnabled = false,
+                Position = doorCenter + new Vector3(0f, 1.2f, 0.9f),
+            };
+            AddChild(lantern);
+        }
         if (!ResourceLoader.Exists(GlowCardPath))
             return;
+        var glow = Res.Load<Material>(GlowCardPath);
         card = new MeshInstance3D
         {
             Mesh = new QuadMesh { Size = new Vector2(doorWidth + 0.12f, doorHeight) },
-            MaterialOverride = Res.Load<Material>(GlowCardPath),
+            MaterialOverride = glow,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Position = doorCenter + new Vector3(0f, doorHeight * 0.5f, -0.3f),
         };
         AddChild(card);
+        // щели вокруг закрытой двери: полоски по 2 см по краям полотна, на 3 см перед ним (в сетке техарта щелей нет)
+        const float W = 0.02f;
+        float half = doorWidth * 0.5f, front = doorCenter.Z + 0.03f, y0 = doorCenter.Y;
+        (Vector3 At, Vector2 Size)[] specs =
+        [
+            (new(doorCenter.X - half + W * 0.5f, y0 + doorHeight * 0.5f, front), new(W, doorHeight)),
+            (new(doorCenter.X + half - W * 0.5f, y0 + doorHeight * 0.5f, front), new(W, doorHeight)),
+            (new(doorCenter.X, y0 + doorHeight - W * 0.5f, front), new(doorWidth, W)),
+            (new(doorCenter.X, y0 + W * 0.5f, front), new(doorWidth, W)),
+        ];
+        foreach (var (at, size) in specs)
+        {
+            var strip = new MeshInstance3D
+            {
+                Mesh = new QuadMesh { Size = size }, MaterialOverride = glow,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off, Position = at, Visible = false,
+            };
+            AddChild(strip);
+            strips.Add(strip);
+        }
     }
+
+    /// <summary>Огни постройки (дверь и убранство) — для охраны «свет не сквозь закрытое»: у каждого должна быть тень.</summary>
+    public IEnumerable<Light3D> Lights => FindChildren("*", "Light3D", true, false).OfType<Light3D>();
 
     /// <summary>Луч (в мировых осях) попадает в рамку постройки: расстояние до входа, иначе бесконечность.</summary>
     public float Hit(Vector3 origin, Vector3 dir)
