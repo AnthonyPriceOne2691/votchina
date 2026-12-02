@@ -15,7 +15,7 @@ public static class PathTests
 {
     internal static readonly BalanceData T = Tables();
 
-    /// <summary>Те же таблицы без раздела tracks: старт не кладёт троп к постройкам, луг остаётся ровным.</summary>
+    /// <summary>Те же таблицы без троп (tracks, а с ним и meet): старт не кладёт троп к постройкам, луг остаётся ровным.</summary>
     static readonly BalanceData NoTracks = Tables(tracks: false);
 
     static BalanceData Tables(bool tracks = true)
@@ -27,7 +27,7 @@ public static class PathTests
             if (n == "map" && !tracks)
             {
                 var map = JsonNode.Parse(text)!;
-                map.AsObject().Remove("tracks");
+                TestWorld.NoTracks(map);
                 return map.ToJsonString();
             }
             if (n != "time") return text;

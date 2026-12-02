@@ -224,6 +224,54 @@ public static partial class MeetTests
         }
     }
 
+    /// <summary>Двое на стыке клеток 10 и 11 лицом к лицу, первый идёт на восток; события до первой уступки, не дольше 200 тиков.</summary>
+    static List<GameEvent> FaceToFace(Game g)
+    {
+        var (a, b) = Pair(g, 10, 11);
+        Assert.True(g.Submit($"cheat walk {a.Id} 19 {Row}").Ok, "первый");
+        Assert.True(g.Submit($"cheat walk {b.Id} 2 {Row}").Ok, "второй");
+        var events = new List<GameEvent>();
+        for (int t = 0; t < 200 && (a.X, a.Y) != (19, Row); t++)
+        {
+            g.Tick();
+            events.AddRange(g.DrainEvents());
+        }
+        return events;
+    }
+
+    [Probe("встречные: тело в клетке")]
+    [Test("13.5")]
+    public static void A_trunk_stone_or_clay_in_either_cell_makes_the_meeting_narrow()
+    {
+        // механика 13.5 (решение геймдизайнера 02.12): тело в клетке, по которой ходят, — ствол, камень, глина — оставляет
+        // рядом проход 0,8 м; встреча там всегда «узко», при любой тропе, хоть тело и в одной из двух клеток стыка. Прежде
+        // дерево на лугу было «свободно», а широкая тропа под деревом — «плечом»
+        static Action<MapData> Put(int x, Action<MapData, int> put) => m => put(m, m.Index(x, Row));
+        static void Tree(MapData m, int i) => m.TreeLayer[i] = (byte)TreeKind.Birch;
+        static void Stone(MapData m, int i) => m.ItemLayer[i] = (byte)Item.StoneDeposit;
+        static void Clay(MapData m, int i) => m.ItemLayer[i] = (byte)Item.Clay;
+        foreach (var (what, make) in new (string, Func<Game>)[]
+        {
+            ("луг, дерево в клетке первого", () => Trail(0, edit: Put(10, Tree))),
+            ("луг, дерево в клетке второго", () => Trail(0, edit: Put(11, Tree))),
+            ("широкая тропа, дерево", () => Trail(WideTrail, edit: Put(11, Tree))),
+            ("луг, камень", () => Trail(0, edit: Put(10, Stone))),
+            ("луг, глина", () => Trail(0, edit: Put(11, Clay))),
+        })
+        {
+            var events = FaceToFace(make());
+            string all = string.Join("; ", events);
+            Assert.Equal(1, events.Count(e => e.Kind == "уступил"), what + ": узко — одна уступка: " + all);
+            Assert.Equal(0, events.Count(e => e.Kind == "встреча плечом"), what + ": не плечом: " + all);
+        }
+        // не тело: грибное место, ягодник, пепелище — на лугу по-прежнему свободно, и ровный луг тоже
+        foreach (var item in new[] { Item.None, Item.Mushrooms, Item.Berries, Item.AshSite })
+        {
+            var events = FaceToFace(Trail(0, edit: Put(11, (m, i) => m.ItemLayer[i] = (byte)item)));
+            Assert.Equal(0, events.Count(e => e.Kind is "уступил" or "встреча плечом"), $"{item}: свободно — " + string.Join("; ", events));
+        }
+    }
+
     [Test("13.5")]
     public static void At_the_mouth_of_a_narrow_trail_they_yield_and_paving_takes_no_wear()
     {

@@ -354,7 +354,7 @@ public static class TracksTests
     {
         // без раздела tracks старт прежний: ни натоптанности, ни троп (хэши старта до и после правки сверены). С разделом из
         // таблиц (числа геймдизайнера 02.12) от изб к амбару ложатся тропы — переключатель работает в обе стороны
-        var none = TestWorld.Patched("map", root => root.AsObject().Remove("tracks"));
+        var none = TestWorld.Patched("map", TestWorld.NoTracks);
         Assert.True(TestWorld.B.Map.Tracks is not null && none.Map.Tracks is null, "в таблицах раздел tracks есть, в копии без него — нет");
         int seen = 0;
         foreach (ulong seed in new ulong[] { 1, 2 })

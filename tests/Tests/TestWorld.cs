@@ -37,6 +37,18 @@ public static class TestWorld
     });
 
     /// <summary>Настоящие таблицы с правкой одного файла; не загрузились — исключение с ошибками.</summary>
+    /// <summary>
+    /// Карта без троп (правка map.json): снять раздел tracks, а с ним и meet — встречным нужен tracks, без него таблицы не
+    /// грузятся (LoadChecks.Meet). Одно место на все тесты «без троп».
+    /// </summary>
+    public static void NoTracks(JsonNode mapRoot)
+    {
+        ArgumentNullException.ThrowIfNull(mapRoot);
+        var o = mapRoot.AsObject();
+        o.Remove("tracks");
+        o.Remove("meet");
+    }
+
     public static BalanceData Patched(string file, Action<JsonNode> patch)
     {
         var r = BalanceLoader.Load(n =>
