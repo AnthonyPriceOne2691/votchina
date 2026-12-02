@@ -121,6 +121,7 @@ public static class SceneCheck
         Bounds(bad, game.W.Map, ground, near);
         bad.AddRange(ground.SeamMismatches().Take(5));
         WindNumbers(bad);
+        WindLevels(bad);
         DeclareCases(bad);
         return bad;
     }
@@ -333,6 +334,18 @@ public static class SceneCheck
         foreach (var (code, want) in cases)
             if (StartBuildings.DeclaredIn(code, "stakes_until") != want)
                 bad.Add($"объявление шейдера сверено неверно: «{code}» — {(want ? "не засчитано" : "засчитано за stakes_until")}");
+    }
+
+    /// <summary>
+    /// Уровни ветра — полевой ветер на 10 м: тихо 1, обычный день 3, сильный 8,5 м/с (решение 30.11, журнал решений;
+    /// техарт 02.12: рябь и порыв бегут с той же скоростью — так задумано).
+    /// </summary>
+    static void WindLevels(List<string> bad)
+    {
+        (float Force, float Speed)[] levels = [(0f, 1f), (1f, 3f), (2f, 8.5f)];
+        foreach (var (force, speed) in levels)
+            if (MathF.Abs(Wind.SpeedOf(force) - speed) > 1e-3f)
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"уровень ветра {force}: {Wind.SpeedOf(force)} м/с, а решено {speed}"));
     }
 
     /// <summary>Ветер с запада (270°) — на восток (+X), с севера (0°) — на юг (+Z), с востока — на запад, с юга — на север.</summary>
