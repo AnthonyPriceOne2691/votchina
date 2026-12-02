@@ -13,6 +13,7 @@ public static class SceneParts
         GroundShape.Fault = launch.Fault ?? "";
         Wind.FaultFrom = launch.Fault == "from";
         WindowLimits.FaultMissing = launch.Fault == "limits";
+        RoofBody.FaultPushUp = launch.Fault == "pushup";
     }
 
     /// <summary>
@@ -58,6 +59,8 @@ public static class SceneParts
                 Ground = scene.Ground.HeightAt,
                 FaultNoRoof = launch.Fault == "roof",
                 FaultSink = launch.Fault == "sink",
+                FaultWallBirth = launch.Fault == "wallbirth",
+                Audit = launch.CheckFrames > 0,
             };
             foreach (var source in scene.Smoke)
                 puffs.Add(source);

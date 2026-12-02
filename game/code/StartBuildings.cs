@@ -78,7 +78,8 @@ public static class StartBuildings
                 node = Res.Load<PackedScene>(model).Instantiate<Node3D>();
                 node.Name = $"{b.Type}_{b.Id}";
                 var stages = Stages(model);
-                roof = RoofBody.Of(model, node, stages);
+                // подсадка nobody: у изб s2 будто нет тела — охрана «у дыма нет тела постройки» обязана поймать
+                roof = Fault == "nobody" && model.Contains("izba_s2", StringComparison.Ordinal) ? null : RoofBody.Of(model, node, stages);
                 if (roof is { Plan.Count: > 0 } && Fault != "footing")
                 {
                     (float height, cut, steep) = Footing.Solve(place, roof.Plan, roof.Supports, heightAt, Level);

@@ -54,6 +54,18 @@ public partial class Smoke : Node3D
     /// <summary>Подсадка sink: дым тяжелее воздуха и земли не знает — охрана «дым не в земле» обязана поймать.</summary>
     public bool FaultSink { get; set; }
 
+    /// <summary>Подсадка wallbirth: прежнее рождение — 0,5 м внутрь стены и разброс ±0,12 м по осям мира.</summary>
+    public bool FaultWallBirth { get; set; }
+
+    /// <summary>
+    /// Охрана по ходу прогрева (самопроверка окна): где родился шар (до столкновения) — не в срубе; середина за шаг не
+    /// проходит сквозь доску; каждый 6-й шаг — шары не в постройках и не в земле. Счёт — в RoofCheck.
+    /// </summary>
+    public bool Audit { get; set; }
+
+    int bornInWall, crossedSteps, warmInside, warmSamples;
+    float bornDepth, warmDepth;
+
     readonly List<SmokeSource> sources = [];
     readonly List<Puff> puffs = [];
     readonly List<float> spawn = [];
@@ -79,6 +91,31 @@ public partial class Smoke : Node3D
         float r0 = SmokeAir.YoungRadius, r1 = SmokeAir.OldRadius;
         return MathF.Sqrt(r0 * r0 + (r1 * r1 - r0 * r0) * (p.Age / p.Life)) * (0.9f + 0.2f * p.Seed) * p.Spread;
     }
+
+    /// <summary>Замер по ходу прогрева: сколько шаров сейчас в постройках или в земле глубже допуска.</summary>
+    void SampleWarm()
+    {
+        if (Roofs is null)
+            return;
+        warmSamples++;
+        foreach (var p in puffs)
+        {
+            float r = Radius(p), d = Roofs.Depth(p.At, r);
+            if (Ground is not null)
+                d = MathF.Max(d, Ground(p.At.X, p.At.Z) - (p.At.Y - r));
+            if (d <= WindowLimits.SmokeInside)
+                continue;
+            warmInside++;
+            warmDepth = MathF.Max(warmDepth, d);
+        }
+    }
+
+    /// <summary>
+    /// Охрана по ходу прогрева: рождений в срубе (и глубже всего), шагов сквозь доску, шаров в постройках и земле за
+    /// замеры каждого 6-го шага (и глубже всего), замеров; источников дыма без тела постройки.
+    /// </summary>
+    public (int BornInWall, float BornDepth, int Crossed, int WarmInside, float WarmDepth, int Samples, int Bodiless) AuditReport() =>
+        (bornInWall, bornDepth, crossedSteps, warmInside, warmDepth, warmSamples, Roofs is null ? sources.Count : sources.Count(s => !Roofs.Covers(s.At)));
 
     /// <summary>
     /// Охрана «дым не сквозь постройки и землю»: сколько комков заходят в треугольники построек (глубже 1 см),
@@ -153,8 +190,13 @@ public partial class Smoke : Node3D
         AddChild(new MultiMeshInstance3D { Name = "puffs", Multimesh = multi, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });
         if (Frozen)
         {
+            int step = 0;
             for (float t = 0f; t < WarmSeconds; t += Step)
+            {
                 Simulate(Step);
+                if (Audit && ++step % 6 == 0)
+                    SampleWarm();
+            }
             Upload();
         }
     }
@@ -162,7 +204,13 @@ public partial class Smoke : Node3D
     public override void _Process(double delta)
     {
         if (!Frozen)
-            Simulate(Math.Min((float)delta, 0.1f));
+        {
+            // шаг не длиннее 1/60 с: за длинный кадр середина комка проскочила бы тонкую доску (проверка кода 30.11)
+            float total = Math.Min((float)delta, 0.1f);
+            int parts = Math.Max(1, (int)MathF.Ceiling(total / Step - 1e-4f));
+            for (int i = 0; i < parts; i++)
+                Simulate(total / parts);
+        }
         Upload();   // и на снимке: порядок комков — от камеры, а она могла сдвинуться
     }
 
@@ -257,6 +305,14 @@ public partial class Smoke : Node3D
     /// </summary>
     void Move(ref Puff p, SmokeSource src, Vector3 flow, Vector2 dir, float hour, float dt)
     {
+        var before = p.At;
+        Advance(ref p, src, flow, dir, hour, dt);
+        if (Audit && Roofs is not null && Roofs.Crosses(before, p.At))
+            crossedSteps++;
+    }
+
+    void Advance(ref Puff p, SmokeSource src, Vector3 flow, Vector2 dir, float hour, float dt)
+    {
         float r = Radius(p);
         float z = p.At.Y - src.Base;
         float u = SmokeAir.WindAt(Wind.Speed, z, hour);
@@ -335,9 +391,17 @@ public partial class Smoke : Node3D
         var nh = new Vector3(src.Normal.X, 0f, src.Normal.Z);
         var side = nh.LengthSquared() > 0.25f ? new Vector3(-nh.Z, 0f, nh.X).Normalized() : Vector3.Right;
         float r = SmokeAir.YoungRadius * (0.9f + 0.2f * seed);
+        var at = FaultWallBirth
+            ? src.At - src.Normal * 0.5f + new Vector3(rng.RandfRange(-0.12f, 0.12f), 0f, rng.RandfRange(-0.12f, 0.12f))
+            : src.At + src.Normal * MathF.Max(0f, r + 0.02f - src.Wall) + side * rng.RandfRange(-0.06f, 0.06f);
+        if (Audit && Roofs is not null && Roofs.Depth(at, r, wallOnly: true) is var wall && wall > WindowLimits.SmokeInside)
+        {
+            bornInWall++;
+            bornDepth = MathF.Max(bornDepth, wall);
+        }
         puffs.Add(new Puff
         {
-            At = src.At + src.Normal * MathF.Max(0f, r + 0.02f - src.Wall) + side * rng.RandfRange(-0.06f, 0.06f),
+            At = at,
             Origin = src.At,
             Flow = flow * u0,
             Life = SmokeAir.Life(src.Kind, u0, hour) * rng.RandfRange(0.9f, 1.1f),
