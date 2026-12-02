@@ -12,6 +12,7 @@ public static class SceneParts
         StartBuildings.Fault = launch.Fault ?? "";
         GroundShape.Fault = launch.Fault ?? "";
         Wind.FaultFrom = launch.Fault == "from";
+        WindowLimits.FaultMissing = launch.Fault == "limits";
     }
 
     /// <summary>
@@ -135,7 +136,7 @@ public static class SceneParts
             holder.Free();
             Res.Settle();   // финализаторы карты — сейчас, а не наперегонки со следующей картой (Res)
         }
-        GD.Print($"окно = ядро на {launch.Sweep} картах: мимо {failed}");
+        GD.Print($"окно = ядро на {launch.Sweep} картах: мимо {failed}; обёрток держим после прогона {Res.KeptCount}");
         return failed > 0 ? 1 : 0;
     }
 
@@ -148,6 +149,7 @@ public static class SceneParts
             GD.PushError("окно ≠ ядро: " + string.Join("; ", bad));
             return false;
         }
+        GD.Print(WindowLimits.Report());
         GD.Print("окно = ядро: постройки, углы, высоты, шов и ветер — как у ядра");
         return true;
     }

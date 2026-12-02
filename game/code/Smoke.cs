@@ -34,7 +34,6 @@ public partial class Smoke : Node3D
     const float WarmSeconds = 12f;
     const float Step = 1f / 60f;
     const float Sink = 0.3f;               // м/с: упёрся под кровлей в причелину изнутри — стекает вниз и выходит под ней
-    const float RoofTolerance = 0.01f;     // охрана: шар глубже 1 см в постройке или в земле — «сквозь» (заявка судье 30.11, window.smoke_inside_m)
 
     public Wind Wind { get; set; } = null!;
     public SunClock Clock { get; set; } = null!;
@@ -94,10 +93,10 @@ public partial class Smoke : Node3D
             foreach (var p in puffs)
             {
                 float d = Roofs.Depth(p.At, Radius(p));
-                if (d > RoofTolerance)
+                if (d > WindowLimits.SmokeInside)
                     crossing++;
                 worst = MathF.Max(worst, d);
-                if (Ground is not null && p.At.Y - Radius(p) < Ground(p.At.X, p.At.Z) - RoofTolerance)
+                if (Ground is not null && p.At.Y - Radius(p) < Ground(p.At.X, p.At.Z) - WindowLimits.SmokeInside)
                     inGround++;
                 if (!Roofs.Under(p.At, Radius(p)))
                     continue;
