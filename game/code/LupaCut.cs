@@ -35,6 +35,21 @@ public partial class LupaCut : Node3D
     /// <summary>Сколько сеток постройки знают вырез (шейдер объявил lupa_open) — для самопроверки: у избы не ноль.</summary>
     public int CutMeshCount => shellCut.Count;
 
+    /// <summary>Сетки постройки с вырезом — для самопроверки: дошёл ли lupa_open до шейдера.</summary>
+    public IReadOnlyList<MeshInstance3D> CutMeshes => shellCut;
+
+    /// <summary>Насколько открыта, 0–1 (до сглаживания).</summary>
+    public float Openness => open;
+
+    /// <summary>Убранство загружено (при первом наведении и только у этой постройки).</summary>
+    public bool InteriorLoaded => interior is not null;
+
+    /// <summary>
+    /// Подсадки самопроверки лупы (SceneParts.Faults): lupastuck — открытая не закрывается; lupaparam — lupa_open не
+    /// уходит в шейдер; lupaload — убранство грузится сразу у всех построек.
+    /// </summary>
+    public static string Fault { get; set; } = "";
+
     /// <summary>Рамка постройки в её осях — по ней лупа ловит луч через курсор.</summary>
     public Aabb Box { get; private set; }
 
@@ -55,6 +70,7 @@ public partial class LupaCut : Node3D
     MeshInstance3D? card;
     float doorHeight = 1.5f;
     bool inside;
+    bool pendingLoad;
     Material? woodLupa;
 
     /// <summary>Модель и её данные: stages — json стадий, info — описание модели (params), interior — убранство (пусто — нет).</summary>
@@ -67,6 +83,8 @@ public partial class LupaCut : Node3D
         Box = meshes.Count == 0 ? new Aabb(Vector3.Zero, Vector3.One)
             : meshes.Skip(1).Aggregate((inv * meshes[0].GlobalTransform) * meshes[0].GetAabb(), (b, m) => b.Merge((inv * m.GlobalTransform) * m.GetAabb()));
         top = Box.End.Y;
+        if (Fault == "lupaload")
+            pendingLoad = true;
         shellCut = meshes.Where(m => StartBuildings.Declares(m, "lupa_open")).ToList();
         ReadSizes(info?["params"] ?? stages?["params"]);
         ReadDoor(stages);
@@ -114,13 +132,23 @@ public partial class LupaCut : Node3D
             EnsureInterior();
     }
 
-    public override void _Process(double delta)
+    /// <summary>Навели на другую постройку — эта закрывается сразу, без задержки 0,15 с: открыта одна (проверка кода 30.11).</summary>
+    public void Release() => sinceLeave = MathF.Max(sinceLeave, CloseDelay);
+
+    public override void _Process(double delta) => Step((float)delta);
+
+    /// <summary>Шаг выреза: открытие и закрытие, дверь, убранство, свет; самопроверка ведёт его сама, ровным шагом.</summary>
+    public void Step(float dt)
     {
-        float dt = (float)delta;
         clock = Time();
         doorGoal = Night ? 0f : 1f;
         sinceLeave = Hovered ? 0f : sinceLeave + dt;
-        float goal = sinceLeave < CloseDelay ? 1f : 0f;
+        float goal = sinceLeave < CloseDelay || (Fault == "lupastuck" && open > 0f) ? 1f : 0f;
+        if (pendingLoad)
+        {
+            pendingLoad = false;
+            EnsureInterior();
+        }
         if (goal > 0f)
             EnsureInterior();
         open = Mathf.MoveToward(open, goal, dt / OpenSeconds);
@@ -194,7 +222,8 @@ public partial class LupaCut : Node3D
             Vector3 c = inv * GlobalPosition, eyeLocal = inv * eye;
             var n = new Vector2(eyeLocal.X - c.X, eyeLocal.Z - c.Z);
             n = n.Length() > 0.001f ? n.Normalized() : new Vector2(0f, 1f);
-            mi.SetInstanceShaderParameter("lupa_open", e);
+            if (Fault != "lupaparam")
+                mi.SetInstanceShaderParameter("lupa_open", e);
             mi.SetInstanceShaderParameter("lupa_plane", new Vector4(n.X, n.Y, n.Dot(new Vector2(c.X, c.Z)), 0f));
             bool soot = !shell && mi.Name.ToString().Contains("soot", StringComparison.Ordinal);
             if (!shell && !soot)

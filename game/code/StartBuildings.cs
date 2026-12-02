@@ -156,9 +156,9 @@ public static class StartBuildings
             for (int i = 0; i < mesh.GetSurfaceCount(); i++)
                 materials.Add(Res.Keep(mesh.SurfaceGetMaterial(i)));
         }
-        string want = $"instance uniform float {name}", wantVec = $"instance uniform vec4 {name}";
-        return materials.OfType<ShaderMaterial>().Any(m => Res.Keep(m.Shader) is { } sh && Text(sh) is var t
-            && (t.Contains(want, StringComparison.Ordinal) || t.Contains(wantVec, StringComparison.Ordinal)));
+        if (FaultDeclares(name))
+            return false;
+        return materials.OfType<ShaderMaterial>().Any(m => Res.Keep(m.Shader) is { } sh && DeclaredIn(Text(sh), name));
     }
 
     static readonly Dictionary<string, string> Texts = new(StringComparer.Ordinal);
@@ -171,6 +171,27 @@ public static class StartBuildings
             Texts[key] = text = WithIncludes(shader.Code, 0);
         return text;
     }
+
+    /// <summary>Подсадки nostakes и nocut: шейдер будто не объявил колышки или вырез — охрана сеток обязана поймать.</summary>
+    static bool FaultDeclares(string name) =>
+        (Fault == "nostakes" && name == "stakes_until") || (Fault == "nocut" && name == "lupa_open");
+
+    /// <summary>
+    /// Объявлен ли в тексте шейдера параметр экземпляра name (float или vec4) — целиком: имя словом, а не началом другого
+    /// (stakes_until2), и не в комментарии. Подсадка prefix — прежняя сверка по началу строки: самопроверка обязана поймать.
+    /// </summary>
+    public static bool DeclaredIn(string code, string name)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        ArgumentNullException.ThrowIfNull(name);
+        if (Fault == "prefix")
+            return code.Contains($"instance uniform float {name}", StringComparison.Ordinal) || code.Contains($"instance uniform vec4 {name}", StringComparison.Ordinal);
+        return System.Text.RegularExpressions.Regex.IsMatch(Uncommented(code), $@"\binstance\s+uniform\s+(float|vec4)\s+{System.Text.RegularExpressions.Regex.Escape(name)}\b");
+    }
+
+    /// <summary>Текст шейдера без комментариев // и /* */: закомментированное объявление — не объявление.</summary>
+    static string Uncommented(string code) =>
+        System.Text.RegularExpressions.Regex.Replace(code, @"/\*.*?\*/|//[^\n]*", " ", System.Text.RegularExpressions.RegexOptions.Singleline);
 
     static string WithIncludes(string code, int depth)
     {

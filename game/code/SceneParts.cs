@@ -14,6 +14,8 @@ public static class SceneParts
         Wind.FaultFrom = launch.Fault == "from";
         WindowLimits.FaultMissing = launch.Fault == "limits";
         RoofBody.FaultPushUp = launch.Fault == "pushup";
+        LupaCut.Fault = launch.Fault ?? "";
+        Lupa.Fault = launch.Fault ?? "";
     }
 
     /// <summary>
@@ -95,6 +97,8 @@ public static class SceneParts
         return (wind, smoke);
     }
 
+    static Lupa? checkLupa;   // лупа сцены — для её самопроверки в CheckScene
+
     /// <summary>Лупа: кнопка и клавиша L; у каждой постройки с моделью — свой вырез; --lupa-open — первая изба открыта.</summary>
     internal static Lupa AddLupa(Node parent, Launch launch, Scenery scene, SunClock clock, Wind wind)
     {
@@ -109,6 +113,7 @@ public static class SceneParts
         if (launch.LupaOpen)
             lupa.Pinned = scene.Placed.FirstOrDefault(p => p.Type == "house" && p.Lupa is not null)?.Lupa;
         parent.AddChild(lupa);
+        checkLupa = lupa;
         return lupa;
     }
 
@@ -153,6 +158,11 @@ public static class SceneParts
             return false;
         }
         GD.Print(WindowLimits.Report());
+        if (checkLupa is not null && LupaCheck.Run(checkLupa, DisplayServer.GetName() != "headless") is { Count: > 0 } lupaBad)
+        {
+            GD.PushError("окно ≠ ядро: " + string.Join("; ", lupaBad));
+            return false;
+        }
         GD.Print("окно = ядро: постройки, углы, высоты, шов и ветер — как у ядра");
         return true;
     }

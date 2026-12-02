@@ -157,7 +157,9 @@ case "${1:-help}" in
     # растушёвке, а не по суше (shore).
     for pair in "angle|перед смотрит" "transpose|середина" "height|высоты отходят" "from|ветер откуда" \
       "bspline|высоты отходят" "unclamped|узлов сетки вне" "seam|шов у" "upwind|дым сносит не по ветру" \
-      "footing|не на опоре" "level|сверх позволенного" "shore|сверх позволенного" "limits|пороги окна не прочитаны"; do
+      "footing|не на опоре" "level|сверх позволенного" "shore|сверх позволенного" "limits|пороги окна не прочитаны" \
+      "nostakes|колышки (stakes_until) не получила" "nocut|вырез лупы не знает" "prefix|объявление шейдера сверено неверно" \
+      "lupatwo|открыты две" "lupadelay|открыты две" "lupastuck|не закрывается" "lupaload|убранство загружено сразу"; do
       caught "${pair%%|*}" "${pair#*|}" "$godot" --headless --path . -- --check 5 --fault "${pair%%|*}"
     done
     # Дым и постройки (правило физики 1): после прогрева ни один комок не заходит ни в одну постройку и не ниже земли —
@@ -189,11 +191,15 @@ case "${1:-help}" in
       grep -q "ветер: в шейдерах как задано" "$log_dir/wind.log" \
         || { echo "ветер: проверка в окне не сказала «как задано» — out/log/wind.log" >&2; exit 1; }
       caught wind "ветер не дошёл до шейдеров" "$godot" --path . $small -- --check 60 --wind 90 2 --fault wind
+      # lupa_open назад из шейдера Godot отдаёт только с экраном: подсадка lupaparam — в окне
+      grep -q "lupa_open в шейдерах сверен" "$log_dir/wind.log" \
+        || { echo "лупа: в окне lupa_open не сверен — out/log/wind.log" >&2; exit 1; }
+      caught lupaparam "lupa_open не доходит до шейдера" "$godot" --path . $small -- --check 60 --wind 90 2 --fault lupaparam
     else
       windline="нет экрана — ветер не проверен"
       echo "$windline" >&2
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, level, shore, limits, roof, sink, pushup, wallbirth, nobody пойманы, нечестное зерно заменено" ;;
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, level, shore, limits, nostakes, nocut, prefix, lupatwo, lupadelay, lupastuck, lupaload, lupaparam, roof, sink, pushup, wallbirth, nobody пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate
