@@ -31,8 +31,8 @@ internal static class Sites
 
     /// <summary>
     /// Постройка в месте (середина в см, угол) — по правилам 14.5 и физике (§12, 14.9): занятые клетки — участок по пяти
-    /// точкам и, если есть обвод, середины ближе 0,3 м к нему; опора — клетки под обводом; перепад и основание — по кольцу
-    /// вокруг обвода; закрытые ходы у обвода; клетка входа у двери — мимо занятых.
+    /// точкам и, если есть обвод, середины ближе 0,3 м к нему; опора — клетки участка, перед ним — клетки под передней полосой
+    /// обвода; перепад и основание — по кольцу вокруг обвода; закрытые ходы у обвода; клетка входа у двери — мимо занятых.
     /// </summary>
     public static MapBuilding Make(Game g, int id, int settlement, Building def, int cx, int cy, int angle)
     {
@@ -48,7 +48,8 @@ internal static class Sites
         var entry = shape.Entry(cell, door, Cm(c.DoorAhead), Cm(c.DoorStep), cells, map.Size);
         return new MapBuilding
         {
-            Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Support = Outline.Touched(map, cell, boxes),
+            Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Support = shape.Touched(map, cell),
+            Front = Outline.Touched(map, cell, Outline.Front(shape, def, cell)),
             BaseCm = lo + (hi - lo) / 2, SpreadCm = hi - lo, Shut = def.Outline is null ? [] : Outline.Shut(map, cell, boxes, cells), Entry = entry,
         };
     }
@@ -87,7 +88,8 @@ internal static class Sites
 
     /// <summary>
     /// Клетки под постройкой: правило места (вид земли и перепад — <see cref="BuildGround"/>, как у честности карты) и дерево —
-    /// по всем клеткам опоры, которых след касается (физика: всё стоит на опоре); занято — по занятым клеткам; зазор.
+    /// по всем клеткам участка, которых он касается (физика: всё стоит на опоре; опора — участок, решение геймдизайнера 02.12);
+    /// перед участком, под передней полосой обвода, — суша; занято — по занятым клеткам; зазор.
     /// </summary>
     static Outcome? CheckCells(Game g, MapBuilding nb)
     {
@@ -98,6 +100,12 @@ internal static class Sites
             var land = map.LandAt(x, y);
             if (!map.BuildableLand(x, y)) return Outcome.No(LandCode(land), $"клетка ({x}, {y}): {LandRu(land)} — здесь не строят");
             if (map.HasTree(x, y)) return Outcome.No("tree", $"клетка ({x}, {y}): дерево — место сначала расчистят лесорубы (14.1)");
+        }
+        foreach (int i in nb.Front)
+        {
+            int x = i % map.Size, y = i / map.Size;
+            var land = map.LandAt(x, y);
+            if (!map.Walkable(x, y)) return Outcome.No(LandCode(land), $"клетка ({x}, {y}) перед постройкой: {LandRu(land)} — крыльцу и ступеням нужна суша");
         }
         foreach (int i in nb.Cells)
             foreach (var o in g.W.Buildings)

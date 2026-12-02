@@ -253,6 +253,25 @@ def write_png(path, a):
     return len(png)
 
 
+def write_jpg(path, rgb, quality):
+    """JPEG без прореживания цвета (4:4:4) через OpenImageIO из поставки Blender; rgb — строки сверху вниз, 0…1 как
+    есть. Возвращает размер. Общий для всех листов игры, где в цвете лежат данные: нормали (x и y — в цвете), доли
+    нитей тканей. Не save_render: Blender пишет JPEG 4:2:0, цветовые каналы — вполовину. Замер 30.11: нормали тканей
+    ошибались в среднем на 4–9°, до 75° у овчины; клетка понёвы на мипмапе 3 теряла 17 % контраста.
+    Окно ловит это в game/art/tools/check_materials.gd (заголовок JPEG: прореживание — «мимо»)."""
+    import OpenImageIO as oiio
+    a = np.ascontiguousarray(np.clip(np.round(rgb * 255.0), 0, 255).astype(np.uint8))
+    h, w = a.shape[:2]
+    spec = oiio.ImageSpec(w, h, 3, "uint8")
+    spec.attribute("Compression", "jpeg:%d" % quality)
+    spec.attribute("jpeg:subsampling", "4:4:4")
+    out = oiio.ImageOutput.create(path)
+    if out is None or not out.open(path, spec) or not out.write_image(a):
+        raise RuntimeError("JPEG не записан: %s" % oiio.geterror())
+    out.close()
+    return os.path.getsize(path)
+
+
 def flow_map(n):
     """Карта анизотропии: брёвна и доски — вдоль U, полная сила; круги торцов — без анизотропии."""
     f = np.empty((n, n, 4), np.uint8)

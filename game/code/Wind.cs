@@ -73,8 +73,15 @@ public partial class Wind : Node
     /// <summary>Сила для шейдеров 0–1: тихо 0,1 (листва всё равно дрожит), ветер 0,55, сильный 1. Прикидка вида.</summary>
     public static float StrengthOf(float force) => 0.1f + 0.45f * Math.Clamp(force, 0f, 2f);
 
-    /// <summary>Скорость воздуха, м/с: тихо 1, ветер 5,5, сильный 10 — снос дыма, бег ряби и порыва. Прикидка вида.</summary>
-    public static float SpeedOf(float force) => 1f + 4.5f * Math.Clamp(force, 0f, 2f);
+    /// <summary>
+    /// Скорость полевого ветра на 10 м, м/с: тихо 1, обычный день 3, сильный 8,5 — снос дыма, бег ряби и порыва
+    /// (решение 30.11, журнал решений: по умолчанию лёгкий ветер, сильный — редкая погода, не больше 5 %).
+    /// </summary>
+    public static float SpeedOf(float force)
+    {
+        float f = Math.Clamp(force, 0f, 2f);
+        return f <= 1f ? 1f + 2f * f : 3f + 5.5f * (f - 1f);
+    }
 
     public override void _Ready()
     {

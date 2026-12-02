@@ -7,9 +7,10 @@
 #                                       на подсадке dishonest (нечестное зерно) окно обязано взять другое зерно;
 #                                       потом окно на пару секунд: ветер доходит до шейдеров, подсадку wind ловит
 #   game/godot.sh snap ИМЯ [ключи]      снимок PNG: окно открывается, ждёт прогрева, сохраняет кадр и закрывается само
-#                                       ключи игры после имени: --view mid|izba|far|close  --at X Z  --hour 16  --seed 1  --map КЛЕТОК
+#                                       ключи игры после имени: --view mid|izba|far|close|near|eave  --at X Z  --hour 16  --seed 1  --map КЛЕТОК
 #                                       --wind ОТКУДА СИЛА (градусы от севера, 0–2; на снимке ветер стоит)
-#                                       --shadows 1|2|4  --aa РЕЖИМ  --yaw Г  --village N  --keep (малая копия в game/snapshots)
+#                                       --shadows 1|2|4  --aa РЕЖИМ  --yaw Г  --pitch Г (наклон: низкий вид сбоку)  --village N
+#                                       --view eave — у стрехи избы сбоку; --keep (малая копия в game/snapshots)
 #                                       --full сразу после имени — окно во весь экран, кадр в настоящих пикселях
 #   game/godot.sh compare A.png B.png   отличие двух снимков: среднеквадратичное и наибольшее, из 255
 #   game/godot.sh sheet ВЫХОД.png A.png B.png …   лист для владельца: середины снимков по два в ряд
@@ -94,7 +95,7 @@ guarded() {
   _dog=$!
   # Ctrl+C: фоновый Godot в sh сигнал прерывания не получает — гасим его сами и сторожа с его sleep (иначе тот позже
   # пошлёт kill по старому номеру, а номер может оказаться чужим); выход потом снимает замки.
-  trap 'kill "$_pid" 2>/dev/null; pkill -P "$_dog" 2>/dev/null; kill "$_dog" 2>/dev/null; exit 130' INT TERM
+  trap 'kill "$_pid" 2>/dev/null || true; pkill -P "$_dog" 2>/dev/null || true; kill "$_dog" 2>/dev/null || true; exit 130' INT TERM
   { wait "$_pid" || _gstatus=$?; } 2>/dev/null
   trap 'exit 130' INT TERM
   pkill -P "$_dog" 2>/dev/null || true; kill "$_dog" 2>/dev/null || true
@@ -109,7 +110,7 @@ caught() {
   _cstatus=0
   guarded 300 "$log_dir/fault-$_what.log" "$@" || _cstatus=$?
   if [ "$_cstatus" -eq 0 ] || [ "$_cstatus" -eq 143 ] || ! grep -q "$_want" "$log_dir/fault-$_what.log"; then
-    echo "подсадка $_what: проверка её не поймала (код $_cstatus, «$_want» в логе нет) — out/log/fault-$_what.log" >&2
+    echo "подсадка ${_what}: проверка её не поймала (код ${_cstatus}, «${_want}» в логе нет) — out/log/fault-${_what}.log" >&2
     exit 1
   fi
 }
@@ -143,18 +144,37 @@ case "${1:-help}" in
     _limit=300; strict selftest "$godot" --headless --path . -- --selftest
     grep -h "самопроверка" "$log_dir/selftest.log"
     mkdir -p "$log_dir"
-    grep -h "окно = ядро" "$log_dir/check.log"
+    grep -h "окно = ядро\|пороги окна" "$log_dir/check.log"
     # «Окно = ядро» на 24 картах: постройки, углы, высоты в серединах клеток, вода и суша по своим сторонам.
     _limit=600; strict sweep "$godot" --headless --path . -- --sweep 24
     grep -h "на 24 картах" "$log_dir/sweep.log"
     for fault in pan zoom; do
       caught "$fault" "самопроверка камеры, мимо" "$godot" --headless --path . -- --selftest --fault "$fault"
     done
-    # Подсадки «окно = ядро»: знак угла, Cx и Cy местами, земля выше, «откуда» за «куда», веса B-сплайна, сплайн без
-    # ограничения, нормали шва по шагу 1 м, дым против ветра — самопроверка обязана сказать «окно ≠ ядро».
-    for fault in angle transpose height from bspline unclamped seam upwind; do
-      caught "$fault" "окно ≠ ядро" "$godot" --headless --path . -- --check 5 --fault "$fault"
+    # Подсадки «окно = ядро» — каждая со своей причиной «мимо» (не просто «окно ≠ ядро»): знак угла, Cx и Cy местами,
+    # земля выше, «откуда» за «куда», веса B-сплайна, сплайн без ограничения, нормали шва по шагу 1 м, дым против ветра,
+    # постройка без площадки по середине (footing), площадка без предела подсыпки (level), площадка у берега по
+    # растушёвке, а не по суше (shore).
+    for pair in "angle|перед смотрит" "transpose|середина" "height|высоты отходят" "from|ветер откуда" \
+      "bspline|высоты отходят" "unclamped|узлов сетки вне" "seam|шов у" "upwind|дым сносит не по ветру" \
+      "footing|не на опоре" "level|сверх позволенного" "shore|сверх позволенного" "limits|пороги окна не прочитаны" \
+      "nostakes|колышки (stakes_until) не получила" "nocut|вырез лупы не знает" "prefix|объявление шейдера сверено неверно" \
+      "lupatwo|открыты две" "lupadelay|открыты две" "lupastuck|не закрывается" "lupaload|убранство загружено сразу"; do
+      caught "${pair%%|*}" "${pair#*|}" "$godot" --headless --path . -- --check 5 --fault "${pair%%|*}"
     done
+    # Дым и постройки (правило физики 1): после прогрева ни один комок не заходит ни в одну постройку и не ниже земли —
+    # 3 м/с днём (прогон check выше), штиль утром, 8,5 м/с утром под 37°; постройки под углами 37, 90, 180, 271.
+    # Подсадка roof — дым без столкновения: «дым сквозь постройки»; sink — тяжёлый дым без земли: «дым в земле».
+    _limit=300; strict roof-calm "$godot" --headless --path . -- --check 5 --hour 8 --wind 270 0
+    _limit=300; strict roof-strong "$godot" --headless --path . -- --check 5 --hour 8 --wind 37 2
+    grep -h "дым и постройки\|дым по ходу прогрева" "$log_dir/check.log" "$log_dir/roof-calm.log" "$log_dir/roof-strong.log"
+    caught roof "дым сквозь постройки" "$godot" --headless --path . -- --check 5 --hour 8 --wind 270 0 --fault roof
+    caught sink "дым в земле" "$godot" --headless --path . -- --check 5 --fault sink
+    # Охрана по ходу прогрева (проверка кода 30.11): из-под ската вверх сквозь доску (pushup), прежнее рождение в стене
+    # (wallbirth), изба s2 без тела постройки (nobody).
+    caught pushup "сквозь доску за шаг" "$godot" --headless --path . -- --check 5 --hour 8 --wind 270 0 --fault pushup
+    caught wallbirth "рождается в стене" "$godot" --headless --path . -- --check 5 --fault wallbirth
+    caught nobody "нет тела постройки" "$godot" --headless --path . -- --check 5 --fault nobody
     # Подсадка dishonest: первое зерно будто без честной карты — окно обязано сказать игроку и открыть карту по другому зерну.
     _limit=300; strict dishonest "$godot" --headless --path . -- --check 30 --fault dishonest
     if ! grep -q "игроку: По зерну 1 честной карты нет — карта по зерну 2" "$log_dir/dishonest.log" \
@@ -171,11 +191,15 @@ case "${1:-help}" in
       grep -q "ветер: в шейдерах как задано" "$log_dir/wind.log" \
         || { echo "ветер: проверка в окне не сказала «как задано» — out/log/wind.log" >&2; exit 1; }
       caught wind "ветер не дошёл до шейдеров" "$godot" --path . $small -- --check 60 --wind 90 2 --fault wind
+      # lupa_open назад из шейдера Godot отдаёт только с экраном: подсадка lupaparam — в окне
+      grep -q "lupa_open в шейдерах сверен" "$log_dir/wind.log" \
+        || { echo "лупа: в окне lupa_open не сверен — out/log/wind.log" >&2; exit 1; }
+      caught lupaparam "lupa_open не доходит до шейдера" "$godot" --path . $small -- --check 60 --wind 90 2 --fault lupaparam
     else
       windline="нет экрана — ветер не проверен"
       echo "$windline" >&2
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind пойманы, нечестное зерно заменено" ;;
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, level, shore, limits, nostakes, nocut, prefix, lupatwo, lupadelay, lupastuck, lupaload, lupaparam, roof, sink, pushup, wallbirth, nobody пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate

@@ -173,6 +173,12 @@ public sealed class GroundShape
     /// Высота на карте: суша спускается к урезу, где размытая доля воды — половина; дальше — дно.
     /// На урезе ровно уровень воды, поэтому берег совпадает с краем плоскости воды.
     /// </summary>
+    /// <summary>
+    /// Высота суши без береговой растушёвки: сплайн по клеткам, у клетки воды — высота соседней суши (NearLand), как у
+    /// ядра. По ней стоят постройки у воды: растушёвка под обводом землю не опускает (решение 30.11, ядро — core/physics).
+    /// </summary>
+    public float LandHeight(float x, float z) => Cubic(x, z, landHeight);
+
     public float MapHeight(float x, float z)
     {
         float water = WaterShare(x, z);

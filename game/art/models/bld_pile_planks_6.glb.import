@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://cwqh3fqtkfd46"
-path="res://.godot/imported/bld_pile_logs.glb-116207366c4e32b9a74d30ead1cee85d.scn"
+uid="uid://b366trl6aun5e"
+path="res://.godot/imported/bld_pile_planks_6.glb-9a0ddb6b880c7b32469a4d67a02e0c77.scn"
 
 [deps]
 
-source_file="res://art/models/bld_pile_logs.glb"
-dest_files=["res://.godot/imported/bld_pile_logs.glb-116207366c4e32b9a74d30ead1cee85d.scn"]
+source_file="res://art/models/bld_pile_planks_6.glb"
+dest_files=["res://.godot/imported/bld_pile_planks_6.glb-9a0ddb6b880c7b32469a4d67a02e0c77.scn"]
 
 [params]
 

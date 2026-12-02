@@ -8,6 +8,11 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 Отпечатки образцов сверяются с REF: правка vsrub.py, меняющая готовые постройки, видна сразу; если так и
 задумано — посмотреть кадры глазами и переписать REF. Подсадка: проём стены под стрехой, заходящий в повал,
 должен остановить сборку. Итог — строка VERDICT; «мимо» — выход с кодом 1.
+Здесь же общая проверка проходов у дверей построек door_problems() (физика, слово владельца 30.11: «проходы
+впускают тело с ношей»): просвет не меньше 1,40 м (низкая дверь курной избы — вход с поклоном), ширина не
+меньше 0,70 м, порог выше 0,25 м — крыльцо или ступени: верх площадки в 5 см от порога, каждая ступень и шаг
+с земли не выше 0,25 м, ступени на опоре. Её зовёт bld_game.py; подсадки — дверь с порогом 0,5 м без ступени,
+низкая и узкая двери, ступень 0,4 м — обязаны дать «мимо».
 """
 import hashlib
 import json
@@ -38,6 +43,54 @@ CASES = (
                                           roof_kind="dran")),   # дрань: 30.11 — пластины вдоль ската, без «шахматки»
 )
 REF = {}   # заполняется ниже строкой REF_JSON
+
+
+DOOR_MIN_CLEAR, DOOR_MIN_W = 1.40, 0.70   # м: просвет и ширина двери (тело с ношей)
+SILL_FREE, STEP_MAX, DECK_TOL = 0.25, 0.25, 0.05   # м: порог без ступеней, наибольшая ступень, площадка у порога
+
+
+def door_problems(d):
+    """Проход у двери: d = dict(name, sill_m — верх порога над землёй, clear_m — просвет, width_m — ширина в свету,
+    deck_m — верх площадки крыльца или None, steps — верхи ступеней сверху вниз, steps_ok — ступени на опоре).
+    Возвращает список «мимо» по-русски; пусто — в порядке."""
+    bad, nm = [], d.get("name", "дверь")
+    if d["clear_m"] < DOOR_MIN_CLEAR:
+        bad.append("%s: просвет %.2f м меньше %.2f" % (nm, d["clear_m"], DOOR_MIN_CLEAR))
+    if d["width_m"] < DOOR_MIN_W:
+        bad.append("%s: ширина %.2f м меньше %.2f" % (nm, d["width_m"], DOOR_MIN_W))
+    sill = d["sill_m"]
+    if sill <= SILL_FREE:
+        return bad
+    deck, steps = d.get("deck_m"), list(d.get("steps") or [])
+    if deck is None and not steps:
+        bad.append("%s: порог %.2f м над землёй — ни крыльца, ни ступеней" % (nm, sill))
+        return bad
+    top = sill
+    if deck is not None:
+        if abs(deck - sill) > DECK_TOL:
+            bad.append("%s: площадка %.2f м, порог %.2f — не в %.2f м" % (nm, deck, sill, DECK_TOL))
+        top = deck
+    for z in steps + [0.0]:
+        if top - z > STEP_MAX + 1e-6:
+            bad.append("%s: ступень %.2f м — с %.2f на %.2f" % (nm, top - z, top, z))
+        top = z
+    if not d.get("steps_ok", True):
+        bad.append("%s: ступень без опоры" % nm)
+    return bad
+
+
+def door_plants():
+    """Подсадки проверки проходов: каждая обязана дать «мимо», образцовая дверь — «в порядке»."""
+    ok = dict(name="образец", sill_m=0.47, clear_m=1.45, width_m=0.9, deck_m=0.45, steps=[0.23], steps_ok=True)
+    plants = [dict(ok, name="порог 0,5 без ступени", sill_m=0.5, deck_m=None, steps=[]),
+              dict(ok, name="низкая", clear_m=1.2), dict(ok, name="узкая", width_m=0.6),
+              dict(ok, name="ступень 0,4", deck_m=None, sill_m=0.8, steps=[0.4]),
+              dict(ok, name="площадка ниже порога", deck_m=0.3),
+              dict(ok, name="ступень на весу", steps_ok=False)]
+    bad = ["подсадка «%s» не поймана" % p["name"] for p in plants if not door_problems(p)]
+    if door_problems(ok):
+        bad.append("образцовая дверь дала «мимо»: %s" % door_problems(ok))
+    return bad
 
 
 def digest(mb):
@@ -83,6 +136,7 @@ def main():
         bad.append("подсадка: проём в повале не остановлен")
     except AssertionError:
         pass
+    bad += door_plants()                               # проходы у дверей построек: подсадки
     mb = g.MB(salt=7)                                  # подсадка: другая случайность — другой отпечаток
     vsrub.canopy(random.Random(12), mb, 4.0, 2.6)
     if digest(mb) == REF.get("canopy_shed"):
@@ -93,6 +147,6 @@ def main():
         raise SystemExit(1)
 
 
-REF.update(json.loads('{"square6": "6c5121acbaaa", "barn9x6": "e4c9ed0b6907", "long_door": "b875c214971e", "noroof": "a4e517831568", "barn_stulya_poval": "35b2d0a5e4dd", "small_stulya": "d81745a7edbb", "noroof_lift": "dde3628de8b9", "canopy_shed": "698f233bf333", "canopy_gable": "289f37400a11", "canopy_long": "2dede6da3d78", "dran_small": "fcf6bcfd7055"}'))   # 30.11.2026, первые четыре — как до стульев и навеса; дрань — после правки 30.11 (пластины вдоль ската)
+REF.update(json.loads('{"square6": "6c5121acbaaa", "barn9x6": "e4c9ed0b6907", "long_door": "b875c214971e", "noroof": "a4e517831568", "barn_stulya_poval": "35b2d0a5e4dd", "small_stulya": "d81745a7edbb", "noroof_lift": "dde3628de8b9", "canopy_shed": "698f233bf333", "canopy_gable": "289f37400a11", "canopy_long": "2dede6da3d78", "dran_small": "5d2fb5667ba2"}'))   # 30.11.2026, первые четыре — как до стульев и навеса; дрань — после правки 30.11 (пластины вдоль ската; подъём пластин 0,4–1,2 см — лежат на слегах после правила построителя)
 if __name__ == "__main__":
     main()

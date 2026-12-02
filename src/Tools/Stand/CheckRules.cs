@@ -63,6 +63,11 @@ public sealed class Levels : Entry
     /// <summary>Ступень продаёт товар позднего этапа: по правилу 15.1 гости повезут его с этапа товара (решение судьи 30.11).</summary>
     [JsonPropertyName("А5:sells")] public required Level A5Sells { get; init; }
     [JsonPropertyName("А7:openmark")] public required Level OpenMark { get; init; }
+    /// <summary>
+    /// ./stand.sh maps: карта честна не с первой попытки генератора — починка на этом зерне не справилась (решение судьи
+    /// 2026-11-30-карта-не-с-первой-попытки: номер зерна — не причина судить иначе, чем тест ядра на зёрнах 1–50).
+    /// </summary>
+    [JsonPropertyName("maps:retry")] public required Level MapsRetry { get; init; }
     [JsonPropertyName("Б3:onlystart")] public required Level OnlyStart { get; init; }
     [JsonPropertyName("Б4:season")] public required Level SeasonIdle { get; init; }
     [JsonPropertyName("Б5")] public required Level OneBuilding { get; init; }
@@ -78,6 +83,8 @@ public sealed class Levels : Entry
     [JsonPropertyName("К2:nodate")] public required Level K2NoDate { get; init; }
     [JsonPropertyName("К2:due")] public required Level K2Due { get; init; }
     [JsonPropertyName("К3")] public required Level K3Obsolete { get; init; }
+    /// <summary>К5: анахронизм из списка anachronisms словаря в живом документе (решение судьи 30.11, «словарь — вопросы», 6).</summary>
+    [JsonPropertyName("К5")] public required Level K5Anachronism { get; init; }
     [JsonPropertyName("К4:stale")] public required Level K4Stale { get; init; }
     [JsonPropertyName("К4:marker")] public required Level K4Marker { get; init; }
     [JsonPropertyName("Т14")] public required Level T14BuildHours { get; init; }
@@ -87,6 +94,34 @@ public sealed class Levels : Entry
         typeof(Levels).GetProperties()
             .Where(p => p.PropertyType == typeof(Level))
             .Select(p => (((JsonPropertyNameAttribute)Attribute.GetCustomAttribute(p, typeof(JsonPropertyNameAttribute))!).Name, (Level)p.GetValue(this)!));
+}
+
+/// <summary>
+/// Пороги самопроверки окна, метры (решение судьи 30.11 «пороги высот окна»; заявки клиента 30.11 «пороги окна в checks»
+/// и «допуски дыма и опоры окна»). Судит по ним окно: оно берёт stand/checks.json ресурсом при сборке и читает ключи строго.
+/// Стенд их не судит, а держит под отпечатками и читает строго: нет раздела, ключа или числа — стенд красный.
+/// Имена ключей — уговор с окном (тест держит список), единица — «м»: окно читает метры.
+/// </summary>
+public sealed class WindowChecks
+{
+    /// <summary>Высота земли окна против ядра в серединах клеток вдали от воды, p95 (game/code/SceneCheck.cs).</summary>
+    public required P P95M { get; init; }
+    /// <summary>То же, наибольшее.</summary>
+    public required P MaxM { get; init; }
+    /// <summary>То же у воды — вода ближе двух клеток, наибольшее.</summary>
+    public required P NearWaterMaxM { get; init; }
+    /// <summary>Шар комка дыма глубже этого в треугольниках постройки или в земле — «сквозь» (game/code/Smoke.cs).</summary>
+    public required P SmokeInsideM { get; init; }
+    /// <summary>Земля под контуром основания выше основания — не больше этого.</summary>
+    public required P PadM { get; init; }
+    /// <summary>Земля под контуром ниже низа основания больше этого — зазор: постройка не на опоре.</summary>
+    public required P GapSlackM { get; init; }
+
+    /// <summary>Пороги с ключом из файла — все числа раздела, и новые тоже.</summary>
+    public IEnumerable<(string Key, P P)> All() =>
+        typeof(WindowChecks).GetProperties()
+            .Where(p => p.PropertyType == typeof(P))
+            .Select(p => (EntryIndex.JsonName(p.Name), (P)p.GetValue(this)!));
 }
 
 /// <summary>stand/checks.json целиком.</summary>
@@ -110,8 +145,10 @@ public sealed class ChecksFile : Section
     public required BandParam PriceAnchor { get; init; }
     /// <summary>Д10: сколько цен часа приносит гостям час труда, вложенный в товар.</summary>
     public required BandParam PricePerHour { get; init; }
+    /// <summary>Пороги самопроверки окна: судит по ним окно, стенд держит их под отпечатками.</summary>
+    public required WindowChecks Window { get; init; }
 
-    /// <summary>Чего строгий загрузчик не ловит: этапы из списка, полосы по порядку.</summary>
+    /// <summary>Чего строгий загрузчик не ловит: этапы из списка, полосы по порядку, метры окна.</summary>
     public IEnumerable<string> Problems()
     {
         foreach (var (name, s) in new[] { ("stage_gate.current", StageGate.Current), ("stage_gate.gate", StageGate.Gate) })
@@ -129,6 +166,12 @@ public sealed class ChecksFile : Section
         {
             if (e is P { V: null }) yield return $"{e.Path}: нет числа «v» — порог без числа выключил бы проверку";
             if (e is PR { Lo: null } or PR { Hi: null }) yield return $"{e.Path}: нужны оба края, «lo» и «hi» — без края проверка выключилась бы";
+        }
+        // Окно читает «v» в метрах: «2» с единицей «см» оно поняло бы как 2 м — допуск в сто раз шире, и молча.
+        foreach (var (key, p) in Window.All())
+        {
+            if (p.Unit != "м") yield return $"window.{key}: единица «{p.Unit}», а окно читает метры — нужна «м»";
+            if (p.V is { } v && v < Fx.Zero) yield return $"window.{key}: {v} — допуск окна не бывает меньше нуля";
         }
     }
 }

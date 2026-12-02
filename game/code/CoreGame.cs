@@ -32,6 +32,21 @@ public static class CoreGame
         throw new InvalidOperationException("таблицы balance/*.json из сборки игры не загрузились: " + string.Join("; ", lines));
     }
 
+    /// <summary>
+    /// Насколько окно подсыпает или срезает землю под постройкой, м: construction.level_max из buildings.json (геймдизайнер);
+    /// пока числа в таблице нет — 0,5 м (слово ведущего 30.11: «срезать и подсыпать не больше 0,5 м»).
+    /// </summary>
+    public static float LevelMax()
+    {
+        if (levelMax is { } known)
+            return known;
+        var node = System.Text.Json.Nodes.JsonNode.Parse(Read("buildings"))?["construction"]?["level_max"]?["v"];
+        levelMax = node is null ? 0.5f : (float)node.GetValue<double>();
+        return levelMax.Value;
+    }
+
+    static float? levelMax;
+
     static string Read(string name)
     {
         using var stream = typeof(CoreGame).Assembly.GetManifestResourceStream($"balance/{name}.json")

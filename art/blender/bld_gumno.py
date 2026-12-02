@@ -20,7 +20,8 @@ import vsrub
 import bld_woodcutters as wc
 
 NAME = "гумно"
-LOT = (6.0, 6.0)
+LOT = (9.0, 6.0)      # 3×2 клетки (механика 12, «Размеры по физике», 30.11): ток для четырёх цепов рядом с клетью
+CHOSEN = 1            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 
 STRAW, RYE = vprops.STRAW, vprops.RYE
 EAR = g.mixs(RYE, wc.DARK, 0.12)                          # колос
@@ -64,7 +65,8 @@ def klad(wood, info, rng, c, R=0.95, H=2.8):
     cols[-1] = cols[-2] = cols[-3] = g.mixs(THATCH, wc.DARK, 0.25)
     wc.wlathe(wood, info, rng, (c[0], c[1], -0.03), (0, 0, 1), [(r * R, h * H / 2.8) for r, h in prof], cols, segs=16,
               bump=0.05)
-    wc.blog(wood, info, rng, (c[0], c[1], H - 0.6), (c[0] + 0.03, c[1] - 0.02, H + 0.45), 0.04, side=wc.GREY, segs=6)
+    wc.blog(wood, info, rng, (c[0], c[1], -0.3), (c[0] + 0.03, c[1] - 0.02, H + 0.45), 0.04, side=wc.GREY,
+            segs=6)                                            # стожар: кол вкопан, кладь сложена вокруг него
 
 
 def tok(props, rng, c, R):
@@ -75,6 +77,7 @@ def tok(props, rng, c, R):
 
 def ograda(wood, info, rng, c, R, angles, h=1.05):
     """Жердевая изгородь по кругу тока: колья и две жерди между ними; к камере — проход."""
+    wc.role(info, "fence")
     pts = []
     for a in angles:
         x, y = c[0] + R * math.cos(math.radians(a)), c[1] + R * math.sin(math.radians(a))
@@ -89,14 +92,16 @@ def ograda(wood, info, rng, c, R, angles, h=1.05):
                     0.035, side=g.mixs(wc.GREY, wc.LIGHT, rng.uniform(0.0, 0.3)), segs=6, sag=0.02)
 
 
-def yama(wood, props, info, rng, c):
-    """Зерновая яма: низкая насыпь, крышка из плах на двух поперечинах."""
-    wc.patch(props, rng, c[0], c[1], 0.75, 0.72, g.mixs(TOK_RIM, wc.DARK, 0.2), z0=-0.01, h=0.05, segs=16, bump=0.06)
+def yama(wood, props, info, rng, c, mound=(0.75, 0.72)):
+    """Зерновая яма: низкая насыпь (mound — полуоси, м), крышка из плах на двух поперечинах."""
+    wc.role(info, "yama")
+    wc.patch(props, rng, c[0], c[1], mound[0], mound[1], g.mixs(TOK_RIM, wc.DARK, 0.2), z0=-0.01, h=0.05, segs=16,
+             bump=0.06)
     for i in range(4):
-        wc.bboard(wood, info, (c[0], c[1] - 0.45 + 0.3 * i, 0.065), (1, 0, 0), (0, 1, 0), (0, 0, 1), 0.55, 0.14, 0.03,
+        wc.bboard(wood, info, (c[0], c[1] - 0.45 + 0.3 * i, 0.055), (1, 0, 0), (0, 1, 0), (0, 0, 1), 0.55, 0.14, 0.03,
                   g.mixs(wc.GREY, wc.DARK, rng.uniform(0.0, 0.3)))
     for x in (-0.35, 0.35):
-        wc.bboard(wood, info, (c[0] + x, c[1], 0.115), (0, 1, 0), (-1, 0, 0), (0, 0, 1), 0.58, 0.05, 0.02,
+        wc.bboard(wood, info, (c[0] + x, c[1], 0.105), (0, 1, 0), (-1, 0, 0), (0, 0, 1), 0.58, 0.05, 0.02,
                   g.mixs(wc.GREY, wc.DARK, 0.35))
 
 
@@ -149,22 +154,31 @@ def straw_roof(wood, info, rng, G, rows=5, T=0.20, piece=(0.24, 0.34), extra=0.1
 
 
 def v_otkrytoe(rng, wood, props):
-    T, R = (-0.9, -1.0), 2.0
+    # участок 9×6 (механика 12, «Размеры по физике», 30.11): ток Ø 4,8 м слева — четверо с цепами по 2,1×2,1 м (размах
+    # 1,05 м: друг друга и изгородь не задевают); справа клеть, две клади, яма и суслон. Изгородь — не ближе 5 см к
+    # концам брёвен клети и к кладям (сводка дыр физики: заходила в угол клети и в низ клади).
+    T, R, Rf = (-1.64, 0.0), 2.4, 2.75                          # изгородь в участке (строго)
     ex = wc.new_info()
+    gw = wc.goods(props, wood)                                   # снопы и клади — вещи двора
     tok(props, rng, T, R)
-    posad(wood, ex, rng, T, 1.25, 8, a0=0.2)
-    ograda(wood, ex, rng, T, 2.4, [-60, -20, 20, 60, 100, 140, 180, 220])
+    posad(gw, ex, rng, T, 1.5, 10, a0=0.2)
+    ograda(wood, ex, rng, T, Rf, [-60, -20, 20, 60, 100, 140, 180, 220])
     info = vsrub.srub(rng, wood, 2.4, 2.4, height=1.9, courses=9, pitch=36.0, eave=0.4, gable_over=0.3,
-                      roof_kind="dran", openings=[("y-", 0.0, 0.75, 1, 7)], origin=(2.1, 2.1, 0.0))
-    klad(wood, ex, rng, (-2.3, 2.3), R=0.95)
-    klad(wood, ex, rng, (-0.35, 2.6), R=0.85, H=2.5)
-    yama(wood, props, ex, rng, (2.6, -1.4))
-    suslon(wood, ex, rng, (2.95, 0.15))
+                      roof_kind="dran", openings=[("y-", 0.0, 0.75, 1, 7)], origin=(2.86, 1.37, 0.0))
+    klads = [(1.9, -1.55, 0.85, 2.8), (3.88, -1.25, 0.55, 2.3)]      # не в проходе к двери клети
+    for x, y, r_, h_ in klads:
+        klad(gw, ex, rng, (x, y), R=r_, H=h_)
+    yama(wood, props, ex, rng, (3.8, -2.36), mound=(0.62, 0.55))     # крышка ямы — в участке (строго)
+    suslon(gw, ex, rng, (1.05, -2.48))
     tot = wc.merge(wc.new_info(), info, ex)
-    tot.update(ridge_m=info["ridge_m"], wall_top_m=info["wall_top_m"])
-    tot["facts"] = ("ток Ø 4 м (в разведке 8–10), жердевая изгородь, две клади снопов до 2,8 м, яма под крышкой; клеть "
-                    "2,4×2,4 м, 9 венцов на 1,9 м, конёк %.1f м, дрань; у клети суслон" % info["ridge_m"])
-    tot["figure"] = (-0.3, -3.45, -25.0)
+    q = 1.5 / math.sqrt(2.0)
+    tot.update(ridge_m=info["ridge_m"], wall_top_m=info["wall_top_m"], geom=info["geom"], srubs=[info["geom"]],
+               flails=dict(center=T, tok_r=R, fence_r=Rf, reach=1.05,
+                           at=[(T[0] + sx * q, T[1] + sy * q) for sx in (-1, 1) for sy in (-1, 1)],
+                           klads=[(x, y, r_) for x, y, r_, _ in klads]))
+    tot["facts"] = ("ток Ø 4,8 м для четырёх цепов (в разведке 8–10), жердевая изгородь, две клади снопов до 2,8 м, яма "
+                    "под крышкой; клеть 2,4×2,4 м, 9 венцов на 1,9 м, конёк %.1f м, дрань; суслон" % info["ridge_m"])
+    tot["figure"] = (0.6, -2.9, -25.0)
     return tot
 
 

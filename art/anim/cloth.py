@@ -19,6 +19,16 @@
    волосы (цвет, стрижка), борода и усы, убор (девушке коса и венчик, замужним повойник и платок), цвета рубахи,
    вышивки, пояса, портов, понёвы, онучей, где заплаты и потёртость. Собираем по нему.
 6. Вышивка, потёртость, заплаты — цвет вершин (RGB) по месту: ворот, подол, обшлага рукавов, колени, локти.
+7. Уточнения техарта 30.11, когда готовы ткани, атлас и шейдер:
+   - ткань части — по человеку из people.json, функция person_fabric. Рубаха бывает linen и linen_white, порты — wool
+     и linen, пояс — wool и leather; кожух снаружи — кожа, опушка — овчина. PART_FABRIC — только запасной ответ;
+   - одна ткань на грань: номер не смешивается, грань берёт номер одной из вершин. На стыке частей вершины не общие;
+   - касательные пишутся в GLB (export_tangents);
+   - шары глаз убрать, когда подключён атлас: глаза нарисованы на их месте. Шар носа может остаться;
+   - у понёвы RGB вершин — тон (#FFFFFF — как есть), раскраска — параметр экземпляра poneva 0–2, латки — цветом вершин;
+   - покрывало — ткань 6, цвет из people.json blanket, развёртка в метрах;
+   - волосы и бороды — номер 0, как кожа; болезнь (sick) окно ставит только на сетку тела;
+   - у женской головы глаза не на v 0,551 — сказать техарту, он перерисует атлас.
 """
 
 FABRIC = dict(skin=0, linen=1, linen_white=2, wool=3, poneva=4, leather=5, fur=6, face=7)
@@ -30,13 +40,23 @@ PART_FABRIC = {
     "shirt": "linen", "trim": "linen", "wrap": "linen",
     "belt": "wool", "pants": "wool", "svita": "wool",
     "strap": "leather", "shoe": "leather",
-    "kozhukh": "fur", "blanket": "fur",
+    "kozhukh": "leather", "kozhukh_trim": "fur", "hat": "wool", "hat_trim": "fur", "blanket": "fur",
     "poneva": "poneva",
     # женщина (body_woman.py) и покрывало (poses.blanket_mesh), 30.11
     "face": "face",
     "trim_dark": "linen", "wear": "linen", "patch_linen": "linen", "ubrus": "linen_white",
     "poneva_worn": "poneva", "poneva_band": "wool", "ochre": "wool", "patch": "wool", "povoi": "wool", "venchik": "wool",
-    "knife": "leather", "knife_wood": "leather", "plaque": "leather", "blanket_edge": "leather",
+    "lining": "linen", "knife": "leather", "knife_wood": "leather", "plaque": "leather", "blanket_edge": "leather",
+}
+
+# часть фигуры → поле в art/people/people.json техарта (путь от записи человека); ткань берётся оттуда, если указана
+PEOPLE_PART = {
+    "shirt": ("clothes", "shirt"), "trim": ("clothes", "shirt"),        # вышивка — нитью по рубахе: ткань рубахи
+    "belt": ("clothes", "belt"), "pants": ("clothes", "pants"),
+    "wrap": ("clothes", "onuchi"), "strap": ("clothes", "onuchi", "straps"), "shoe": ("clothes", "shoes"),
+    "poneva": ("clothes", "poneva"),
+    "svita": ("seasons", "svita"), "kozhukh": ("seasons", "kozhukh"), "kozhukh_trim": ("seasons", "kozhukh", "trim"),
+    "hat": ("seasons", "hat", "crown"), "hat_trim": ("seasons", "hat", "trim"),
 }
 
 # покрывало спящего — овчина (мех, номер 6); ответ техарту 30.11. Рядно (лён с полосами) — летний вариант на потом
@@ -54,6 +74,26 @@ def alpha(fabric):
 def part_alpha(part):
     """Часть фигуры (ключ цвета) -> альфа. Неизвестная часть — ошибка: ткань не должна угадываться."""
     return alpha(PART_FABRIC[part])
+
+
+def person_fabric(person, part):
+    """Ткань части у человека — запись из списка people в people.json: поле fabric по пути PEOPLE_PART.
+    Нет поля — PART_FABRIC. Волосы, борода, кожа, нос — номер 0. Покрывало — blanket_fabric."""
+    node = person
+    for k in PEOPLE_PART.get(part, ()):
+        node = node.get(k) if isinstance(node, dict) else None
+    if part in PEOPLE_PART and isinstance(node, dict) and node.get("fabric"):
+        return node["fabric"]
+    return PART_FABRIC[part]
+
+
+def person_alpha(person, part):
+    return alpha(person_fabric(person, part))
+
+
+def blanket_fabric(people_json):
+    """Ткань покрывала спящего — people.json blanket.fabric (овчина), иначе BLANKET_FABRIC."""
+    return (people_json.get("blanket") or {}).get("fabric") or BLANKET_FABRIC
 
 
 def fabric_of_alpha(a):

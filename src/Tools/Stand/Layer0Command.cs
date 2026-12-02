@@ -12,7 +12,7 @@ namespace Votchina.Tools.Stand;
 /// сломанный файл порогов может сделать стенд только строже, но не мягче.
 /// </summary>
 public sealed record Layer0Result(List<Finding> Findings, Paper? Paper, string TablesHash, double Seconds, string GateStage, string CurrentStage,
-    string Coverage = "", string ThresholdsLine = "", IReadOnlyList<string>? RunLines = null)
+    string Coverage = "", string ThresholdsLine = "", IReadOnlyList<string>? RunLines = null, IReadOnlyList<Runs.RunFile>? RunFiles = null)
 {
     public IEnumerable<Finding> Gate(string stage) => Findings.Where(x => x.UpTo(stage));
     /// <summary>Находки, которые держат этап: этапы до ворот включительно.</summary>
@@ -169,7 +169,7 @@ public static class Layer0
         : $"таблиц {BalanceLoader.Files.Length}, чисел {d.Entries.Count}, товаров {d.Goods.Goods.Length}, ролей {d.Roles.Roles.Length}, построек {d.Buildings.Buildings.Length}" +
           (sd is null ? "" : $"; ориентиров {sd.Targets.Targets.Length}, выводов документов {sd.Claims.Claims.Length}") +
           (paper is null ? "" : $"; метрик {paper.Metrics.Count}") +
-          Info(findings, "К3", "слова в документах") + Info(findings, "К4", "таблицы в документах") + Info(findings, "З", "законы");
+          Info(findings, "К3", "слова в документах") + Info(findings, "К5", "анахронизмы") + Info(findings, "К4", "таблицы в документах") + Info(findings, "З", "законы");
 
     /// <summary>Таблицы сломаны так, что считать по ним нельзя: схема и ссылки (А1–А4), неизвестный этап, сбой проверок А и Б.</summary>
     static bool Structural(List<Finding> findings) => findings.Any(x => x.Verdict == Verdict.Miss &&
@@ -245,7 +245,8 @@ public static class Layer0Command
     {
         Report.Clear(root); // старый отчёт не должен пережить упавший прогон
         var res = Layer0.Run(root);
-        res = res with { ThresholdsLine = Thresholds.Status(root), RunLines = Runs.Lines(Path.Combine(root, "reports", "latest"), res.TablesHash) };
+        var runs = Runs.Read(Path.Combine(root, "reports", "latest")); // файлы прогонов — по разу: и строка шапки, и раздел owner.md
+        res = res with { ThresholdsLine = Thresholds.Status(root), RunLines = Runs.Lines(runs, res.TablesHash, Runs.Code()), RunFiles = runs };
         var paths = Report.Write(root, res);
         output.WriteLine(Report.Digest(res));
         if (!quiet)

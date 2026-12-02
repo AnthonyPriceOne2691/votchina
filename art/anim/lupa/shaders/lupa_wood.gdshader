@@ -35,7 +35,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (v_stake > 0.5 || lupa_cut(lupa_p, FRAGCOORD.xy, lupa_open, lupa_plane, lupa_heights, PROJECTION_MATRIX[3][3] > 0.99)) {
+	if (v_stake > 0.5 || (!lupa_lamp_shadow(CAMERA_POSITION_WORLD, PROJECTION_MATRIX) && lupa_cut(lupa_p, FRAGCOORD.xy, lupa_open, lupa_plane, lupa_heights, PROJECTION_MATRIX[3][3] > 0.99))) {
 		discard;
 	}
 	vec4 flow = texture(flow_tex, UV);

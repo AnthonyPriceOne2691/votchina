@@ -4,7 +4,7 @@ using Votchina.Core.Maps;
 namespace Votchina.Core.Sim;
 
 /// <summary>
-/// Кусок обвода на карте (физика, §12, 14.9): повёрнутый прямоугольник. Середина — в см × 2 × One (у крыльца −1,77…0 м
+/// Кусок обвода на карте (физика, §12, 14.9): повёрнутый прямоугольник. Середина — в см × 2 × One (у навеса амбара z −5,82…−0,59 м
 /// середина приходится на полсантиметра), стороны W и H — полные, в см, вдоль осей постройки u и n.
 /// </summary>
 internal readonly record struct Box(long X2, long Y2, long W, long H, int Angle)
@@ -17,9 +17,10 @@ internal readonly record struct Box(long X2, long Y2, long W, long H, int Angle)
 
 /// <summary>
 /// Обвод основания постройки (физика: всё стоит на опоре, проход впускает тело; заявка «размеры по физике», 30.11): куски из
-/// buildings.json или, без поля, участок size. Клетки опоры — которых обвод касается; кольцо — клетки, чьи середины ближе
-/// клетки к обводу (земля окна под обводом — между их высотами: Катмулл — Ром с зажимом); занятые — середина ближе 0,3 м к
-/// обводу или внутри; закрытые ходы — отрезок между серединами соседних клеток ближе 0,3 м к обводу. Всё в целых.
+/// buildings.json или, без поля, участок size. Опора — участок (<see cref="Footprint.Touched"/>), а перед ним — клетки под
+/// передней полосой обвода (<see cref="Front"/>); кольцо — клетки, чьи середины ближе клетки к обводу (земля окна под
+/// обводом — между их высотами: Катмулл — Ром с зажимом); занятые — середина ближе 0,3 м к обводу или внутри; закрытые
+/// ходы — отрезок между серединами соседних клеток ближе 0,3 м к обводу. Всё в целых.
 /// </summary>
 internal static class Outline
 {
@@ -29,23 +30,43 @@ internal static class Outline
     /// <summary>Куски обвода постройки на карте; без поля outline — один кусок, участок size.</summary>
     public static Box[] Boxes(Footprint f, Building def, int cell)
     {
-        long cx = 2L * f.Cx * Trig.One, cy = 2L * f.Cy * Trig.One;
-        if (def.Outline is not { } parts) return [new Box(cx, cy, (long)f.W * cell, (long)f.H * cell, f.Angle)];
-        var probe = new Box(0, 0, 0, 0, f.Angle);
+        if (def.Outline is not { } parts) return [new Box(2L * f.Cx * Trig.One, 2L * f.Cy * Trig.One, (long)f.W * cell, (long)f.H * cell, f.Angle)];
         var boxes = new Box[parts.Length];
         for (int k = 0; k < parts.Length; k++)
-        {
-            long x0 = Cm(parts[k].X[0]), x1 = Cm(parts[k].X[1]), z0 = Cm(parts[k].Z[0]), z1 = Cm(parts[k].Z[1]);
-            long mx = x0 + x1, mz = z0 + z1; // середина куска, удвоенные см
-            boxes[k] = new Box(cx + mx * probe.Ux + mz * probe.Nx, cy + mx * probe.Uy + mz * probe.Ny, x1 - x0, z1 - z0, f.Angle);
-        }
+            boxes[k] = Piece(f, Cm(parts[k].X[0]), Cm(parts[k].X[1]), Cm(parts[k].Z[0]), Cm(parts[k].Z[1]));
         return boxes;
+    }
+
+    /// <summary>
+    /// Передняя полоса обвода (физика: всё стоит на опоре; решение геймдизайнера 02.12): куски обвода перед участком и в его
+    /// ширину — там на землю встают крыльцо, ступени, изгородь, грядка, и под ними нужна суша. Концы брёвен и свесы сбоку,
+    /// сзади и на передних углах, за шириной участка, опоры не требуют. Без поля outline — пусто: обвод и есть участок.
+    /// </summary>
+    public static Box[] Front(Footprint f, Building def, int cell)
+    {
+        if (def.Outline is not { } parts) return [];
+        long hw = (long)f.W * cell / 2, hh = (long)f.H * cell / 2;
+        var list = new List<Box>();
+        foreach (var p in parts)
+        {
+            long x0 = Math.Max(Cm(p.X[0]), -hw), x1 = Math.Min(Cm(p.X[1]), hw), z0 = Math.Max(Cm(p.Z[0]), hh), z1 = Cm(p.Z[1]);
+            if (x0 < x1 && z0 < z1) list.Add(Piece(f, x0, x1, z0, z1));
+        }
+        return [.. list];
+    }
+
+    /// <summary>Кусок x0…x1, z0…z1 (см от середины участка, в осях постройки) на карте.</summary>
+    static Box Piece(Footprint f, long x0, long x1, long z0, long z1)
+    {
+        var probe = new Box(0, 0, 0, 0, f.Angle);
+        long mx = x0 + x1, mz = z0 + z1; // середина куска, удвоенные см
+        return new Box(2L * f.Cx * Trig.One + mx * probe.Ux + mz * probe.Nx, 2L * f.Cy * Trig.One + mx * probe.Uy + mz * probe.Ny, x1 - x0, z1 - z0, f.Angle);
     }
 
     static long Cm(Fx metres) => (metres * 100L).Whole32;
 
-    /// <summary>Клетки опоры: квадрат клетки и обвод перекрываются площадью (касание по границе — не в счёт).</summary>
-    public static int[] Touched(MapData map, int cell, Box[] boxes) => Near(map, cell, boxes, cell, closed: false);
+    /// <summary>Клетки под кусками: квадрат клетки и кусок перекрываются площадью (касание по границе — не в счёт); кусков нет — пусто.</summary>
+    public static int[] Touched(MapData map, int cell, Box[] boxes) => boxes.Length == 0 ? [] : Near(map, cell, boxes, cell, closed: false);
 
     /// <summary>Кольцо: середина клетки ближе клетки (по осям карты, включительно) к обводу — по нему перепад и основание.</summary>
     public static int[] Ring(MapData map, int cell, Box[] boxes) => Near(map, cell, boxes, 2L * cell, closed: true);

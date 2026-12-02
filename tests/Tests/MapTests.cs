@@ -12,7 +12,7 @@ public static class MapTests
 {
     public static BalanceData Data { get; } = BalanceLoader.LoadDir(Repo.Balance).Data!;
     public const string North = "north";
-    /// <summary>Площадка старта: амбар 3×2 и две избы 2×2 (заявка к генератору, 29.11).</summary>
+    /// <summary>Площадка старта: амбар 3×4 и две избы 2×2 (заявка к генератору, 29.11; амбар 3×4 — с 02.12).</summary>
     const int Pad = 5;
 
     public static int[] Sizes(BalanceData b) =>

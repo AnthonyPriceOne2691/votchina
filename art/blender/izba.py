@@ -51,9 +51,11 @@ import sys
 import time
 
 sys.dont_write_bytecode = True       # не писать __pycache__ в art/blender
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import vgeo as g  # noqa: E402
 import vpiles  # noqa: E402
+import vbase  # noqa: E402
 import vroof  # noqa: E402
 import woodtex as wt  # noqa: E402
 import bpy  # noqa: E402
@@ -64,7 +66,7 @@ MIDS_PROFILE = ((0.0, 0.84), (0.07, 1.0))
 TITLES = {"mark": "разметка: колышки по углам", "slegi": "слеги: прогоны под тёсом", "base": "основание: окладной венец", "gable": "фронтон",
           "roof_left": "тёс, левый скат", "roof_right": "тёс, правый скат", "ridge": "конёк: охлупень",
           "door": "дверь", "window": "волоковое окошко", "porch": "крыльцо", "barge": "причелины",
-          "smoke": "дымник"}
+          "smoke": "дымник", "stones": "цоколь: камни под углы и середины стен"}
 # кадры ленты стройки: подпись и до какой стадии видно
 
 class Stage:
@@ -110,6 +112,7 @@ def build_izba(A, seed, mat, name):
     keys = ["mark", "base"] + ["course%d" % c for c in range(1, n)]
     keys += ["gable"] + (["slegi"] if A.slegi > 0 else []) + ["roof_left", "roof_right", "ridge", "door", "window"]
     keys += [k for k in ("porch", "barge", "smoke") if getattr(A, k) == "on"]
+    keys += ["stones"]                    # в конце списка: соли сеток остальных стадий прежние, вид не меняется
     S = {k: Stage(k, TITLES.get(k, "венец %s" % k[6:]), solo=(k == "mark"), salt=seed * 1009 + i)
          for i, k in enumerate(keys)}
 
@@ -239,6 +242,16 @@ def build_izba(A, seed, mat, name):
                 if not jit and A.gable_cut == "slope":
                     slope_cut(S[key].mb, n0)
             j += 1
+
+    # ---- цоколь на камнях (физика, слово владельца 30.11: «всё стоит на опоре, на склоне тоже»; сводка дыр физики):
+    # камни под окладным венцом — под углами и посередине стен; верх — под нижним бревном, низ — на 0,45 м ниже
+    # земли: запас на остаток перепада, когда окно выровняет площадку на склоне. На ровном их почти не видно.
+    rng_st = random.Random(seed * 7919 + 4243)            # свой поток: остальная изба не меняется
+    wall_v = [v for k in keys if k == "base" or k.startswith("course") for v in S[k].mb.V]
+    for x, y, zb, _ in vbase.plinth_specs([vroof.Box(-(a + r), a + r, -(a + r), a + r, 0.0, 0.0)], r, z0 - r):
+        near = [v.z for v in wall_v if abs(v.x - x) < 0.25 and abs(v.y - y) < 0.25]
+        newp("stones", "камень")
+        vbase.stone(S["stones"].mb, (x, y, zb, min(near) if near else z0 - r), rng_st, getattr(A, "sheet_col", None))
 
     # ---- дверь: три плахи в проёме, порог — нерезаный венец под ней
     z_lo = z0 + 0.5 * s + r - 0.01
@@ -435,7 +448,7 @@ def build_izba(A, seed, mat, name):
             q[2] += v.x
             q[3] += v.y
             q[4] += 1
-    gorder = ["mark", "base"] + ["course%d" % c for c in range(1, n)] + ["gable", "slegi", "roof", "ridge",
+    gorder = ["mark", "stones", "base"] + ["course%d" % c for c in range(1, n)] + ["gable", "slegi", "roof", "ridge",
                                                                          "door", "window", "porch", "barge", "smoke"]
     corner = math.atan2(-1.0, -1.0)
 
@@ -483,7 +496,8 @@ def build_izba(A, seed, mat, name):
     part = lambda ks: sum(S[k].mb.tris() for k in ks if k in keys)
     walls_k = ["base"] + ["course%d" % c for c in range(1, n)] + ["gable"]
     by_part = dict(walls=part(walls_k), roof=part(["roof_left", "roof_right", "ridge"]), fit=part(["door", "window"]),
-                   porch=part(["porch"]), barge=part(["barge"]), smoke=part(["smoke"]), mark=part(["mark"]))
+                   porch=part(["porch"]), barge=part(["barge"]), smoke=part(["smoke"]), mark=part(["mark"]),
+                   stones=part(["stones"]))
     stats = dict(
         name=name, seed=seed,
         params={k: v for k, v in vars(A).items() if k not in ("out", "previews", "preview", "seeds", "stages")},
@@ -521,7 +535,7 @@ def build_izba(A, seed, mat, name):
                           z_m=[round(q[0], 3), round(q[1], 3)],
                           logs_share_after=round(cl / tot_lm, 4), boards_share_after=round(cb / tot_bv, 4)))
     st_list = []
-    for k in keys:
+    for k in sorted(keys, key=lambda k_: (gorder.index("roof" if k_.startswith("roof") else k_), keys.index(k_))):
         ns = sorted({x["n"] for x in plist if x["stage"] == k})
         St = S[k]
         st_list.append(dict(key=k, title=St.title, pieces=[ns[0], ns[-1]], logs=St.logs, log_m=round(St.log_m, 2),
@@ -533,19 +547,26 @@ def build_izba(A, seed, mat, name):
     # куча лежит вдоль z, вдоль боковой стены.
     dv = [v for v in S["door"].mb.V]
     dside = 1.0 if sum(v.y for v in dv) / len(dv) > 0 else -1.0          # дверь на +y или −y (Blender)
+    # С 30.11 (сводка дыр физики: концы брёвен заходили в кучу брёвен на 5 см) — по рамке самой кучи из её GLB:
+    # подкладки шире штабеля; зазор до концов брёвен — vbase.PILE_GAP.
+    # С 02.12 кучи честные (геймдизайнер 30.11): мест — по цене избы в balance/buildings.json, GLB на это число мест;
+    # рамка — по GLB своей кучи (только места, что есть у избы); вынос сруба — по своей стороне кучи.
     half = A.cells * A.cell / 2
-    ext = max(abs(v.x) for k in keys if k != "mark" for v in S[k].mb.V if v.z < 1.5)   # свес кровли выше кучи
-    inner = max(half + 0.3, ext + 0.05)
     left_x = dside                                    # смотрим на дверь снаружи: левая рука — по +x при двери на +y
-    piles = dict(
-        rule=("Две кучи: брёвна и тёс. Видно столько нош, сколько лежит (привезено минус начато), места 0 … k−1, как "
-              "куски избы (тот же шейдер, pieces_open = k); нош больше мест — куча полная. pos — середина низа кучи "
-              "в осях избы Godot, yaw_deg — поворот вокруг вертикали; с поворотом избы поворачиваются вместе."),
-        clear_from_cells_m=[round(inner - half, 3), round(inner + max(vpiles.LOGS_WIDTH, vpiles.PLANKS_WIDTH) - half, 3)],
-        logs=dict(glb="bld_pile_logs.glb", slots=8, per_slot="2 бревна по 6 м",
-                  pos=[round(left_x * (inner + vpiles.LOGS_WIDTH / 2), 3), 0.0, 0.0], yaw_deg=0.0),
-        planks=dict(glb="bld_pile_planks.glb", slots=6, per_slot="слой из 3 досок тёса",
-                    pos=[round(-left_x * (inner + vpiles.PLANKS_WIDTH / 2), 3), 0.0, 0.0], yaw_deg=0.0))
+    low_v = [v.x for k in keys if k != "mark" for v in S[k].mb.V if v.z < 1.5]   # свес кровли выше кучи
+    pdir = os.path.join(HERE, "..", "..", "game", "art", "models")
+    piles, pboxes, spans = dict(rule=vpiles.SITE_RULE), {}, []
+    for kind, slots, side in zip(("logs", "planks"), vpiles.site_cost("house"), (left_x, -left_x)):
+        if not slots:
+            continue
+        pb = vbase.pile_box(os.path.join(pdir, vpiles.site_glb(kind, slots)))
+        hw = max(-pb[0][0], pb[1][0])
+        x = max(half + 0.3 + hw, max(side * v for v in low_v) + vbase.PILE_GAP + hw)
+        piles[kind] = vpiles.site_doc(kind, slots, (side * x, 0.0, 0.0), 0.0)
+        pboxes[kind] = pb
+        spans.append((x - hw - half, x + hw - half))
+    piles["clear_from_cells_m"] = [round(min(a for a, _ in spans), 3), round(max(b for _, b in spans), 3)]
+    pb_l = pboxes["logs"]
     # Дверь — точка входа (геймдизайнер 30.11, механика 14.5): середина двери в осях избы Godot (x, вверх, z; перед —
     # +z) и сдвиг вдоль передней стены, если смотреть на дверь снаружи: плюс — вправо, минус — влево.
     dcx = sum(v.x for v in dv) / len(dv)
@@ -588,9 +609,53 @@ def build_izba(A, seed, mat, name):
     dz = max(v.z for v in dv)                              # дверь: верхняя треть проёма, снаружи стены
     c = vroof.source_point(body, (dcx, dcy, dz - 0.25), (0.0, dside))
     smoke.append(dict(center=[round(c.x, 3), round(c.z, 3), round(-c.y, 3)], kind="дверь", normal=[0.0, 0.0, -dside]))
+    # Контур основания (vbase; ядро займёт клетки, окно вытолкнет фигуры): сруб с концами брёвен, дверью, окнами и
+    # цоколем; крыльцо; кучи — по рамкам их GLB на своих местах. Куча — не ближе 3 см к срубу и крыльцу (физика:
+    # «ничто не проходит сквозь другое»), подсадка — куча брёвен, сдвинутая к срубу, обязана попасться.
+    def pile_part(kind, pos, pb):
+        return (kind, vbase.box_corners(pos[0] + pb[0][0], pos[0] + pb[1][0], -(pos[2] + pb[1][2]),
+                                        -(pos[2] + pb[0][2])))
+    fparts = [("сруб", [v for k in walls_k + [k for k in ("door", "window", "stones") if k in keys]
+                       for v in S[k].mb.V])]
+    if "porch" in keys:
+        fparts.append(("крыльцо", list(S["porch"].mb.V), True))
+    pparts = [pile_part({"logs": "куча брёвен", "planks": "куча тёса"}[k], piles[k]["pos"], pboxes[k]) for k in pboxes]
+    foot = vbase.footprint(fparts + pparts)
+    nm = len(foot["parts"]) - len(pparts)
+    gap = vbase.gap_check(foot["parts"][:nm], foot["parts"][nm:])
+    moved = list(piles["logs"]["pos"])
+    moved[0] -= left_x * (gap + 0.1)
+    fp_plant = vbase.footprint(fparts + [pile_part("подсадка", moved, pb_l)])
+    gap_plant = vbase.gap_check(fp_plant["parts"][:nm], fp_plant["parts"][nm:])
+    if gap < 0.03 or gap_plant >= 0.03:
+        raise SystemExit("мимо: %s — куча ближе 3 см к срубу или крыльцу (%.3f м), подсадка %.3f" % (name, gap, gap_plant))
+    # Кучи — в своей полосе зазора (механика 14.9, геймдизайнер 30.11): обвод со стройкой не дальше half + 1,5 м.
+    # Подсадка — куча брёвен, отодвинутая наружу на 0,1 м за край полосы.
+    lim = {"-x": half + 1.5, "+x": half + 1.5, "-z": half + 1.5, "+z": half + 3.0}   # перед дверью полоса 3 м
+
+    def pile_over(parts):
+        pts = [q for p_ in parts if p_["kind"].startswith(vbase.SITE_ONLY) for q in p_["poly"]]
+        ext_ = {"-x": -min(q[0] for q in pts), "+x": max(q[0] for q in pts),
+                "-z": -min(q[1] for q in pts), "+z": max(q[1] for q in pts)}
+        return max(ext_[k] - lim[k] for k in lim)
+    over = pile_over(foot["parts"])
+    far = list(piles["logs"]["pos"])
+    far[0] = left_x * (lim["+x"] - pb_l[0][0] + 0.1)
+    plant_over = pile_over(vbase.footprint(fparts + [pile_part("куча-подсадка", far, pb_l)])["parts"])
+    if over > 1e-6 or plant_over <= 0:
+        raise SystemExit("мимо: %s — куча за своей полосой на %.3f м, подсадка %.3f" % (name, over, plant_over))
+    av = [v for k in keys if k != "mark" for v in S[k].mb.V]     # вся постройка на любой высоте: кровля, концы брёвен
+    foot["box_any_height_m"] = {"-x": round(-min(v.x for v in av), 3), "+x": round(max(v.x for v in av), 3),
+                                "-z": round(max(v.y for v in av), 3), "+z": round(-min(v.y for v in av), 3)}
+    foot["rule"] += (" box_any_height_m — вынос всей постройки на любой высоте (свесы кровли, концы верхних брёвен): "
+                     "для зазора между соседними постройками.")
+    stats["footprint"] = dict(box_m=foot["box_m"], box_built_m=foot["box_built_m"], pile_strip_over_m=round(over, 3),
+                              plant_strip_over_m=round(plant_over, 3),
+                              box_any_height_m=foot["box_any_height_m"], pile_gap_m=round(gap, 3),
+                              plant_gap_m=round(gap_plant, 3))
     doc = dict(
         model=name, glb=name + ".glb", mesh=name + "_mesh", seed=seed, porch_roof=porch_roof, piles=piles, door=door,
-        smoke=smoke, roof=roof_doc, walls=walls_doc,
+        smoke=smoke, roof=roof_doc, walls=walls_doc, footprint=foot,
         params=dict(height=A.height, courses=n, door_courses=A.door_courses, wall_top_m=round(z_top, 3),
                     rule="height — стена до верха верхнего венца, м; wall_top_m — верх верхнего бревна от основания; "
                          "для лупы окна (вырез выше верха стен) и убранства аниматора"),
@@ -707,6 +772,7 @@ def main():
         mat = g.make_material("mat_vcol_wood")
     roots, docs, meshes, pvs = [], [], [], []
     for sd, Ai, name in jobs:
+        Ai.sheet_col = sheet["col"] if sheet is not None else None      # камни цоколя — в ровную точку листа
         root, objs, st, doc, pv = build_izba(Ai, sd, mat, name)
         meshes.append(objs[1])
         pvs.append(np.array(pv))

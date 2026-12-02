@@ -13,6 +13,10 @@
   строка 4 — лето, камера игры с 14 м, середина кадра, снятого вчетверо крупнее: точка — около 6,5 мм, как в окне
   игры (4,5–7 мм) — проверка «без мыла»: кора берёзы, кора сосны, рябина.
 Свет — vlook: «день» летом и осенью, «зима» зимой; зимой снег на деревьях кладёт vgeo.snow_material, как в диораме.
+Изнанку граней видно, как в игре (tree_wind: cull_disabled): розетки листвы, пряди и лапы — листы.
+Кроны крупно (SPECIES, с 30.11): берёза, сосна, ель с 28 и 14 м той же камерой игры, нацеленной на крону, соседи
+спрятаны — кадры art/out/trees/trees_look_sp_*.png для листов «образец — наше» (art/reference/trees/, только
+локально: образцы чужие); --no-species — без них.
 Материал — цвет вершин × лист (vgeo.make_material_tex), цвет вершин заранее делится на vbark.MEAN, как у построек;
 фильтр текстур — анизотропия 16× (визуальный стиль §5). --flat — только цвет вершин (так снят лист «до»:
 у старых деревьев не было развёртки).
@@ -49,6 +53,7 @@ ap.add_argument("--samples", type=int, default=32)
 ap.add_argument("--crop", type=int, default=4, help="во сколько раз крупнее снимать кадры строки «без мыла»")
 ap.add_argument("--flat", action="store_true", help="только цвет вершин, без листа коры")
 ap.add_argument("--no-render", action="store_true", help="только числа, без кадров")
+ap.add_argument("--no-species", action="store_true", help="без крупных кадров крон для листов «образец — наше»")
 A = ap.parse_args(g.script_args())
 RES = tuple(int(v) for v in A.res.split("x"))
 
@@ -81,6 +86,13 @@ VIEWS = [("70", "70 м, весь ряд", dict(target=at(-3.5, 0.0, 10.0), dist=
 CROPS = [("birch", "14 м, кора берёзы, точка как в игре", dict(target=at(-21.0, 0.6, 2.2), dist=14.0, yaw=YAW)),
          ("pine", "14 м, кора сосны, точка как в игре", dict(target=at(-11.5, 0.6, 2.2), dist=14.0, yaw=YAW)),
          ("rowan", "14 м, рябина, точка как в игре", dict(target=at(7.0, 0.8, 3.2), dist=14.0, yaw=YAW))]
+# Кроны крупно — для листов «образец — наше» (art/reference/trees/, в git не идут): камера игры с 28 и 14 м
+# (тот же наклон и угол зрения), только нацелена на крону, а не на землю; соседние деревья спрятаны.
+# номер дерева в ROW, сезон, расстояние, высота цели — доля роста дерева
+SPECIES = [(0, "summer", 28.0, 0.66), (0, "summer", 14.0, 0.72), (0, "winter", 28.0, 0.66), (0, "autumn", 28.0, 0.66),
+           (1, "summer", 28.0, 0.82), (1, "summer", 14.0, 0.86), (1, "winter", 28.0, 0.82),
+           (2, "summer", 28.0, 0.50), (2, "summer", 14.0, 0.62), (2, "winter", 28.0, 0.50)]
+SP_RES = (768, 432)
 
 
 def wind_stats(mb):
@@ -128,6 +140,8 @@ def main():
         mat = g.make_material_tex("mat_tree_bark", sheet["col"], sheet["nrm"], rough=0.92)
         mean = vbark.MEAN
     snow = g.snow_material(mat, mat.name + "_snow")
+    for m in (mat, snow):                           # как в игре (tree_wind: cull_disabled): листья — листы,
+        m.use_backface_culling = False              # их изнанку видно
     sets = {}
     t_build = 0.0
     for season, s_title, _, _ in SEASONS:
@@ -200,6 +214,18 @@ def main():
                 mm = 1000.0 * 2.0 * vp["dist"] * math.tan(math.radians(15.0)) / big_res[1]
                 num["frames"].append(dict(n=len(paths), season="лето", view=ctitle, mm_per_px=round(mm, 1),
                                           file=os.path.basename(path)))
+        if not A.no_species:
+            num["species_frames"] = []
+            for idx, season, dist, zf in SPECIES:
+                kind, label, s, H = ROW[idx][:4]
+                show(*[(s2, lk, gc) for s2, _, lk, gc in SEASONS if s2 == season][0])
+                for o in sets[season]:
+                    o.hide_render = o is not sets[season][idx]
+                vp = dict(target=at(s, 0.0, zf * H), dist=dist, yaw=YAW)
+                path = os.path.join(A.out, "%s_sp_%s_%s_%d.png" % (A.name, kind, season, dist))
+                g.render_png(path, res=SP_RES, engine="eevee", samples=A.samples, game=vp)
+                num["species_frames"].append(dict(kind=kind, label=label, season=season, dist=dist,
+                                                  file=os.path.basename(path)))
         sheet_png = os.path.join(A.previews, A.name + ".png")
         info = g.compose_png(paths, len(VIEWS), sheet_png, full=True)
         num["sheet"] = dict(path=sheet_png, bytes=info["bytes"], under_2mb=info["bytes"] <= 2 * 1024 * 1024,

@@ -33,7 +33,7 @@ public static class TracksTests
             if (n == "buildings")
             {
                 var bs = JsonNode.Parse(text)!;
-                TestWorld.Plain(bs); // двери посередине, обводов нет, амбар 3×2 — тесты держат тропы и встречи, а не числа физики
+                TestWorld.Plain(bs); // двери посередине, обводов нет — тесты держат тропы и встречи, а не числа физики
                 return bs.ToJsonString();
             }
             if (n == "start" && houses > 0)

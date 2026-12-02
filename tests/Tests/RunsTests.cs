@@ -24,27 +24,81 @@ public static class RunsTests
         }
     }
 
-    const string Head = "честность карт · 30.11.2026 21:00 · таблицы aaaaaaaa · 2 зерна на размер, край north\n  small 64×64: честных 2 из 2\n";
+    const string Head = "честность карт · 30.11.2026 21:00 · таблицы aaaaaaaa · код cccccccc · 2 зерна на размер, край north\n  small 64×64: честных 2 из 2\n";
 
-    [Test("проверка 30.11: строка прогона — те же таблицы, другие, прогона не было, итога нет")]
-    public static void Line_says_stale_unless_the_tables_are_the_same() => InDir(dir =>
+    static string Line(string dir, string tables = "aaaaaaaa", string code = "cccccccc") => Runs.Line(Runs.Read(dir, Runs.Maps), tables, code);
+
+    [Test("проверка 30.11: строка прогона — те же таблицы и код, другие, прогона не было, итога нет")]
+    public static void Line_says_stale_unless_the_tables_and_code_are_the_same() => InDir(dir =>
     {
-        Assert.Equal("честность карт: устарело — прогона не было (./stand.sh maps)", Runs.Line(dir, Runs.Maps, "aaaaaaaa"), "прогона не было");
+        Assert.Equal("честность карт: устарело — прогона не было (./stand.sh maps)", Line(dir), "прогона не было");
         string maps = Path.Combine(dir, Runs.Maps.File);
         File.WriteAllText(maps, Head + "итог: карт 6, нечестных 0 — в норме\n");
-        Assert.Equal("честность карт: прогон 30.11.2026 21:00, таблицы те же; итог: карт 6, нечестных 0 — в норме", Runs.Line(dir, Runs.Maps, "aaaaaaaa"), "те же таблицы");
+        Assert.Equal("честность карт: прогон 30.11.2026 21:00, таблицы и код те же; итог: карт 6, нечестных 0 — в норме", Line(dir), "те же таблицы и код");
         Assert.Equal("честность карт: устарело — прогон 30.11.2026 21:00 на других таблицах (aaaaaaaa, сейчас bbbbbbbb); тогда итог: карт 6, нечестных 0 — в норме",
-            Runs.Line(dir, Runs.Maps, "bbbbbbbb"), "таблицы другие — устарело, итог — тогдашний");
+            Line(dir, tables: "bbbbbbbb"), "таблицы другие — устарело, итог — тогдашний");
+        Assert.Equal("честность карт: устарело — прогон 30.11.2026 21:00 на другом коде (cccccccc, сейчас dddddddd); тогда итог: карт 6, нечестных 0 — в норме",
+            Line(dir, code: "dddddddd"), "код другой при тех же таблицах — тоже устарело (проверка 30.11: правка генератора или суда)");
         File.WriteAllText(maps, Head + "итог: карт 6, нечестных 1 — мимо\n");
-        Assert.Contains("таблицы те же; итог: карт 6, нечестных 1 — мимо", Runs.Line(dir, Runs.Maps, "aaaaaaaa"), "«мимо» прогона — в строке");
+        Assert.Contains("таблицы и код те же; итог: карт 6, нечестных 1 — мимо", Line(dir), "«мимо» прогона — в строке");
         File.WriteAllText(maps, Head);
-        Assert.Equal("честность карт: устарело — у прогона 30.11.2026 21:00 нет итога (./stand.sh maps)", Runs.Line(dir, Runs.Maps, "aaaaaaaa"), "итога нет");
+        Assert.Equal("честность карт: устарело — у прогона 30.11.2026 21:00 нет итога (./stand.sh maps)", Line(dir), "итога нет");
         File.WriteAllText(maps, "что-то другое\nитог: карт 6, нечестных 0 — в норме\n");
-        Assert.Contains("устарело — reports/latest/maps.txt не разобрать", Runs.Line(dir, Runs.Maps, "aaaaaaaa"), "шапка не разбирается");
+        Assert.Contains("устарело — reports/latest/maps.txt не разобрать", Line(dir), "шапка не разбирается");
         File.WriteAllText(maps, Head.Replace("честность карт", "скорость ядра", StringComparison.Ordinal) + "итог: проба\n");
-        Assert.Contains("не разобрать", Runs.Line(dir, Runs.Maps, "aaaaaaaa"), "в maps.txt — чужой прогон: не он");
+        Assert.Contains("не разобрать", Line(dir), "в maps.txt — чужой прогон: не он");
+        File.WriteAllText(maps, Head.Replace(" · код cccccccc", "", StringComparison.Ordinal) + "итог: карт 6, нечестных 0 — в норме\n");
+        Assert.Contains("не разобрать", Line(dir), "файл без отпечатка кода — прежний: устарело");
         File.WriteAllText(maps, "");
-        Assert.Contains("не разобрать", Runs.Line(dir, Runs.Maps, "aaaaaaaa"), "пустой файл");
+        Assert.Contains("не разобрать", Line(dir), "пустой файл");
+        if (OperatingSystem.IsWindows()) return;
+        File.WriteAllText(maps, Head + "итог: карт 6, нечестных 0 — в норме\n");
+        File.SetUnixFileMode(maps, UnixFileMode.None);
+        try { Assert.Contains("устарело — reports/latest/maps.txt не прочесть: ", Line(dir), "нечитаемый файл — «устарело», а не падение check (проверка 30.11: код 134)"); }
+        finally { File.SetUnixFileMode(maps, UnixFileMode.UserRead | UnixFileMode.UserWrite); }
+    });
+
+    [Test("проверка 30.11: файл прогона — подменой: кто читает прежний, дочитает прежний; хвост .tmp умершего убирается")]
+    public static void Write_replaces_the_file_whole() => InDir(dir =>
+    {
+        string maps = Path.Combine(dir, Runs.Maps.File);
+        string old = "прежний прогон\n" + new string('я', 100_000) + "\n";
+        Runs.Write(dir, Runs.Maps, old);
+        using (var reader = new StreamReader(maps))
+        {
+            Assert.Equal('п', (char)reader.Read(), "читатель начал прежний файл");
+            Runs.Write(dir, Runs.Maps, "новый прогон\n");
+            Assert.Equal(old[1..], reader.ReadToEnd(), "читатель дочитал прежний текст целиком: файл подменён, а не переписан поверх");
+        }
+        Assert.Equal("новый прогон\n", File.ReadAllText(maps), "новый — на месте");
+        string dead = Path.Combine(dir, ".maps.txt.999999.tmp"), alive = Path.Combine(dir, $".maps.txt.1.tmp");
+        File.WriteAllText(dead, "хвост");
+        File.WriteAllText(alive, "чужая запись идёт");
+        Runs.Write(dir, Runs.Maps, "ещё прогон\n");
+        Assert.False(File.Exists(dead), "хвост умершего процесса убран");
+        Assert.True(File.Exists(alive), "временный файл живого процесса не тронут");
+        Assert.Equal(1, Directory.GetFiles(dir).Count(f => f.EndsWith(".tmp", StringComparison.Ordinal)), "своего хвоста нет");
+        File.Delete(alive);
+        File.Delete(maps);
+        Directory.CreateDirectory(maps); // подмена не удастся: на месте файла — папка
+        Assert.True(Throws(() => Runs.Write(dir, Runs.Maps, "прогон\n")), "подмена не удалась — ошибка, а не тишина");
+        Assert.Equal(0, Directory.GetFiles(dir).Count(f => f.EndsWith(".tmp", StringComparison.Ordinal)), "и временного файла не осталось");
+    });
+
+    static bool Throws(Action act)
+    {
+        try { act(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+        return false;
+    }
+
+    [Test("проверка 30.11: файл прогона не прочесть — в owner.md так и сказано, а не падение")]
+    public static void Owner_report_says_when_a_run_file_cannot_be_read() => InDir(root =>
+    {
+        Report.Write(root, Layer0.Run(Repo.Root) with { RunFiles = [new Runs.RunFile(Runs.Maps, null, "нет доступа"), new Runs.RunFile(Runs.Speed, null, null)] });
+        string owner = File.ReadAllText(Path.Combine(root, "reports", "latest", "owner.md"));
+        Assert.Contains("- reports/latest/maps.txt не прочесть: нет доступа", owner, "раздел честности карт — с причиной");
+        Assert.False(owner.Contains("## Скорость ядра", StringComparison.Ordinal), "прогона speed не было — раздела нет");
     });
 
     [Test("проверка 30.11: отпечаток таблиц у слоя 0 и у команд — один и тот же")]
@@ -56,13 +110,13 @@ public static class RunsTests
     {
         string tables = Layer0.Hash(Repo.ReadBalance);
         Assert.Equal(0, MapsCommand.Run(Repo.Root, ["1"], TextWriter.Null, TextWriter.Null, dir, MapsCommandTests.Recording([])), "maps");
-        Assert.Contains("честность карт: прогон ", Runs.Line(dir, Runs.Maps, tables), "maps: шапка разобрана");
-        Assert.Contains($"таблицы те же; итог: карт {CoreArgs.Sizes(TestWorld.B).Count}, нечестных 0 — в норме (проба", Runs.Line(dir, Runs.Maps, tables), "maps: итог");
+        Assert.Contains("честность карт: прогон ", Runs.Line(Runs.Read(dir, Runs.Maps), tables, Runs.Code()), "maps: шапка разобрана");
+        Assert.Contains($"таблицы и код те же; итог: карт {CoreArgs.Sizes(TestWorld.B).Count}, нечестных 0, не с первой 0 — в норме (проба", Runs.Line(Runs.Read(dir, Runs.Maps), tables, Runs.Code()), "maps: итог");
         Assert.Equal(0, SpeedCommand.Run(Repo.Root, ["1", "1", "1"], TextWriter.Null, TextWriter.Null, dir,
             (b, cells, maps, days, _) => new SpeedCommand.Sample(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 10)), "speed");
-        string speed = Runs.Line(dir, Runs.Speed, tables);
+        string speed = Runs.Line(Runs.Read(dir, Runs.Speed), tables, Runs.Code());
         Assert.Contains("скорость ядра: прогон ", speed, "speed: шапка разобрана");
-        Assert.Contains("таблицы те же; итог: " + string.Join(", ", CoreArgs.Sizes(TestWorld.B).Select(s => $"{s.Name} 2 с")) + "; нечестных карт 0 — в норме", speed, "speed: итог");
+        Assert.Contains("таблицы и код те же; итог: " + string.Join(", ", CoreArgs.Sizes(TestWorld.B).Select(s => $"{s.Name} 2 с")) + "; 1 карта × 1 сутки, лучшее из 1 — проба, не 50 × 30 × 3; карты честные", speed, "speed: итог");
         Assert.Equal(0, Directory.GetFiles(dir, "*.tmp").Length + Directory.GetFiles(dir, ".*").Length, "временных файлов записи не осталось");
     });
 
@@ -86,7 +140,7 @@ public static class RunsTests
             Layer0Command.Run(root, quiet: true, o);
             string digest = o.ToString();
             Assert.Contains("честность карт: прогон ", digest, "строка maps — в сводке");
-            Assert.Contains("таблицы те же; итог: карт", digest, "с таблицами и итогом");
+            Assert.Contains("таблицы и код те же; итог: карт", digest, "с таблицами, кодом и итогом");
             Assert.Contains("— мимо", digest.Split('\n').First(l => l.StartsWith("честность карт", StringComparison.Ordinal)), "«мимо» прогона — в сводке");
             Assert.Contains("скорость ядра: устарело — прогона не было (./stand.sh speed)", digest, "speed не гоняли — так и сказано");
             string owner = File.ReadAllText(Path.Combine(latest, "owner.md"));

@@ -12,7 +12,10 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 Ось и начало, как у избы: перед — −Y Blender (+Z glTF), начало — середина участка 9×6 на земле; сруб сдвинут
 назад, место перед входом — двор.
 Проверки — «мимо», выход 1: рёбра не у двух граней; кусок без объёма; номера кусков не подряд; колышков не 4;
-доли материала убывают; доска раньше последнего бревна стен.
+доли материала убывают; доска раньше последнего бревна стен; бревно или доска не кровли выше низа кровли над ними
+(физика: «ничто не проходит сквозь другое»; у сеней концы брёвен выходили под свес — их стёсывает правило
+построителя vroof.trim_under_roof), подсадка — бревно, поднятое в кровлю, обязано попасться.
+В json — тело постройки для дыма и лупы (roof, walls, vroof) и params для выреза лупы, как у избы.
 """
 import argparse
 import json
@@ -21,6 +24,8 @@ import os
 import random
 import sys
 import time
+
+from mathutils import Vector
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,14 +36,20 @@ import bpy            # noqa: E402,F401
 import bld_barn       # noqa: E402
 import vcloth         # noqa: E402
 import vgeo as g      # noqa: E402
+import vbase          # noqa: E402
 import vpiles         # noqa: E402
+import vroof          # noqa: E402
 import woodtex as wt  # noqa: E402
 
-TITLES = {"mark": "разметка: колышки по углам", "base": "основание: столбы сеней и окладной венец",
+SHEET_COL = [None]                # лист фактуры: камни цоколя — в ровную точку листа
+STOCK_LOGS, STOCK_PLANK_LAYERS = 46, 25   # запас длинного: 46 брёвен и 50 нош тёса — 96 из 100 (геймдизайнер 30.11)
+TITLES = {"mark": "разметка: колышки по углам", "stones": "цоколь: камни под углы и середины стен клетей",
+          "canopy": "навес за амбаром: столбы, прогоны, лаги под штабели", "canopy_roof": "тёс навеса",
+          "base": "основание: столбы сеней и окладной венец",
           "gable": "фронтоны", "slegi": "слеги: прогоны под тёсом", "roof": "тёс по скатам",
           "ridge": "конёк: охлупень", "door": "двери клетей", "floor": "пол сеней из плах",
           "vymostka": "вымостка у входа", "porch": "крыльцо"}
-WHAT = {"log": "бревно", "board": "доска", "stake": "колышек"}
+WHAT = {"log": "бревно", "board": "доска", "stake": "колышек", "stone": "камень"}
 
 
 def build(seed):
@@ -65,6 +76,17 @@ def build(seed):
                       wobble=0.0, lump=0.0, taper=0.25, sag=0.0, col_side=light, col_end=end, col_heart=end,
                       col_ring=end, cap_rings=0, dome=0.01)
             wood.rec.append(dict(role="mark", kind="stake", v0=n0, v1=len(wood.V), L=0.56, r=0.04))
+    # цоколь на камнях под клетями (физика, слово владельца 30.11: «всё стоит на опоре, на склоне тоже»): верх камня —
+    # под нижним бревном, низ — на 0,45 м ниже земли; свой поток случайностей, остальной амбар не меняется
+    walls = [wood.V[pc["v0"]:pc["v1"]] for pc in wood.rec if pc["role"] == "wall" and pc["kind"] == "log"]
+    wall_v = [v for pts in walls for v in pts if v.z < 0.6]
+    r3 = random.Random(seed * 7919 + 4243)
+    for x, y, zb, zt in vbase.plinth_specs(vroof.boxes_from_logs(walls), G["r"], G["z0"] - G["r"]):
+        near = [v.z for v in wall_v if abs(v.x - x) < 0.25 and abs(v.y - y) < 0.25]
+        wood.cur = len(wood.rec)
+        n0 = len(wood.V)
+        vbase.stone(wood, (x, y, zb, min(near) if near else zt), r3, SHEET_COL[0])
+        wood.rec.append(dict(role="stones", kind="stone", v0=n0, v1=len(wood.V)))
     return wood, props, info
 
 
@@ -86,8 +108,8 @@ def order_pieces(wood, info):
             pc["stage"] = "base"
         else:
             pc["stage"] = role
-    gorder = (["mark", "base"] + ["course%d" % c for c in range(1, n)] +
-              ["gable", "slegi", "roof", "ridge", "door", "floor", "vymostka", "porch"])
+    gorder = (["mark", "stones", "base"] + ["course%d" % c for c in range(1, n)] +
+              ["gable", "slegi", "roof", "ridge", "door", "floor", "vymostka", "porch", "canopy", "canopy_roof"])
     unknown = sorted({pc["stage"] for pc in rec if pc["stage"] not in gorder})
     assert not unknown, "кусок без стадии: %s" % unknown
     cy0 = G["oy"]
@@ -127,11 +149,28 @@ def main():
     os.makedirs(A.out, exist_ok=True)
     g.fresh_scene()
     sheet = wt.build_sheet(os.path.join(A.out, "tex"), 1024, wt.LEVELS["medium"])   # тот же лист, что у избы
+    SHEET_COL[0] = sheet["col"]
     mat = g.make_material_tex("mat_wood_grain", sheet["col"], sheet["nrm"])
     name = "bld_barn_s%d" % A.seed
     wood, props, info = build(A.seed)
     seq, gorder = order_pieces(wood, info)
     bad = []
+    # Правило построителя (физика, слово владельца 30.11): бревно и доска не кровли ниже низа кровли над ними на
+    # 1,5 см. Грани кровли — по доскам самой сетки (vroof); у сеней торцы брёвен клетей стёсываются по скату.
+    by = {}
+    for v, pn in zip(wood.V, wood.P):
+        by.setdefault(pn, []).append(v)
+    faces = vroof.faces_from_pieces([dict(pts=pts, what=WHAT[seq[pn]["kind"]]) for pn, pts in by.items()])
+    skip = {pc["n"] for pc in seq if pc["stage"] in vroof.ROOF_STAGES}
+    trim_n, trim_deep = vroof.trim_under_roof(wood.V, wood.P, skip, faces)
+    left = vroof.through_roof(wood.V, wood.P, skip, faces)
+    if left:
+        bad.append("сквозь кровлю куски %s" % sorted(left)[:8])
+    top_log = max((pc for pc in seq if pc["kind"] == "log" and pc["stage"].startswith("course")),
+                  key=lambda pc: pc["z"][1])
+    raised = [Vector((v.x, v.y, v.z + 0.4)) for v, pn in zip(wood.V, wood.P) if pn == top_log["n"]]
+    if not vroof.through_roof(raised, [top_log["n"]] * len(raised), skip, faces):
+        bad.append("подсадка «сквозь кровлю» не поймана")
     errs = [g.manifold_errors(wood), g.manifold_errors(props)]
     if any(errs):
         bad.append("рёбра не у двух граней: %s" % errs)
@@ -144,7 +183,8 @@ def main():
     if len(stake_ids) != 4:
         bad.append("колышков %d, а не 4" % len(stake_ids))
     first_board = next(i for i, pc in enumerate(seq) if pc["kind"] == "board")
-    last_wall_log = max(i for i, pc in enumerate(seq) if pc["kind"] == "log" and pc["stage"] not in ("ridge", "porch"))
+    last_wall_log = max(i for i, pc in enumerate(seq) if pc["kind"] == "log"
+                        and pc["stage"] not in ("ridge", "porch", "canopy"))
     if first_board < last_wall_log:
         bad.append("доска %d раньше последнего бревна стен %d" % (first_board, last_wall_log))
     # доли материала — как у избы (механика 14.3, соглашение с геймдизайнером 29.11): до первого куска тёса — доля
@@ -212,22 +252,137 @@ def main():
     G = info["geom"]
     oy, hy = G["oy"], G["ay"] + G["r"]
     L = info["length_m"]
-    # кучи материала (механика 14.4): у торцов, брёвна слева от входа, тёс справа, если стоять лицом ко входу
-    half = bld_barn.LOT[0] / 2
-    ext = max(abs(v.x) for v, p in zip(wood.V, wood.P) if v.z < 1.5 and seq[p]["stage"] != "mark")
-    inner = max(half + 0.3, ext + 0.05)
-    piles = dict(
-        rule=("Как у избы: две кучи, видно столько нош, сколько лежит (привезено минус начато), места 0 … k−1; pos — "
-              "середина низа кучи в осях амбара Godot, yaw_deg — поворот вокруг вертикали; куча лежит вдоль z, у торца."),
-        clear_from_cells_m=[round(inner - half, 3), round(inner + max(vpiles.LOGS_WIDTH, vpiles.PLANKS_WIDTH) - half, 3)],
-        logs=dict(glb="bld_pile_logs.glb", slots=8, per_slot="2 бревна по 6 м",
-                  pos=[round(-(inner + vpiles.LOGS_WIDTH / 2), 3), 0.0, round(-oy, 3)], yaw_deg=0.0),
-        planks=dict(glb="bld_pile_planks.glb", slots=6, per_slot="слой из 3 досок тёса",
-                    pos=[round(inner + vpiles.PLANKS_WIDTH / 2, 3), 0.0, round(-oy, 3)], yaw_deg=0.0))
+    # Кучи стройки (механика 14.4) — под будущим навесом, на местах штабелей (участок 9×12, решение геймдизайнера
+    # 30.11): у торцов места нет — двойня с выпусками 9,4 м на участке 9 м. Навес ставят последним, к тому времени
+    # кучи почти выбраны. Рамка кучи — по её GLB (подкладки шире штабеля); yaw 90 — куча лежит вдоль x.
+    sh = info["shed"]
+    (ya0, ya1), (yb0, yb1) = sh["stacks_y"]
+    # С 02.12 кучи честные (геймдизайнер 30.11): мест — по цене амбара (balance/buildings.json), GLB на это число мест.
+    pdir = os.path.join(HERE, "..", "..", "game", "art", "models")
+    cost = dict(zip(("logs", "planks"), vpiles.site_cost("barn")))
+    pboxes = {k: vbase.pile_box(os.path.join(pdir, vpiles.site_glb(k, n_))) for k, n_ in cost.items() if n_}
+    stack_z = dict(logs=-(ya0 + ya1) / 2, planks=-(yb0 + yb1) / 2)
+    piles = dict(rule=vpiles.SITE_RULE + " У амбара кучи — под будущим навесом, на местах штабелей запаса.",
+                 **{k: vpiles.site_doc(k, cost[k], (0.0, 0.0, stack_z[k]), 90.0) for k in pboxes})
+    pb_l = pboxes["logs"]
     door = dict(center=[0.0, 0.0, round(hy - oy, 3)], offset_m=0.0, width_m=info["seni_clear_m"],
                 rule="вход — проём сеней посередине передней стены, на земле; оси Godot, перед — +z")
+    wall_logs = [pts for pn, pts in by.items() if seq[pn]["kind"] == "log"
+                 and (seq[pn]["stage"] in ("base", "gable") or seq[pn]["stage"].startswith("course"))]
+    body = vroof.Body(faces, vroof.boxes_from_logs(wall_logs))
+    roof_doc, walls_doc = vroof.to_json(body, max(v.z for v in wood.V))
+    params = dict(height=info["wall_top_m"], courses=G["n"], door_courses=round(info["seni_open_h_m"] / G["s"]),
+                  wall_top_m=info["wall_top_m"],
+                  rule="как у избы: height — стена до верха верхнего венца, м; для лупы окна (вырез выше верха стен)")
+    # Запас амбара (геймдизайнер 30.11: длинных — не больше 100 нош): штабели под навесом по местам, как кучи стройки
+    # — тот же шейдер, pieces_open = сколько мест занято. До плеча (1,6 м): брёвна «в замок» по 7 и 6 — 46 брёвен,
+    # тёс плотно, по 6 досок в слое — 25 слоёв, 50 нош. Видны у готового амбара. Рамки — по самим GLB.
+    t3 = time.perf_counter()
+    rs = random.Random(A.seed * 7919 + 77)
+    stock_l, info_sl = vpiles.pile_logs(rs, A.seed, slots=STOCK_LOGS, per_slot=1, per_row=7, nest=True,
+                                        skid_over=0.02, radius=(0.105, 0.12))
+    stock_p, info_sp = vpiles.pile_planks(rs, A.seed, slots=STOCK_PLANK_LAYERS, per_layer=6, bat_every=5,
+                                          skid_over=0.02)
+    stock_glbs, stock_box = {}, {}
+    for key, nm, mbs in (("logs", name + "_stock_logs", stock_l), ("planks", name + "_stock_planks", stock_p)):
+        if any(g.manifold_errors(m_) for m_ in mbs) or min(g.signed_volume(m_) for m_ in mbs) <= 0:
+            bad.append("%s: рёбра не у двух граней или место без объёма" % nm)
+        for s_ in range(len(mbs)):                                       # затенение по местам, как piles.py
+            ao_ = g.bake_ao(mbs[:s_ + 1], samples=16, max_dist=0.8, ground=True)[s_]
+            g.apply_ao(mbs[s_], ao_, floor=0.42, grad=0.10, zref=1.5)
+            mbs[s_].C = [tuple(x / wt.MEAN for x in c) for c in mbs[s_].C]
+        mb_ = g.merge_mb(mbs)
+        r_ = g.make_root(nm)
+        o_ = g.make_object(nm + "_mesh", mb_, mat, r_, uv=True, piece_uv=True)
+        p_ = os.path.join(A.out, nm + ".glb")
+        g.export_glb(p_, [r_, o_], tex=True)
+        g.glb_textures(p_, uris)
+        stock_glbs[nm] = g.glb_info(p_)
+        stock_box[key] = vbase.pile_box(p_)
+        for o in (o_, r_):
+            o.hide_render = True
+    stock_s = round(time.perf_counter() - t3, 2)
+
+    # ---- Контур основания, запас и физика (слово владельца 30.11; сводка дыр физики; заявка геймдизайнера «размеры
+    # по физике»): сруб с концами брёвен и цоколем, ходовые части (пол сеней, вымостка, проход под навесом), столбы
+    # навеса, штабели запаса и кучи стройки по рамкам их GLB, предметы двора.
+    def by_stage(*keys):
+        return [v for pn, pts in by.items() if seq[pn]["stage"] in keys or any(seq[pn]["stage"].startswith(k + "#")
+                                                                                 for k in keys) for v in pts]
+
+    def pile_part(kind, pos, pb, yaw):
+        (lx, _, lz), (hx, _, hz) = pb[0], pb[1]
+        xs, zs = ((lz, hz), (-hx, -lx)) if abs(yaw - 90.0) < 1e-6 else ((lx, hx), (lz, hz))
+        return (kind, vbase.box_corners(pos[0] + xs[0], pos[0] + xs[1], -(pos[2] + zs[1]), -(pos[2] + zs[0])))
+    wall_keys = ["base", "gable", "door", "stones"] + ["course%d" % c for c in range(1, G["n"])]
+    fparts = [("сруб", by_stage(*wall_keys)), ("пол сеней и вымостка", by_stage("floor", "vymostka"), True)]
+    posts = [pts for pn, pts in by.items() if seq[pn]["stage"] == "canopy"
+             and max(v.z for v in pts) - min(v.z for v in pts) > 1.0]
+    fparts += [("столб навеса", pts) for pts in posts]
+    fparts.append(("проход под навесом", vbase.box_corners(-bld_barn.SHED["W"] / 2, bld_barn.SHED["W"] / 2, ya1, yb0),
+                   True))
+    pv = props.V + props.cloth.V + props.wood.V
+    fparts += [("кули", [v for v in pv if v.x < 0]), ("кадь", [v for v in pv if v.x > 0])]
+    sparts = [pile_part("штабель брёвен", [0.0, 0.0, -(ya0 + ya1) / 2], stock_box["logs"], 90.0),
+              pile_part("штабель тёса", [0.0, 0.0, -(yb0 + yb1) / 2], stock_box["planks"], 90.0)]
+    pparts = [pile_part({"logs": "куча брёвен", "planks": "куча тёса"}[k], piles[k]["pos"], pboxes[k], 90.0)
+              for k in pboxes]
+    foot = vbase.footprint(fparts + sparts + pparts)
+    nb_ = len(foot["parts"]) - len(sparts) - len(pparts)
+    solid = [p_ for p_ in foot["parts"][:nb_] if not p_["walk"]]
+    gap_piles = vbase.gap_check(solid, foot["parts"][-len(pparts):])
+    gap_stock = vbase.gap_check(solid, foot["parts"][nb_:nb_ + len(sparts)])
+    passage = -vbase.gap_check([foot["parts"][nb_]], [foot["parts"][nb_ + 1]]) * -1.0   # между штабелями по рамкам
+    stock_h = max(stock_box["logs"][1][1], stock_box["planks"][1][1])
+    lot_y = bld_barn.LOT[1] / 2
+    roof_back = bld_barn.SHED["y_back"] + bld_barn.SHED["overhang"]
+    # подсадки: куча, сдвинутая к столбу навеса; штабель, раздвинутый в проход; навес за краем участка
+    fp_bad = vbase.footprint(fparts + [pile_part("подсадка", [piles["logs"]["pos"][0], 0.0,
+                                                               -(sh["y"][0] + 0.05)], pb_l, 90.0)])
+    plant_gap = vbase.gap_check([p_ for p_ in fp_bad["parts"][:-1] if not p_["walk"]], fp_bad["parts"][-1:])
+    plant_pass = passage - 0.2                                 # подсадка: штабель на 0,2 м шире — проход уже 0,8
+    if gap_piles < 0.03 or gap_stock < 0.03 or passage < 0.8 or roof_back > lot_y + 1e-6 or stock_h > 1.65:
+        bad.append("физика: зазор куч %.3f, штабелей %.3f, проход %.2f, кровля навеса до %.2f при участке %.1f, "
+                   "штабель %.2f м (до плеча 1,6)" % (gap_piles, gap_stock, passage, roof_back, lot_y, stock_h))
+    if plant_gap >= 0.03 or plant_pass >= 0.8:
+        bad.append("подсадки физики не пойманы: куча у столба %.3f, проход %.2f" % (plant_gap, plant_pass))
+    # кучи — в своей полосе (механика 14.9, геймдизайнер 30.11): сбоку и сзади не дальше половины участка + 1,5 м,
+    # спереди (+z) + 3 м; подсадка — куча брёвен, вынесенная вбок на 0,1 м за край полосы
+    lim = {"-x": bld_barn.LOT[0] / 2 + 1.5, "+x": bld_barn.LOT[0] / 2 + 1.5, "-z": lot_y + 1.5, "+z": lot_y + 3.0}
+
+    def pile_over(parts):
+        pts = [q for p_ in parts if p_["kind"].startswith(vbase.SITE_ONLY) for q in p_["poly"]]
+        return max(e - lim[k] for k, e in (("-x", -min(q[0] for q in pts)), ("+x", max(q[0] for q in pts)),
+                                           ("-z", -min(q[1] for q in pts)), ("+z", max(q[1] for q in pts))))
+    strip_over = pile_over(foot["parts"])
+    hx_l = (pb_l[1][2] - pb_l[0][2]) / 2                      # yaw 90: длина кучи — по x
+    plant_strip = pile_over(vbase.footprint([pile_part("куча-подсадка", [lim["+x"] + hx_l + 0.1, 0.0,
+                                                                          piles["logs"]["pos"][2]], pb_l, 90.0)])["parts"])
+    if strip_over > 1e-6:
+        bad.append("физика: куча за своей полосой на %.3f м" % strip_over)
+    if plant_strip <= 0:
+        bad.append("подсадка «куча за полосой» не поймана (%.3f)" % plant_strip)
+    av = [v for pn, pts in by.items() if seq[pn]["stage"] != "mark" for v in pts]
+    foot["box_any_height_m"] = {"-x": round(-min(v.x for v in av), 3), "+x": round(max(v.x for v in av), 3),
+                                "-z": round(max(v.y for v in av), 3), "+z": round(-min(v.y for v in av), 3)}
+    foot["rule"] += (" box_any_height_m — вынос всей постройки на любой высоте (свесы кровли, концы верхних брёвен): "
+                     "для зазора между соседними постройками.")
+    front_y = oy - hy
+    plot_cy, plot_half_y = (front_y - 1.18 + lot_y) / 2, (lot_y - (front_y - 1.18)) / 2
+    stock_doc = dict(
+        rule=("Запас длинного в амбаре: штабели под навесом, места 0 … k−1 открывает шейдер стройки (pieces_open = k); "
+              "pos — середина низа штабеля в осях амбара Godot, yaw_deg 90 — штабель лежит вдоль x. Брёвна «в замок»: "
+              "место — одно бревно 6 м; тёс плотно, прокладки через 5 слоёв: место — слой из 6 досок, две ноши. "
+              "Высота — до плеча, около 1,6 м. Видны у готового амбара."),
+        long_loads=STOCK_LOGS + 2 * STOCK_PLANK_LAYERS,
+        logs=dict(glb=name + "_stock_logs.glb", slots=STOCK_LOGS, per_slot="1 бревно 6 м",
+                  pos=[0.0, 0.0, round(-(ya0 + ya1) / 2, 3)], yaw_deg=90.0),
+        planks=dict(glb=name + "_stock_planks.glb", slots=STOCK_PLANK_LAYERS, per_slot="слой из 6 досок тёса — две ноши",
+                    pos=[0.0, 0.0, round(-(yb0 + yb1) / 2, 3)], yaw_deg=90.0),
+        passage_m=round(passage, 2), stacks_m=[[round(ya0, 2), round(ya1, 2)], [round(yb0, 2), round(yb1, 2)]])
     doc = dict(
         model=name, glb=name + ".glb", mesh=name + "_mesh", props_glb=name + "_props.glb", seed=A.seed,
+        roof=roof_doc, walls=walls_doc, params=params,
         variant=dict(n=bld_barn.CHOSEN, title=bld_barn.VARIANTS[bld_barn.CHOSEN - 1]["title"],
                      src=bld_barn.VARIANTS[bld_barn.CHOSEN - 1]["src"]),
         lot_m=list(bld_barn.LOT), piles=piles, door=door,
@@ -237,7 +392,9 @@ def main():
               "объёму дерева с первого куска тёса (тёс, охлупень, двери, пол сеней, вымостка). Колышки (UV2.y = 0) "
               "убирают, когда открыт кусок stakes_until. Предметы у входа — отдельный GLB props_glb, видны у готового."),
         drop_m=0.6, stakes_until=first_board - 1, logs_until=first_board - 1,
-        plot=dict(half_m=[round(L / 2 + 1.18, 2), round(hy + 1.18, 2)], center=[0.0, 0.0, round(-oy, 3)],
+        footprint=foot, stock=stock_doc,
+        plot=dict(half_m=[round(max(L / 2, bld_barn.SHED["W"] / 2) + 1.18, 2), round(plot_half_y, 2)],
+                  center=[0.0, 0.0, round(-plot_cy, 3)],
                   shape="прямоугольник со скруглёнными углами вокруг колышков"),
         props_materials=dict(mat_props="цвет вершин (sRGB) — зерно", mat_cloth_bast="лист рогожи tex/cloth_bast_*.png",
                              mat_wood_grain="лист дерева, без стройки: всё видно, колышков нет"),
@@ -249,6 +406,15 @@ def main():
     with open(os.path.join(A.out, name + "_stages.json"), "w", encoding="utf-8") as fh:
         json.dump(doc, fh, indent=1, ensure_ascii=False)
     st = dict(name=name, glb=g.glb_info(glb), props_glb=g.glb_info(pglb), bad_edges=errs,
+              under_roof=dict(trimmed_vertices=trim_n, deepest_m=round(trim_deep, 3), left=len(left)),
+              footprint=dict(box_m=foot["box_m"], box_built_m=foot["box_built_m"],
+                             box_any_height_m=foot["box_any_height_m"], gap_piles_m=round(gap_piles, 3),
+                             gap_stock_m=round(gap_stock, 3), passage_m=round(passage, 2),
+                             stock_h_m=round(stock_h, 2), pile_strip_over_m=round(strip_over, 3),
+                             plants=dict(pile_at_post_m=round(plant_gap, 3), passage_m=round(plant_pass, 2),
+                                         pile_strip_over_m=round(plant_strip, 3))),
+              stock=dict(glb={k: v["bytes"] for k, v in stock_glbs.items()},
+                         triangles={k: v["triangles"] for k, v in stock_glbs.items()}, seconds=stock_s),
               pieces=len(plist), stages=len(st_list), first_board=first_board,
               seconds=dict(geometry=round(t1 - t0, 2), ao=round(t2 - t1, 2), total=round(time.perf_counter() - t0, 2)))
     with open(os.path.join(A.out, name + ".json"), "w", encoding="utf-8") as fh:
@@ -256,7 +422,10 @@ def main():
     print("BARN", name, json.dumps(dict(pieces=len(plist), stages=[(s_["key"], s_["pieces"]) for s_ in st_list],
                                         first_board=first_board, tris=wood.tris(),
                                         props_tris=props.tris() + cloth.tris() + pwood.tris(),
-                                        glb=st["glb"]["bytes"], props=st["props_glb"]["bytes"]), ensure_ascii=False))
+                                        glb=st["glb"]["bytes"], props=st["props_glb"]["bytes"],
+                                        under_roof=st["under_roof"], roof_faces=len(faces),
+                                        footprint=st["footprint"], stock=st["stock"],
+                                        walls=len(body.boxes)), ensure_ascii=False))
     print("VERDICT", "в порядке" if not bad else "мимо: " + "; ".join(bad))
     if bad:
         raise SystemExit(1)

@@ -24,7 +24,7 @@ public static class TestWorld
 
     /// <summary>
     /// Таблицы с прежней полосой: gap 3 м — по 1,5 м со всех сторон, без front_margin, side_margin, сдвига двери и обводов у
-    /// всех построек, амбар 3×2. На них — тесты мест и входов, чьи клетки посчитаны до полос 14.9, сдвига двери 14.5 и
+    /// всех построек; размеры — как в таблицах. На них — тесты мест и входов, чьи клетки посчитаны до полос 14.9, сдвига двери 14.5 и
     /// размеров по физике: числа — прикидка геймдизайнера и будут двигаться, а эти тесты держат правила, а не числа. Полосы и
     /// сдвиг держат DoorTests, обвод и опору — SupportTests и OutlineTests на своих таблицах.
     /// </summary>
@@ -37,7 +37,7 @@ public static class TestWorld
         Plain(root);
     });
 
-    /// <summary>Постройки без чисел физики: без сдвига двери, обвода и конька; амбар — прежний 3×2.</summary>
+    /// <summary>Постройки без чисел физики: без сдвига двери, обвода и конька. Размеры — как в таблицах (амбар 3×4 с 02.12).</summary>
     public static void Plain(JsonNode buildingsRoot)
     {
         ArgumentNullException.ThrowIfNull(buildingsRoot);
@@ -47,7 +47,6 @@ public static class TestWorld
             o.Remove("door_offset");
             o.Remove("outline");
             o.Remove("ridge");
-            if ((string?)o["id"] == "barn") o["size"] = new JsonArray(3, 2);
         }
     }
 
@@ -63,6 +62,18 @@ public static class TestWorld
             return root.ToJsonString();
         });
         return r.Ok ? r.Data! : throw new InvalidOperationException("таблицы с правкой не загрузились: " + string.Join("; ", r.Errors.Select(e => $"{e.File} {e.Path}: {e.Text}")));
+    }
+
+    /// <summary>
+    /// Основание постройки, которую тест сажает руками в обход закладки: середина высшей и низшей земли по клеткам, см. Закладка
+    /// ядра считает его по кольцу вокруг обвода (Sites.Make); тестам, что сажают постройку мимо закладки и партию не сохраняют,
+    /// хватает этого.
+    /// </summary>
+    public static int MidCm(MapData map, IEnumerable<int> cells)
+    {
+        int lo = int.MaxValue, hi = int.MinValue;
+        foreach (int i in cells) (lo, hi) = (Math.Min(lo, map.Height[i]), Math.Max(hi, map.Height[i]));
+        return lo > hi ? 0 : lo + (hi - lo) / 2;
     }
 
     public static MapData Map()

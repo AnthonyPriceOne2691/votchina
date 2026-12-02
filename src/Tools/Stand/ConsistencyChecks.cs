@@ -127,6 +127,7 @@ public static class ConsistencyChecks
         if (g is null) return;
         Steps.Run(f, "К", "ушедшие слова", () => GlossaryChecks.Obsolete(g, readDoc, lv, f));
         Steps.Run(f, "К", "слова «вместо»", () => GlossaryChecks.InsteadOf(g, readDoc, lv, f));
+        Steps.Run(f, "К", "анахронизмы", () => GlossaryChecks.Anachronisms(g, readDoc, lv, f));
         f.Add(GlossaryChecks.Summary(g));
     }
 }

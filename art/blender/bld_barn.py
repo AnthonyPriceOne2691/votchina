@@ -1,4 +1,6 @@
-"""Амбар — три варианта по разведке 7 — 01 (§1 «Амбар», сводка): участок 3×2 клетки, 9×6 м.
+"""Амбар — три варианта по разведке 7 — 01 (§1 «Амбар», сводка): участок 3×4 клетки, 9×12 м (решение геймдизайнера
+30.11 по заявке «размеры по физике»: шестиметровое бревно не входит в клеть — брёвна и тёс лежат под навесом за
+амбаром; до 30.11 участок был 3×2, 9×6 м).
 
 Признак с камеры у всех: кровля без дымника и без дыма — «не изба»; у входа кули с зерном на рогоже и кадь.
 - А — клеть на лагах (из раскопок): один сруб из тонкого леса, под нижним венцом тёмная щель, дрань рядами,
@@ -14,7 +16,12 @@ import vprops
 import vsrub
 
 NAME = "амбар"
-LOT = (9.0, 6.0)
+LOT = (9.0, 12.0)
+# Навес за двойней (заявка геймдизайнера «размеры по физике», п. 2; техарт 30.11): односкатный, низом к амбару,
+# кровля не выходит за участок и не ложится на свес двойни (зазор 10 см). Под ним два штабеля по 2,0 м — брёвна у
+# амбара, тёс сзади — и проход 0,84 м между ними: пара заходит с бревном вдоль, с торца навеса.
+SHED = dict(W=6.8, y_back=5.70, h_eave=2.3, pitch=18.0, overhang=0.30, gap_roof=0.10, stack_w=2.0, passage=0.84,
+            lag_x=(-2.6, 0.0, 2.6))       # передний ряд столбов — от края свеса двойни (gap_roof + overhang)
 CHOSEN = 2          # выбран владельцем 30.11: «амбар выбираю второй вариант» — двойня; по умолчанию для стройки
 
 
@@ -37,16 +44,44 @@ def v_kleti_na_lagah(rng, wood, props):
 
 
 def v_dvoinya(rng, wood, props):
-    D, oy = 4.4, 0.6
+    D, oy = 4.4, -2.4                         # двойня у переда участка: перед дверью 1,4 м двора, сзади — навес
     info = vsrub.dvoinya(rng, wood, Wk=3.2, D=D, Ws=2.4, height=2.2, courses=9, pitch=35.0, eave=0.5,
                          gable_over=0.45, kind="tes", origin=(0.0, oy, 0.0))
     G = info["geom"]
     face_y = oy - (G["ay"] + G["r"])
     vsrub.vymostka(rng, wood, info, -1.05, 1.05, face_y - 1.35, face_y - 0.05, along="y")
-    vprops.sacks(props, rng, (-2.55, face_y - 0.9), n=6, yaw_deg=-3.0)
-    vprops.kad(props, rng, (2.35, face_y - 0.7, 0.0), info=info)
-    info["facts"] = ("клети 3,2×4,4 м и сени 2,4 м — всего %.1f м, конёк %.1f м, тёс; проём сеней %.1f×%.1f м"
-                     % (info["length_m"], info["ridge_m"], info["seni_clear_m"], info["seni_open_h_m"]))
+    vprops.sacks(props, rng, (-2.55, face_y - 0.68), n=6, yaw_deg=-3.0)    # в участке: перед — 1,4 м двора
+    vprops.kad(props, rng, (2.35, face_y - 0.6, 0.0), info=info)
+    # навес за двойней: столбы, прогоны, тёс — свои стадии; лаги под штабелями — на земле
+    S = SHED
+    eave_back = oy + G["y_out"]                                    # край свеса двойни сзади
+    y_front = eave_back + S["gap_roof"] + S["overhang"]            # кровля навеса не ложится на свес двойни
+    Dn = S["y_back"] - y_front + 0.30                              # canopy: оси столбов на 0,15 м внутрь
+    yc = (S["y_back"] + y_front) / 2
+    rec = getattr(wood, "rec", None)
+    i0 = len(rec) if rec is not None else 0
+    cinfo = vsrub.canopy(rng, wood, S["W"], Dn, h_eave=S["h_eave"], pitch=S["pitch"], kind="shed",
+                         overhang=S["overhang"], origin=(0.0, yc, 0.0))
+    y0, y1 = y_front + 0.20, S["y_back"] - 0.20                    # между столбами: радиус столба и 10 см
+    sw = min(S["stack_w"], (y1 - y0 - S["passage"]) / 2)            # штабели — сколько место даёт, проход не уже
+    stacks = [(y0, y0 + sw), (y1 - sw, y1)]
+    log, board, light, dark, end = vsrub._kit(rng, wood, cinfo, (0.0, 0.0, 0.0), 8)
+    cinfo["_role"] = "lag"
+    for ya, yb in stacks:
+        for x in S["lag_x"]:
+            log((x, ya + 0.02, 0.07), (x, yb - 0.02, 0.07), 0.07, rng.uniform(0.2, 0.5), 8, sag=0.0)
+    if rec is not None:                                            # навес — свои стадии стройки
+        for pc in rec[i0:]:
+            pc["role"] = "canopy_roof" if pc["role"] == "roof" else "canopy"
+    for k in ("logs", "boards", "log_m", "vol_est"):
+        info[k] = info.get(k, 0) + cinfo.get(k, 0)
+    info["shed"] = dict(W=S["W"], y=[round(y_front, 2), round(S["y_back"], 2)], stacks_y=[[round(a, 2), round(b, 2)]
+                        for a, b in stacks], passage_m=round(stacks[1][0] - stacks[0][1], 2),
+                        clear_front_m=cinfo["clear_front_m"], top_m=cinfo["top_m"])
+    info["facts"] = ("клети 3,2×4,4 м и сени 2,4 м — всего %.1f м, конёк %.1f м, тёс; проём сеней %.1f×%.1f м; "
+                     "навес %.1f×%.1f м за амбаром — два штабеля по %.1f м, проход %.2f м"
+                     % (info["length_m"], info["ridge_m"], info["seni_clear_m"], info["seni_open_h_m"], S["W"],
+                        S["y_back"] - y_front, sw, info["shed"]["passage_m"]))
     info["figure"] = (1.25, face_y - 1.6, -25.0)
     return info
 

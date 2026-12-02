@@ -1,0 +1,5896 @@
+{
+ "model": "bld_carpentry_s1",
+ "glb": "bld_carpentry_s1.glb",
+ "mesh": "bld_carpentry_s1_mesh",
+ "props_glb": "bld_carpentry_s1_props.glb",
+ "seed": 1,
+ "variant": {
+  "n": 3,
+  "title": "Тесаница у стройки",
+  "src": "реконструкция: плотники работали на месте стройки, тёс кололи и тесали — из бревна две доски (разведка 7 — 01, НС, Спр §7); клеть для снасти 2,8×2,6 м и площадка — доп."
+ },
+ "lot_m": [
+  9.0,
+  9.0
+ ],
+ "piles": {
+  "rule": "Кучи стройки честные (геймдизайнер 30.11): одно место — одна ноша, видно столько нош, сколько лежит (привезено минус начато), места 0 … k−1 открывает тот же шейдер, что куски (pieces_open = k). slots — сколько материала в цене постройки (balance/buildings.json: cost.log, cost.plank), GLB — на это число мест (bld_pile_<logs|planks>_<slots>.glb); per_slot — что лежит на одном месте. Тёса нет в цене — нет и ключа planks. pos — середина низа кучи в осях постройки Godot, yaw_deg — поворот вокруг вертикали (+Y, против часовой сверху; 0 — куча лежит вдоль z, 90 — вдоль x); с поворотом постройки поворачиваются вместе. Место — по рамке GLB кучи (vbase.pile_box), не ближе 3 см к концам брёвен, крыльцу и изгородям, в своей полосе.",
+  "logs": {
+   "glb": "bld_pile_logs_6.glb",
+   "slots": 6,
+   "per_slot": "1 бревно по 6 м",
+   "pos": [
+    -5.183,
+    0.0,
+    -2.75
+   ],
+   "yaw_deg": 0.0
+  },
+  "clear_from_cells_m": [
+   0.3,
+   1.066
+  ]
+ },
+ "door": {
+  "center": [
+   2.62,
+   0.226,
+   -1.541
+  ],
+  "offset_m": -0.0,
+  "width_m": 0.805,
+  "normal": [
+   -0.0,
+   -0.0,
+   1.0
+  ],
+  "hinge": [
+   2.217,
+   0.949,
+   -1.541
+  ],
+  "sill_m": 0.226,
+  "clear_m": 1.448,
+  "rule": "главная дверь: середина на пороге в осях Godot; normal — наружу (у избы и большинства — +z; у охотников дверь избы смотрит в сени, +x); hinge — петля слева, если смотреть снаружи; sill_m — порог над землёй, clear_m — просвет; все двери — doors"
+ },
+ "doors": [
+  {
+   "name": "carpentry: дверь 1",
+   "sill_m": 0.226,
+   "clear_m": 1.448,
+   "dbg": null,
+   "width_m": 0.876,
+   "deck_m": null,
+   "steps": [],
+   "steps_ok": true,
+   "center": [
+    2.62,
+    0.226,
+    -1.541
+   ],
+   "normal": [
+    -0.0,
+    -0.0,
+    1.0
+   ]
+  }
+ ],
+ "entry": null,
+ "params": {
+  "height": 1.914,
+  "courses": 9,
+  "door_courses": 7,
+  "wall_top_m": 1.914,
+  "rule": "как у избы: height — стена до верха верхнего венца главного сруба, м; door_courses — венцов в проёме главной двери; для лупы окна (вырез выше верха стен)"
+ },
+ "smoke": [],
+ "roof": {
+  "rule": "Объём кровли для дыма (vroof.py): faces — грани по низу досок кровли, оси Godot; pts — выпуклый многоугольник на плоскости низа, normal — вверх, thick_m — до верха досок. Комок дыма радиуса r не входит в грань: пока он над гранью в плане (с запасом r), его середина ниже низа грани на r; встаёт только за краем свеса. Касание — с 0,85 r (край мягкий). eave_m — низ стрехи (самая низкая точка граней), ridge_m — низ у конька (самая высокая), ridge_top_m — верх постройки; overhang_m — вынос края кровли от наружных плоскостей стен по сторонам.",
+  "eave_m": 1.525,
+  "ridge_m": 2.888,
+  "ridge_top_m": 3.094,
+  "overhang_m": {
+   "+x": 0.333,
+   "-x": 0.476,
+   "+z": 0.438,
+   "-z": 0.452
+  },
+  "faces": [
+   {
+    "pts": [
+     [
+      0.746,
+      2.4,
+      -3.31
+     ],
+     [
+      0.838,
+      2.88,
+      -2.649
+     ],
+     [
+      4.368,
+      2.88,
+      -2.649
+     ],
+     [
+      4.369,
+      1.525,
+      -4.515
+     ],
+     [
+      0.847,
+      1.525,
+      -4.515
+     ],
+     [
+      0.746,
+      2.153,
+      -3.65
+     ]
+    ],
+    "normal": [
+     0.0,
+     0.809,
+     -0.5878
+    ],
+    "thick_m": 0.032
+   },
+   {
+    "pts": [
+     [
+      0.729,
+      1.977,
+      -1.607
+     ],
+     [
+      0.774,
+      1.534,
+      -0.998
+     ],
+     [
+      4.367,
+      1.534,
+      -0.998
+     ],
+     [
+      4.368,
+      2.71,
+      -2.617
+     ],
+     [
+      4.342,
+      2.888,
+      -2.862
+     ],
+     [
+      0.728,
+      2.888,
+      -2.862
+     ]
+    ],
+    "normal": [
+     0.0,
+     0.809,
+     0.5878
+    ],
+    "thick_m": 0.032
+   }
+  ]
+ },
+ "walls": {
+  "rule": "Срубы для дыма: рамки по наружным плоскостям стен (выпуски на углах не входят), оси Godot; внутри рамки ниже кровли — дом, комок туда не входит.",
+  "boxes": [
+   {
+    "min": [
+     1.204,
+     -0.138,
+     -4.063
+    ],
+    "max": [
+     4.035,
+     2.419,
+     -1.436
+    ]
+   }
+  ]
+ },
+ "footprint": {
+  "rule": "Контур основания (vbase.py): всё, что стоит на земле ниже 1,8 м, — стены с концами брёвен, крыльцо и ступени, навесы, изгороди, кучи, предметы двора; оси Godot, точка [x, z], перед — +z. parts — выпуклый многоугольник у каждой части (walk — по ней ходят: крыльцо, вымостка, пол сеней, проход под навесом; окно фигуры с неё не выталкивает), hull — у всей постройки, box_m — вынос от середины по сторонам со стройкой (кучи материала), box_built_m — у готовой постройки, без куч (обвод для balance/buildings.json: ядро займёт клетки, окно вытолкнет фигуры). box_any_height_m — вынос всей постройки на любой высоте (свесы кровли, концы верхних брёвен, предметы): для зазора между соседними постройками.",
+  "box_m": {
+   "-x": 5.566,
+   "+x": 4.42,
+   "-z": 5.832,
+   "+z": 4.33
+  },
+  "box_built_m": {
+   "-x": 4.433,
+   "+x": 4.42,
+   "-z": 4.458,
+   "+z": 4.33
+  },
+  "hull": [
+   [
+    -5.566,
+    -5.832
+   ],
+   [
+    -4.8,
+    -5.832
+   ],
+   [
+    4.008,
+    -4.446
+   ],
+   [
+    4.408,
+    -4.029
+   ],
+   [
+    4.42,
+    -3.928
+   ],
+   [
+    4.42,
+    -1.581
+   ],
+   [
+    3.865,
+    4.069
+   ],
+   [
+    3.853,
+    4.19
+   ],
+   [
+    3.47,
+    4.318
+   ],
+   [
+    3.4,
+    4.33
+   ],
+   [
+    -1.7,
+    4.33
+   ],
+   [
+    -1.769,
+    4.318
+   ],
+   [
+    -2.086,
+    4.222
+   ],
+   [
+    -2.156,
+    4.198
+   ],
+   [
+    -4.073,
+    3.091
+   ],
+   [
+    -4.253,
+    2.828
+   ],
+   [
+    -5.566,
+    0.402
+   ]
+  ],
+  "parts": [
+   {
+    "kind": "сруб",
+    "walk": false,
+    "poly": [
+     [
+      0.824,
+      -3.938
+     ],
+     [
+      0.836,
+      -4.04
+     ],
+     [
+      1.233,
+      -4.428
+     ],
+     [
+      1.244,
+      -4.433
+     ],
+     [
+      1.347,
+      -4.444
+     ],
+     [
+      3.897,
+      -4.458
+     ],
+     [
+      4.008,
+      -4.446
+     ],
+     [
+      4.408,
+      -4.029
+     ],
+     [
+      4.42,
+      -3.928
+     ],
+     [
+      4.42,
+      -1.581
+     ],
+     [
+      4.408,
+      -1.474
+     ],
+     [
+      4.005,
+      -1.063
+     ],
+     [
+      3.901,
+      -1.051
+     ],
+     [
+      1.346,
+      -1.051
+     ],
+     [
+      1.245,
+      -1.063
+     ],
+     [
+      1.223,
+      -1.085
+     ],
+     [
+      0.832,
+      -1.491
+     ]
+    ]
+   },
+   {
+    "kind": "козлы",
+    "walk": false,
+    "poly": [
+     [
+      -4.312,
+      -2.2
+     ],
+     [
+      -4.301,
+      -2.23
+     ],
+     [
+      -4.275,
+      -2.242
+     ],
+     [
+      -4.24,
+      -2.25
+     ],
+     [
+      -3.56,
+      -2.25
+     ],
+     [
+      -3.525,
+      -2.242
+     ],
+     [
+      -3.499,
+      -2.23
+     ],
+     [
+      -3.488,
+      -2.2
+     ],
+     [
+      -3.488,
+      2.2
+     ],
+     [
+      -3.499,
+      2.23
+     ],
+     [
+      -3.525,
+      2.242
+     ],
+     [
+      -3.56,
+      2.25
+     ],
+     [
+      -4.24,
+      2.25
+     ],
+     [
+      -4.275,
+      2.242
+     ],
+     [
+      -4.301,
+      2.23
+     ],
+     [
+      -4.312,
+      2.2
+     ]
+    ]
+   },
+   {
+    "kind": "предметы двора",
+    "walk": false,
+    "poly": [
+     [
+      -4.433,
+      1.008
+     ],
+     [
+      -4.407,
+      -0.959
+     ],
+     [
+      -4.353,
+      -1.916
+     ],
+     [
+      -4.232,
+      -2.658
+     ],
+     [
+      -4.077,
+      -3.174
+     ],
+     [
+      -3.9,
+      -3.356
+     ],
+     [
+      -3.723,
+      -3.178
+     ],
+     [
+      -3.593,
+      -2.458
+     ],
+     [
+      -3.354,
+      -1.032
+     ],
+     [
+      -3.304,
+      0.0
+     ],
+     [
+      -3.361,
+      1.018
+     ],
+     [
+      -3.454,
+      1.883
+     ],
+     [
+      -3.576,
+      2.591
+     ],
+     [
+      -3.753,
+      3.0
+     ],
+     [
+      -3.9,
+      3.044
+     ],
+     [
+      -4.073,
+      3.091
+     ],
+     [
+      -4.253,
+      2.828
+     ],
+     [
+      -4.373,
+      1.999
+     ]
+    ]
+   },
+   {
+    "kind": "предметы двора",
+    "walk": false,
+    "poly": [
+     [
+      -1.929,
+      -2.605
+     ],
+     [
+      -1.904,
+      -2.728
+     ],
+     [
+      -1.816,
+      -2.821
+     ],
+     [
+      -1.691,
+      -2.848
+     ],
+     [
+      -1.573,
+      -2.811
+     ],
+     [
+      -1.485,
+      -2.725
+     ],
+     [
+      -1.32,
+      -2.377
+     ],
+     [
+      -1.316,
+      -2.364
+     ],
+     [
+      -1.325,
+      -2.35
+     ],
+     [
+      -1.339,
+      -2.349
+     ],
+     [
+      -1.694,
+      -2.358
+     ],
+     [
+      -1.814,
+      -2.39
+     ],
+     [
+      -1.898,
+      -2.481
+     ]
+    ]
+   },
+   {
+    "kind": "предметы двора",
+    "walk": false,
+    "poly": [
+     [
+      -2.178,
+      2.986
+     ],
+     [
+      -2.158,
+      2.531
+     ],
+     [
+      -2.146,
+      2.406
+     ],
+     [
+      -2.076,
+      2.383
+     ],
+     [
+      -1.764,
+      2.282
+     ],
+     [
+      -1.7,
+      2.27
+     ],
+     [
+      3.4,
+      2.27
+     ],
+     [
+      3.466,
+      2.282
+     ],
+     [
+      3.853,
+      2.413
+     ],
+     [
+      3.865,
+      2.531
+     ],
+     [
+      3.879,
+      3.142
+     ],
+     [
+      3.88,
+      3.299
+     ],
+     [
+      3.88,
+      3.432
+     ],
+     [
+      3.865,
+      4.069
+     ],
+     [
+      3.853,
+      4.19
+     ],
+     [
+      3.47,
+      4.318
+     ],
+     [
+      3.4,
+      4.33
+     ],
+     [
+      -1.7,
+      4.33
+     ],
+     [
+      -1.769,
+      4.318
+     ],
+     [
+      -2.086,
+      4.222
+     ],
+     [
+      -2.156,
+      4.198
+     ],
+     [
+      -2.168,
+      4.069
+     ],
+     [
+      -2.174,
+      3.761
+     ]
+    ]
+   },
+   {
+    "kind": "предметы двора",
+    "walk": false,
+    "poly": [
+     [
+      -2.16,
+      0.75
+     ],
+     [
+      -2.154,
+      0.46
+     ],
+     [
+      -2.144,
+      0.17
+     ],
+     [
+      -1.849,
+      0.07
+     ],
+     [
+      -1.8,
+      0.058
+     ],
+     [
+      3.5,
+      0.058
+     ],
+     [
+      3.55,
+      0.07
+     ],
+     [
+      3.87,
+      0.17
+     ],
+     [
+      3.873,
+      1.04
+     ],
+     [
+      3.873,
+      1.31
+     ],
+     [
+      3.551,
+      1.41
+     ],
+     [
+      3.5,
+      1.422
+     ],
+     [
+      -1.8,
+      1.422
+     ],
+     [
+      -1.853,
+      1.41
+     ],
+     [
+      -2.152,
+      1.31
+     ],
+     [
+      -2.16,
+      1.02
+     ]
+    ]
+   },
+   {
+    "kind": "куча брёвен",
+    "walk": false,
+    "poly": [
+     [
+      -5.566,
+      -5.832
+     ],
+     [
+      -4.8,
+      -5.832
+     ],
+     [
+      -4.8,
+      0.402
+     ],
+     [
+      -5.566,
+      0.402
+     ]
+    ]
+   }
+  ],
+  "box_any_height_m": {
+   "-x": 4.433,
+   "+x": 4.682,
+   "-z": 4.531,
+   "+z": 4.33
+  }
+ },
+ "rule": "Как у избы и амбара: одна сетка, у вершины номер куска во втором UV (u = n, Godot UV2.x), куски по порядку n. Кусок n открыт, когда сработано не меньше logs_share_after брёвен и boards_share_after тёса; доля брёвен — по длине брёвен кусков до первого куска тёса (logs_until — последний из них), доля тёса — по объёму дерева с первого куска тёса. Колышки (UV2.y = 0) убирают, когда открыт кусок stakes_until; камни цоколя (что «камень») — не материал, видны с начала стройки. Окна — стадия window (тёмные проёмы и заслонки), дверь — стадия door. Предметы и вещи двора — отдельный GLB props_glb, видны у готового.",
+ "drop_m": 0.6,
+ "stakes_until": 60,
+ "logs_until": 60,
+ "plot": {
+  "half_m": [
+   4.8,
+   4.8
+  ],
+  "center": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "shape": "прямоугольник участка со скруглёнными углами"
+ },
+ "props_materials": {
+  "mat_props": "цвет вершин (sRGB)",
+  "mat_cloth_bast": "лист рогожи tex/cloth_bast_*.png",
+  "mat_wood_grain": "лист дерева: вещи двора, без стройки"
+ },
+ "yard": [
+  {
+   "kind": "козлы с бревном",
+   "rect_m": [
+    -4.32,
+    -3.48,
+    -4.0,
+    4.0
+   ],
+   "passage_m": [
+    1.68,
+    1.302
+   ],
+   "entry": [
+    "-x-y",
+    "-x+y",
+    "+x-y",
+    "+x+y"
+   ],
+   "ends_m": 1.0
+  },
+  {
+   "kind": "штабель брёвен",
+   "rect_m": [
+    -2.18,
+    3.88,
+    -4.33,
+    -2.27
+   ],
+   "passage_m": [
+    3.17,
+    0.848
+   ],
+   "entry": [
+    "-y-x",
+    "-y+x",
+    "+y+x"
+   ]
+  },
+  {
+   "kind": "штабель тёса",
+   "rect_m": [
+    -2.16,
+    3.87,
+    -1.42,
+    -0.06
+   ],
+   "passage_m": [
+    0.848,
+    1.039
+   ],
+   "entry": [
+    "-y+x",
+    "+y-x",
+    "+y+x"
+   ]
+  }
+ ],
+ "flails": null,
+ "totals": {
+  "pieces": 299,
+  "logs": 58,
+  "log_m": 141.79,
+  "boards": 233,
+  "board_m2": 24.44,
+  "stones": 4,
+  "wood_m3": 7.252,
+  "wood_m3_board_stage": 1.176,
+  "triangles": 13344,
+  "triangles_props": 4956
+ },
+ "stages": [
+  {
+   "key": "mark",
+   "title": "разметка: колышки по углам",
+   "pieces": [
+    0,
+    3
+   ],
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 4,
+   "stones": 0,
+   "triangles": 192
+  },
+  {
+   "key": "stones",
+   "title": "цоколь: камни под углы и вдоль стен",
+   "pieces": [
+    4,
+    7
+   ],
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 4,
+   "triangles": 224
+  },
+  {
+   "key": "base",
+   "title": "основание: окладной венец",
+   "pieces": [
+    8,
+    12
+   ],
+   "logs": 5,
+   "log_m": 16.8,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 728
+  },
+  {
+   "key": "course1",
+   "title": "венец 1",
+   "pieces": [
+    13,
+    18
+   ],
+   "logs": 6,
+   "log_m": 15.64,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 960
+  },
+  {
+   "key": "course2",
+   "title": "венец 2",
+   "pieces": [
+    19,
+    23
+   ],
+   "logs": 5,
+   "log_m": 12.61,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 792
+  },
+  {
+   "key": "course3",
+   "title": "венец 3",
+   "pieces": [
+    24,
+    27
+   ],
+   "logs": 4,
+   "log_m": 9.4,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 624
+  },
+  {
+   "key": "course4",
+   "title": "венец 4",
+   "pieces": [
+    28,
+    33
+   ],
+   "logs": 6,
+   "log_m": 15.76,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 960
+  },
+  {
+   "key": "course5",
+   "title": "венец 5",
+   "pieces": [
+    34,
+    38
+   ],
+   "logs": 5,
+   "log_m": 12.37,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 792
+  },
+  {
+   "key": "course6",
+   "title": "венец 6",
+   "pieces": [
+    39,
+    43
+   ],
+   "logs": 5,
+   "log_m": 12.59,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 792
+  },
+  {
+   "key": "course7",
+   "title": "венец 7",
+   "pieces": [
+    44,
+    48
+   ],
+   "logs": 5,
+   "log_m": 12.31,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 792
+  },
+  {
+   "key": "course8",
+   "title": "венец 8",
+   "pieces": [
+    49,
+    50
+   ],
+   "logs": 2,
+   "log_m": 6.99,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 336
+  },
+  {
+   "key": "gable",
+   "title": "фронтоны",
+   "pieces": [
+    51,
+    56
+   ],
+   "logs": 6,
+   "log_m": 13.8,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 736
+  },
+  {
+   "key": "slegi",
+   "title": "слеги: прогоны под кровлей",
+   "pieces": [
+    57,
+    60
+   ],
+   "logs": 4,
+   "log_m": 13.52,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 320
+  },
+  {
+   "key": "roof",
+   "title": "дрань по скатам, ряд за рядом от торца",
+   "pieces": [
+    61,
+    290
+   ],
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 230,
+   "board_m2": 23.24,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 4600
+  },
+  {
+   "key": "ridge",
+   "title": "конёк: охлупень",
+   "pieces": [
+    291,
+    291
+   ],
+   "logs": 1,
+   "log_m": 4.1,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 180
+  },
+  {
+   "key": "door",
+   "title": "двери",
+   "pieces": [
+    292,
+    294
+   ],
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 3,
+   "board_m2": 1.2,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 60
+  },
+  {
+   "key": "kozly",
+   "title": "козлы",
+   "pieces": [
+    295,
+    298
+   ],
+   "logs": 4,
+   "log_m": 4.92,
+   "boards": 0,
+   "board_m2": 0.0,
+   "stakes": 0,
+   "stones": 0,
+   "triangles": 256
+  }
+ ],
+ "pieces": [
+  {
+   "n": 0,
+   "stage": "mark",
+   "what": "колышек",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0022,
+   "z_m": [
+    -0.09,
+    0.49
+   ],
+   "logs_share_after": 0.0,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 1,
+   "stage": "mark",
+   "what": "колышек",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0022,
+   "z_m": [
+    -0.09,
+    0.49
+   ],
+   "logs_share_after": 0.0,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 2,
+   "stage": "mark",
+   "what": "колышек",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0022,
+   "z_m": [
+    -0.09,
+    0.49
+   ],
+   "logs_share_after": 0.0,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 3,
+   "stage": "mark",
+   "what": "колышек",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0022,
+   "z_m": [
+    -0.09,
+    0.49
+   ],
+   "logs_share_after": 0.0,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 4,
+   "stage": "stones",
+   "what": "камень",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0359,
+   "z_m": [
+    -0.45,
+    -0.129
+   ],
+   "logs_share_after": 0.0,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 5,
+   "stage": "stones",
+   "what": "камень",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0321,
+   "z_m": [
+    -0.45,
+    -0.134
+   ],
+   "logs_share_after": 0.0,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 6,
+   "stage": "stones",
+   "what": "камень",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0307,
+   "z_m": [
+    -0.45,
+    -0.132
+   ],
+   "logs_share_after": 0.0,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 7,
+   "stage": "stones",
+   "what": "камень",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.042,
+   "z_m": [
+    -0.45,
+    -0.138
+   ],
+   "logs_share_after": 0.0,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 8,
+   "stage": "base",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.35,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1423,
+   "z_m": [
+    -0.136,
+    0.124
+   ],
+   "logs_share_after": 0.0236,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 9,
+   "stage": "base",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.25,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1449,
+   "z_m": [
+    -0.138,
+    0.131
+   ],
+   "logs_share_after": 0.0466,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 10,
+   "stage": "base",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.42,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1577,
+   "z_m": [
+    -0.026,
+    0.234
+   ],
+   "logs_share_after": 0.0707,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 11,
+   "stage": "base",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.45,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1649,
+   "z_m": [
+    -0.035,
+    0.237
+   ],
+   "logs_share_after": 0.095,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 12,
+   "stage": "base",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.33,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1392,
+   "z_m": [
+    0.078,
+    0.33
+   ],
+   "logs_share_after": 0.1185,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 13,
+   "stage": "course1",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.09,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.141,
+   "z_m": [
+    0.07,
+    0.34
+   ],
+   "logs_share_after": 0.1403,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 14,
+   "stage": "course1",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.31,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0596,
+   "z_m": [
+    0.179,
+    0.432
+   ],
+   "logs_share_after": 0.1495,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 15,
+   "stage": "course1",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.21,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0548,
+   "z_m": [
+    0.176,
+    0.448
+   ],
+   "logs_share_after": 0.1581,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 16,
+   "stage": "course1",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.43,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1433,
+   "z_m": [
+    0.182,
+    0.44
+   ],
+   "logs_share_after": 0.1822,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 17,
+   "stage": "course1",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.26,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1473,
+   "z_m": [
+    0.283,
+    0.541
+   ],
+   "logs_share_after": 0.2053,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 18,
+   "stage": "course1",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.34,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1529,
+   "z_m": [
+    0.284,
+    0.552
+   ],
+   "logs_share_after": 0.2288,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 19,
+   "stage": "course2",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.29,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0596,
+   "z_m": [
+    0.385,
+    0.653
+   ],
+   "logs_share_after": 0.2379,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 20,
+   "stage": "course2",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.34,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0616,
+   "z_m": [
+    0.385,
+    0.645
+   ],
+   "logs_share_after": 0.2474,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 21,
+   "stage": "course2",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.42,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1558,
+   "z_m": [
+    0.391,
+    0.655
+   ],
+   "logs_share_after": 0.2715,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 22,
+   "stage": "course2",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.32,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1433,
+   "z_m": [
+    0.492,
+    0.753
+   ],
+   "logs_share_after": 0.295,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 23,
+   "stage": "course2",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.24,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1386,
+   "z_m": [
+    0.502,
+    0.751
+   ],
+   "logs_share_after": 0.3178,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 24,
+   "stage": "course3",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.28,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0593,
+   "z_m": [
+    0.595,
+    0.868
+   ],
+   "logs_share_after": 0.3268,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 25,
+   "stage": "course3",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.3,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0607,
+   "z_m": [
+    0.602,
+    0.874
+   ],
+   "logs_share_after": 0.336,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 26,
+   "stage": "course3",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.47,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1567,
+   "z_m": [
+    0.605,
+    0.857
+   ],
+   "logs_share_after": 0.3605,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 27,
+   "stage": "course3",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.35,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1588,
+   "z_m": [
+    0.708,
+    0.964
+   ],
+   "logs_share_after": 0.3841,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 28,
+   "stage": "course4",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.23,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1412,
+   "z_m": [
+    0.71,
+    0.972
+   ],
+   "logs_share_after": 0.4069,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 29,
+   "stage": "course4",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.28,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0541,
+   "z_m": [
+    0.823,
+    1.07
+   ],
+   "logs_share_after": 0.4159,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 30,
+   "stage": "course4",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.44,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1478,
+   "z_m": [
+    0.81,
+    1.075
+   ],
+   "logs_share_after": 0.4402,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 31,
+   "stage": "course4",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.24,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0526,
+   "z_m": [
+    0.828,
+    1.069
+   ],
+   "logs_share_after": 0.449,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 32,
+   "stage": "course4",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.31,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1568,
+   "z_m": [
+    0.918,
+    1.176
+   ],
+   "logs_share_after": 0.4723,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 33,
+   "stage": "course4",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.26,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1571,
+   "z_m": [
+    0.917,
+    1.19
+   ],
+   "logs_share_after": 0.4953,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 34,
+   "stage": "course5",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.22,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0547,
+   "z_m": [
+    1.025,
+    1.29
+   ],
+   "logs_share_after": 0.5039,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 35,
+   "stage": "course5",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.46,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1444,
+   "z_m": [
+    1.025,
+    1.284
+   ],
+   "logs_share_after": 0.5283,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 36,
+   "stage": "course5",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.2,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0538,
+   "z_m": [
+    1.029,
+    1.289
+   ],
+   "logs_share_after": 0.5368,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 37,
+   "stage": "course5",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.29,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1499,
+   "z_m": [
+    1.124,
+    1.393
+   ],
+   "logs_share_after": 0.56,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 38,
+   "stage": "course5",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.2,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1345,
+   "z_m": [
+    1.135,
+    1.382
+   ],
+   "logs_share_after": 0.5826,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 39,
+   "stage": "course6",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.31,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0581,
+   "z_m": [
+    1.242,
+    1.492
+   ],
+   "logs_share_after": 0.5918,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 40,
+   "stage": "course6",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.31,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0583,
+   "z_m": [
+    1.247,
+    1.501
+   ],
+   "logs_share_after": 0.6011,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 41,
+   "stage": "course6",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.38,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1453,
+   "z_m": [
+    1.233,
+    1.498
+   ],
+   "logs_share_after": 0.6249,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 42,
+   "stage": "course6",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.29,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1426,
+   "z_m": [
+    1.347,
+    1.603
+   ],
+   "logs_share_after": 0.6481,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 43,
+   "stage": "course6",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.3,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1406,
+   "z_m": [
+    1.345,
+    1.594
+   ],
+   "logs_share_after": 0.6713,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 44,
+   "stage": "course7",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.31,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0552,
+   "z_m": [
+    1.451,
+    1.712
+   ],
+   "logs_share_after": 0.6805,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 45,
+   "stage": "course7",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.19,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0502,
+   "z_m": [
+    1.446,
+    1.708
+   ],
+   "logs_share_after": 0.6889,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 46,
+   "stage": "course7",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.41,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1478,
+   "z_m": [
+    1.447,
+    1.701
+   ],
+   "logs_share_after": 0.713,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 47,
+   "stage": "course7",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.2,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1333,
+   "z_m": [
+    1.544,
+    1.814
+   ],
+   "logs_share_after": 0.7355,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 48,
+   "stage": "course7",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.2,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1439,
+   "z_m": [
+    1.551,
+    1.812
+   ],
+   "logs_share_after": 0.7581,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 49,
+   "stage": "course8",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.57,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1666,
+   "z_m": [
+    1.653,
+    1.924
+   ],
+   "logs_share_after": 0.7832,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 50,
+   "stage": "course8",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.42,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1445,
+   "z_m": [
+    1.66,
+    1.907
+   ],
+   "logs_share_after": 0.8073,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 51,
+   "stage": "gable",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 2.88,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1035,
+   "z_m": [
+    1.747,
+    2.011
+   ],
+   "logs_share_after": 0.8276,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 52,
+   "stage": "gable",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 2.88,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.1011,
+   "z_m": [
+    1.753,
+    2.01
+   ],
+   "logs_share_after": 0.848,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 53,
+   "stage": "gable",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 2.3,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0791,
+   "z_m": [
+    1.964,
+    2.22
+   ],
+   "logs_share_after": 0.8642,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 54,
+   "stage": "gable",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 2.3,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0804,
+   "z_m": [
+    1.969,
+    2.216
+   ],
+   "logs_share_after": 0.8804,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 55,
+   "stage": "gable",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.72,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0521,
+   "z_m": [
+    2.188,
+    2.413
+   ],
+   "logs_share_after": 0.8925,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 56,
+   "stage": "gable",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.72,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0542,
+   "z_m": [
+    2.187,
+    2.419
+   ],
+   "logs_share_after": 0.9046,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 57,
+   "stage": "slegi",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.38,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0952,
+   "z_m": [
+    1.741,
+    1.968
+   ],
+   "logs_share_after": 0.9285,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 58,
+   "stage": "slegi",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.38,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0952,
+   "z_m": [
+    1.739,
+    1.961
+   ],
+   "logs_share_after": 0.9523,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 59,
+   "stage": "slegi",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.38,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0948,
+   "z_m": [
+    2.161,
+    2.401
+   ],
+   "logs_share_after": 0.9762,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 60,
+   "stage": "slegi",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 3.38,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0951,
+   "z_m": [
+    2.171,
+    2.391
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0
+  },
+  {
+   "n": 61,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0017
+  },
+  {
+   "n": 62,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0018,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0032
+  },
+  {
+   "n": 63,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0057
+  },
+  {
+   "n": 64,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0028,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.008
+  },
+  {
+   "n": 65,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0108
+  },
+  {
+   "n": 66,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.003,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0133
+  },
+  {
+   "n": 67,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0147
+  },
+  {
+   "n": 68,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0164
+  },
+  {
+   "n": 69,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0187
+  },
+  {
+   "n": 70,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0033,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0215
+  },
+  {
+   "n": 71,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0026,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0237
+  },
+  {
+   "n": 72,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0264
+  },
+  {
+   "n": 73,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0278
+  },
+  {
+   "n": 74,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    1.821,
+    2.085
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0295
+  },
+  {
+   "n": 75,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0312
+  },
+  {
+   "n": 76,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0022,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0331
+  },
+  {
+   "n": 77,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0022,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.035
+  },
+  {
+   "n": 78,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0367
+  },
+  {
+   "n": 79,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0394
+  },
+  {
+   "n": 80,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0408
+  },
+  {
+   "n": 81,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0428
+  },
+  {
+   "n": 82,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0451
+  },
+  {
+   "n": 83,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0464
+  },
+  {
+   "n": 84,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0026,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0487
+  },
+  {
+   "n": 85,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.003,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0512
+  },
+  {
+   "n": 86,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0536
+  },
+  {
+   "n": 87,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0018,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0551
+  },
+  {
+   "n": 88,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0022,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0571
+  },
+  {
+   "n": 89,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    1.814,
+    2.078
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0587
+  },
+  {
+   "n": 90,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0614
+  },
+  {
+   "n": 91,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0028,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0637
+  },
+  {
+   "n": 92,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0025,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0658
+  },
+  {
+   "n": 93,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0678
+  },
+  {
+   "n": 94,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0694
+  },
+  {
+   "n": 95,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0712
+  },
+  {
+   "n": 96,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0032,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.074
+  },
+  {
+   "n": 97,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0758
+  },
+  {
+   "n": 98,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0776
+  },
+  {
+   "n": 99,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.08
+  },
+  {
+   "n": 100,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0826
+  },
+  {
+   "n": 101,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0843
+  },
+  {
+   "n": 102,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0024,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0863
+  },
+  {
+   "n": 103,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    1.984,
+    2.248
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.088
+  },
+  {
+   "n": 104,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0907
+  },
+  {
+   "n": 105,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0026,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0929
+  },
+  {
+   "n": 106,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0033,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0956
+  },
+  {
+   "n": 107,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0976
+  },
+  {
+   "n": 108,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0025,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.0997
+  },
+  {
+   "n": 109,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1015
+  },
+  {
+   "n": 110,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0018,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.103
+  },
+  {
+   "n": 111,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1056
+  },
+  {
+   "n": 112,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.003,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1081
+  },
+  {
+   "n": 113,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1095
+  },
+  {
+   "n": 114,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0024,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1116
+  },
+  {
+   "n": 115,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0024,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1137
+  },
+  {
+   "n": 116,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1157
+  },
+  {
+   "n": 117,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    1.977,
+    2.241
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.118
+  },
+  {
+   "n": 118,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1197
+  },
+  {
+   "n": 119,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1215
+  },
+  {
+   "n": 120,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1231
+  },
+  {
+   "n": 121,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0028,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1255
+  },
+  {
+   "n": 122,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0025,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1276
+  },
+  {
+   "n": 123,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.13
+  },
+  {
+   "n": 124,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0024,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.132
+  },
+  {
+   "n": 125,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1334
+  },
+  {
+   "n": 126,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0033,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1362
+  },
+  {
+   "n": 127,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0024,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1382
+  },
+  {
+   "n": 128,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1402
+  },
+  {
+   "n": 129,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1421
+  },
+  {
+   "n": 130,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1444
+  },
+  {
+   "n": 131,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1462
+  },
+  {
+   "n": 132,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    2.16,
+    2.424
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1478
+  },
+  {
+   "n": 133,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0024,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1498
+  },
+  {
+   "n": 134,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1518
+  },
+  {
+   "n": 135,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1542
+  },
+  {
+   "n": 136,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0025,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1563
+  },
+  {
+   "n": 137,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1591
+  },
+  {
+   "n": 138,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1608
+  },
+  {
+   "n": 139,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1624
+  },
+  {
+   "n": 140,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.003,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.165
+  },
+  {
+   "n": 141,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1669
+  },
+  {
+   "n": 142,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0033,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1697
+  },
+  {
+   "n": 143,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1715
+  },
+  {
+   "n": 144,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1728
+  },
+  {
+   "n": 145,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.002,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1745
+  },
+  {
+   "n": 146,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    2.161,
+    2.425
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1771
+  },
+  {
+   "n": 147,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1798
+  },
+  {
+   "n": 148,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.003,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1823
+  },
+  {
+   "n": 149,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.185
+  },
+  {
+   "n": 150,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1864
+  },
+  {
+   "n": 151,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0033,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1892
+  },
+  {
+   "n": 152,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0024,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1913
+  },
+  {
+   "n": 153,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1932
+  },
+  {
+   "n": 154,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1956
+  },
+  {
+   "n": 155,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.1984
+  },
+  {
+   "n": 156,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2
+  },
+  {
+   "n": 157,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2026
+  },
+  {
+   "n": 158,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2046
+  },
+  {
+   "n": 159,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2061
+  },
+  {
+   "n": 160,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2075
+  },
+  {
+   "n": 161,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.003,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.21
+  },
+  {
+   "n": 162,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2119
+  },
+  {
+   "n": 163,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2137
+  },
+  {
+   "n": 164,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2165
+  },
+  {
+   "n": 165,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2187
+  },
+  {
+   "n": 166,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2207
+  },
+  {
+   "n": 167,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2234
+  },
+  {
+   "n": 168,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.003,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.226
+  },
+  {
+   "n": 169,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2287
+  },
+  {
+   "n": 170,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.003,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2313
+  },
+  {
+   "n": 171,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0022,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2331
+  },
+  {
+   "n": 172,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0018,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2346
+  },
+  {
+   "n": 173,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.04,
+   "wood_m3": 0.0009,
+   "z_m": [
+    2.319,
+    2.583
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2354
+  },
+  {
+   "n": 174,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2373
+  },
+  {
+   "n": 175,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2392
+  },
+  {
+   "n": 176,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.242
+  },
+  {
+   "n": 177,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2447
+  },
+  {
+   "n": 178,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0022,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2466
+  },
+  {
+   "n": 179,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.003,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2491
+  },
+  {
+   "n": 180,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0024,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2512
+  },
+  {
+   "n": 181,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0025,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2533
+  },
+  {
+   "n": 182,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0022,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2552
+  },
+  {
+   "n": 183,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2569
+  },
+  {
+   "n": 184,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2583
+  },
+  {
+   "n": 185,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.002,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2601
+  },
+  {
+   "n": 186,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2614
+  },
+  {
+   "n": 187,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2634
+  },
+  {
+   "n": 188,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.05,
+   "wood_m3": 0.0012,
+   "z_m": [
+    2.48,
+    2.744
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2644
+  },
+  {
+   "n": 189,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2662
+  },
+  {
+   "n": 190,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0026,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2684
+  },
+  {
+   "n": 191,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2711
+  },
+  {
+   "n": 192,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0025,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2732
+  },
+  {
+   "n": 193,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2745
+  },
+  {
+   "n": 194,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2772
+  },
+  {
+   "n": 195,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2792
+  },
+  {
+   "n": 196,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0025,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2813
+  },
+  {
+   "n": 197,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0026,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2835
+  },
+  {
+   "n": 198,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.003,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.286
+  },
+  {
+   "n": 199,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0025,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2881
+  },
+  {
+   "n": 200,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2895
+  },
+  {
+   "n": 201,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.002,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2912
+  },
+  {
+   "n": 202,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0028,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2936
+  },
+  {
+   "n": 203,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.05,
+   "wood_m3": 0.0011,
+   "z_m": [
+    2.47,
+    2.734
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2945
+  },
+  {
+   "n": 204,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2972
+  },
+  {
+   "n": 205,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.003,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.2998
+  },
+  {
+   "n": 206,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3025
+  },
+  {
+   "n": 207,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.003,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.305
+  },
+  {
+   "n": 208,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3072
+  },
+  {
+   "n": 209,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0018,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3088
+  },
+  {
+   "n": 210,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3102
+  },
+  {
+   "n": 211,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0025,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3124
+  },
+  {
+   "n": 212,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.003,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.315
+  },
+  {
+   "n": 213,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0018,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3165
+  },
+  {
+   "n": 214,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0025,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3186
+  },
+  {
+   "n": 215,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3213
+  },
+  {
+   "n": 216,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0018,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3228
+  },
+  {
+   "n": 217,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.05,
+   "wood_m3": 0.0012,
+   "z_m": [
+    2.634,
+    2.898
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3238
+  },
+  {
+   "n": 218,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3254
+  },
+  {
+   "n": 219,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0026,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3276
+  },
+  {
+   "n": 220,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0026,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3297
+  },
+  {
+   "n": 221,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0032,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3325
+  },
+  {
+   "n": 222,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0033,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3353
+  },
+  {
+   "n": 223,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3372
+  },
+  {
+   "n": 224,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0025,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3394
+  },
+  {
+   "n": 225,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0026,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3416
+  },
+  {
+   "n": 226,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0028,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.344
+  },
+  {
+   "n": 227,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3466
+  },
+  {
+   "n": 228,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0028,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.349
+  },
+  {
+   "n": 229,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3514
+  },
+  {
+   "n": 230,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0028,
+   "z_m": [
+    2.641,
+    2.905
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3538
+  },
+  {
+   "n": 231,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3552
+  },
+  {
+   "n": 232,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3566
+  },
+  {
+   "n": 233,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3582
+  },
+  {
+   "n": 234,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0028,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3606
+  },
+  {
+   "n": 235,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3629
+  },
+  {
+   "n": 236,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3643
+  },
+  {
+   "n": 237,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.003,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3668
+  },
+  {
+   "n": 238,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3685
+  },
+  {
+   "n": 239,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0022,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3704
+  },
+  {
+   "n": 240,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.003,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3729
+  },
+  {
+   "n": 241,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0023,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3748
+  },
+  {
+   "n": 242,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0024,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3769
+  },
+  {
+   "n": 243,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3783
+  },
+  {
+   "n": 244,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0018,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3799
+  },
+  {
+   "n": 245,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3814
+  },
+  {
+   "n": 246,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    1.645,
+    1.909
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3829
+  },
+  {
+   "n": 247,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3848
+  },
+  {
+   "n": 248,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3868
+  },
+  {
+   "n": 249,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0025,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.389
+  },
+  {
+   "n": 250,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0028,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3914
+  },
+  {
+   "n": 251,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0033,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3941
+  },
+  {
+   "n": 252,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3964
+  },
+  {
+   "n": 253,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.3982
+  },
+  {
+   "n": 254,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4
+  },
+  {
+   "n": 255,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0032,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4028
+  },
+  {
+   "n": 256,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.002,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4045
+  },
+  {
+   "n": 257,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4062
+  },
+  {
+   "n": 258,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0021,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4079
+  },
+  {
+   "n": 259,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0025,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.41
+  },
+  {
+   "n": 260,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    1.661,
+    1.925
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4125
+  },
+  {
+   "n": 261,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.415
+  },
+  {
+   "n": 262,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4177
+  },
+  {
+   "n": 263,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0018,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4193
+  },
+  {
+   "n": 264,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4209
+  },
+  {
+   "n": 265,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0023,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4229
+  },
+  {
+   "n": 266,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4255
+  },
+  {
+   "n": 267,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0026,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4277
+  },
+  {
+   "n": 268,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4291
+  },
+  {
+   "n": 269,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4314
+  },
+  {
+   "n": 270,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4329
+  },
+  {
+   "n": 271,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4355
+  },
+  {
+   "n": 272,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.437
+  },
+  {
+   "n": 273,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0026,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4392
+  },
+  {
+   "n": 274,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0022,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4411
+  },
+  {
+   "n": 275,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.03,
+   "wood_m3": 0.0008,
+   "z_m": [
+    1.531,
+    1.795
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4417
+  },
+  {
+   "n": 276,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0022,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4436
+  },
+  {
+   "n": 277,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0024,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4456
+  },
+  {
+   "n": 278,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.11,
+   "wood_m3": 0.0027,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4479
+  },
+  {
+   "n": 279,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0017,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4494
+  },
+  {
+   "n": 280,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0016,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4508
+  },
+  {
+   "n": 281,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.07,
+   "wood_m3": 0.0018,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4523
+  },
+  {
+   "n": 282,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.14,
+   "wood_m3": 0.0033,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4551
+  },
+  {
+   "n": 283,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4567
+  },
+  {
+   "n": 284,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4592
+  },
+  {
+   "n": 285,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.0019,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4608
+  },
+  {
+   "n": 286,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.09,
+   "wood_m3": 0.0022,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4626
+  },
+  {
+   "n": 287,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.12,
+   "wood_m3": 0.0029,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4651
+  },
+  {
+   "n": 288,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.13,
+   "wood_m3": 0.0031,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4678
+  },
+  {
+   "n": 289,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.1,
+   "wood_m3": 0.0025,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4699
+  },
+  {
+   "n": 290,
+   "stage": "roof",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.08,
+   "wood_m3": 0.002,
+   "z_m": [
+    1.54,
+    1.804
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.4715
+  },
+  {
+   "n": 291,
+   "stage": "ridge",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 4.1,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.4802,
+   "z_m": [
+    2.642,
+    3.094
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.8798
+  },
+  {
+   "n": 292,
+   "stage": "door",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.4,
+   "wood_m3": 0.0357,
+   "z_m": [
+    0.215,
+    1.683
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.9101
+  },
+  {
+   "n": 293,
+   "stage": "door",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.4,
+   "wood_m3": 0.0357,
+   "z_m": [
+    0.215,
+    1.683
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.9404
+  },
+  {
+   "n": 294,
+   "stage": "door",
+   "what": "доска",
+   "logs": 0,
+   "log_m": 0.0,
+   "boards": 1,
+   "board_m2": 0.4,
+   "wood_m3": 0.0357,
+   "z_m": [
+    0.215,
+    1.683
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.9708
+  },
+  {
+   "n": 295,
+   "stage": "kozly",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.23,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0086,
+   "z_m": [
+    -0.121,
+    0.988
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.9781
+  },
+  {
+   "n": 296,
+   "stage": "kozly",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.23,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0086,
+   "z_m": [
+    -0.121,
+    0.988
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.9854
+  },
+  {
+   "n": 297,
+   "stage": "kozly",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.23,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0086,
+   "z_m": [
+    -0.121,
+    0.988
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 0.9927
+  },
+  {
+   "n": 298,
+   "stage": "kozly",
+   "what": "бревно",
+   "logs": 1,
+   "log_m": 1.23,
+   "boards": 0,
+   "board_m2": 0.0,
+   "wood_m3": 0.0086,
+   "z_m": [
+    -0.121,
+    0.988
+   ],
+   "logs_share_after": 1.0,
+   "boards_share_after": 1.0
+  }
+ ]
+}

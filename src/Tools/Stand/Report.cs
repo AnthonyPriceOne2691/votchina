@@ -92,9 +92,8 @@ public static class Report
         string json = Path.Combine(dir, "layer0.json");
         File.WriteAllText(digest, Digest(r) + "\n");
         // последние прогоны отдельных команд — разделами владельцу: замер скорости и честность карт
-        string speed = Path.Combine(dir, Runs.Speed.File), maps = Path.Combine(dir, Runs.Maps.File);
-        File.WriteAllText(owner, Owner(r) + (File.Exists(speed) ? Section("Скорость ядра — последний замер", File.ReadAllLines(speed)) : "")
-            + (File.Exists(maps) ? Section("Честность карт — последний прогон", File.ReadAllLines(maps)) : ""));
+        var runs = r.RunFiles ?? Runs.Read(dir); // check читает файлы прогонов один раз — здесь их не перечитывает
+        File.WriteAllText(owner, Owner(r) + RunSection(runs, Runs.Speed, "Скорость ядра — последний замер") + RunSection(runs, Runs.Maps, "Честность карт — последний прогон"));
         File.WriteAllText(json, JsonSerializer.Serialize(new
         {
             tables = r.TablesHash,
@@ -105,6 +104,11 @@ public static class Report
         }, JsonOut));
         return [digest, owner, json];
     }
+
+    static string RunSection(IEnumerable<Runs.RunFile> runs, Runs.Kind k, string title) =>
+        runs.FirstOrDefault(f => f.Kind == k) is { } f
+            ? f.Error is not null ? Section(title, [$"reports/latest/{k.File} не прочесть: {f.Error}"]) : Section(title, f.Lines ?? [])
+            : "";
 
     /// <summary>Последний прогон отдельной команды (reports/latest/*.txt): шапка с датой и строки — списком.</summary>
     static string Section(string title, string[] lines) =>

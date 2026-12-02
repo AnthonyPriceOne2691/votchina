@@ -1,0 +1,74 @@
+using System.Globalization;
+using Godot;
+
+namespace Votchina.Game;
+
+/// <summary>
+/// Самопроверка лупы (проверка кода 30.11; механика 6.8 «открыта одна»): лупа ведётся синхронно, ровным шагом 1/60 с,
+/// до первого кадра сцены — по избам с вырезом по очереди, потом «быстрым курсором» (каждые 2 кадра — другая изба),
+/// потом курсор уводят. Мимо, если:
+/// - больше наполовину открыто две постройки сразу (на переходе прежняя не отпущена без задержки);
+/// - наведённая не открылась, отведённая не закрылась;
+/// - убранство загружено не только у тех, на кого наводили (оно грузится при первом наведении);
+/// - с экраном: lupa_open открытой постройки не дошёл до шейдера её сеток (без экрана Godot его назад не отдаёт).
+/// Подсадки lupatwo, lupadelay, lupastuck, lupaload, lupaparam — самопроверка обязана сказать «мимо».
+/// </summary>
+public static class LupaCheck
+{
+    const float Dt = 1f / 60f;
+
+    public static List<string> Run(Lupa lupa, bool renderer)
+    {
+        ArgumentNullException.ThrowIfNull(lupa);
+        var bad = new List<string>();
+        var houses = lupa.Cuts.Where(c => c.CutMeshCount > 0).Take(4).ToList();
+        if (houses.Count < 2)
+            return ["лупу не проверить: построек с вырезом меньше двух"];
+        int most = 0;
+        foreach (var target in houses)
+        {
+            most = Math.Max(most, Drive(lupa, target, 0.8f));
+            if (target.Openness < 0.99f)
+                bad.Add($"лупа: {Name(target)} не открылась — открыта на {target.Openness:0.##}");
+            foreach (var other in lupa.Cuts.Where(c => c != target && c.Openness > 0.01f))
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"лупа: {Name(other)} не закрывается — открыта на {other.Openness:0.##}, наведена {Name(target)}"));
+            if (renderer && !Reached(target))
+                bad.Add($"lupa_open не доходит до шейдера: {Name(target)} открыта, а у её сеток вырез закрыт");
+        }
+        for (int k = 0; k < 40; k++)
+            most = Math.Max(most, Drive(lupa, houses[k % houses.Count], 2 * Dt));
+        if (most > 1)
+            bad.Add($"лупа: открыты две — больше наполовину открыто {most} построек сразу");
+        Drive(lupa, null, 0.8f);
+        foreach (var cut in lupa.Cuts.Where(c => c.Openness > 0.01f))
+            bad.Add(string.Create(CultureInfo.InvariantCulture, $"лупа: {Name(cut)} не закрывается — курсор увели, открыта на {cut.Openness:0.##}"));
+        int loaded = lupa.Cuts.Count(c => c.InteriorLoaded), hovered = houses.Count(c => c.InteriorLoaded);
+        if (loaded > hovered)
+            bad.Add($"убранство загружено сразу у всех: у {loaded} построек, наводили на {houses.Count}");
+        foreach (var cut in lupa.Cuts)
+            cut.Force(0f);
+        GD.Print($"лупа: проверено {houses.Count} изб, больше наполовину открыто сразу не больше {most}, убранство загружено у {loaded}" +
+            (renderer ? ", lupa_open в шейдерах сверен" : ", lupa_open без экрана не сверить"));
+        return bad;
+    }
+
+    /// <summary>Ведёт лупу на target (null — курсор увели) seconds секунд; ответ — сколько больше наполовину открыто сразу.</summary>
+    static int Drive(Lupa lupa, LupaCut? target, float seconds)
+    {
+        int most = 0;
+        for (float t = 0f; t < seconds - 1e-4f; t += Dt)
+        {
+            lupa.Assign(target);
+            foreach (var cut in lupa.Cuts)
+                cut.Step(Dt);
+            most = Math.Max(most, lupa.Cuts.Count(c => c.Openness > 0.5f));
+        }
+        return most;
+    }
+
+    /// <summary>lupa_open открытой постройки дошёл до каждой её сетки с вырезом (значение — из сервера отрисовки).</summary>
+    static bool Reached(LupaCut cut) =>
+        cut.CutMeshes.All(m => m.GetInstanceShaderParameter("lupa_open") is { VariantType: Variant.Type.Float } v && v.AsSingle() > 0.99f);
+
+    static string Name(LupaCut cut) => cut.GetParent()?.Name.ToString() ?? cut.Name.ToString();
+}

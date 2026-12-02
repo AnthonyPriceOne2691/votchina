@@ -76,9 +76,20 @@ public partial class Main : Node3D
             HeightAt = scene.Ground.HeightAt,
         };
         var look = launch.At is { } at ? new Vector3(at.X, scene.Ground.HeightAt(at.X, at.Z), at.Z) : scene.Site;
+        if (launch.View == "near")
+            rig.Nearest = 10f;   // только снимок: лупа вблизи
+        if (launch.View == "eave")
+        {
+            // только снимок: стреха избы сбоку, вдоль конька с заднего фронтона — у волокового окна боковой стены (−X)
+            rig.Nearest = 8f;
+            rig.Pitch = 10f;
+            look += new Vector3(-3.9f, 0f, 1.5f);
+        }
         Aim(rig, launch.View, look);
         if (launch.Yaw is float yaw)
             rig.GoalYaw = Mathf.DegToRad(yaw);
+        if (launch.Pitch is float pitch && (launch.Snap is not null || launch.CheckFrames > 0))
+            rig.Pitch = pitch;   // в игре наклон — по расстоянию (визуальный стиль §2)
         AddChild(rig);
 
         var clock = new SunClock
@@ -90,18 +101,7 @@ public partial class Main : Node3D
             Cascades = launch.Shadows,
         };
         AddChild(clock);
-        wind = SceneParts.AddWind(this, launch);
-        smoke = SceneParts.AddSmoke(this, launch, scene, wind, clock, rig);
-        RenderModes.Apply(GetViewport(), launch.Aa);
-        AddChild(new ViewPanel
-        {
-            Name = "ViewPanel",
-            AaMode = launch.Aa,
-            Clock = clock,
-            Wind = wind,
-            World = scene.Look.GetChildren().OfType<WorldEnvironment>().First(),
-            StartOpen = launch.Panel,
-        });
+        (wind, smoke) = SceneParts.AddLife(this, launch, scene, clock, rig);
         AddMode(scene, rig, clock);
         if (launch.CheckFrames > 0 && !SceneParts.CheckScene(scene))
             GetTree().Quit(1);
@@ -123,24 +123,28 @@ public partial class Main : Node3D
         {
             Name = "Ground", Map = game.W.Map, Seed = (int)(game.W.Settings.Seed % int.MaxValue), Fault = launch.Fault ?? "",
         };
-        AddChild(ground);
+        ground.Prepare();   // природная земля — раньше сеток: по ней встают постройки, под ними — площадки
 
         string lookPath = Looks.First(p => ResourceLoader.Exists(p));
-        var look = GD.Load<PackedScene>(lookPath).Instantiate<Node3D>();
+        var look = Res.Load<PackedScene>(lookPath).Instantiate<Node3D>();
         AddChild(look);
 
-        var placed = StartBuildings.Place(this, game, ground.HeightAt);
+        var placed = StartBuildings.Place(this, game, ground.FootAt);
+        var roofs = StartBuildings.RoofPlaces(placed);
+        var pads = StartBuildings.Pads(placed);
         var houses = placed.Where(p => p.Type == "house").Select(p => p.At).ToList();
         string izbaPath = placed.FirstOrDefault(p => p.Type == "house" && p.Model.Length > 0)?.Model ?? "";
         var map = game.W.Map;
         Vector3 site = houses.Count > 0 ? houses[0]
             : new Vector3((map.StartX + 0.5f) * Ground.Cell, 0f, (map.StartY + 0.5f) * Ground.Cell);
-        site.Y = ground.HeightAt(site.X, site.Z);
 
         var smoke = placed.SelectMany(p => p.Smoke).ToList();
-        int village = TestVillage.Build(this, site, launch.Village, ground.HeightAt,
-            (x, z) => ground.HeightAt(x, z) > 0.2f && placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f), smoke);
-        return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village, placed, smoke, missing);
+        int village = TestVillage.Build(this, site, launch.Village, ground.NaturalAt, ground.FootAt,
+            (x, z) => placed.TrueForAll(p => new Vector2(p.At.X - x, p.At.Z - z).Length() > 9f), smoke, roofs, pads);
+        ground.Level(pads);
+        AddChild(ground);
+        site.Y = ground.HeightAt(site.X, site.Z);
+        return new Scenery(party, ground, look, lookPath, izbaPath, houses, site, village, placed, smoke, missing, roofs);
     }
 
     /// <summary>Что делает окно: замер, снимок или игра (с самопроверкой камеры по ключу).</summary>
@@ -221,6 +225,8 @@ public partial class Main : Node3D
         {
             "izba" => (28f, -20f),
             "close" => (CameraRig.MinDistance, -20f),
+            "near" => (10f, -20f),
+            "eave" => (14f, 180f),
             "far" => (220f, 0f),
             _ => (70f, -20f),
         };
@@ -261,4 +267,4 @@ public partial class Main : Node3D
 /// <summary>Что построено на сцене: партия ядра, земля, свет, избы старта; Site — первая изба (точка камеры).</summary>
 internal sealed record Scenery(
     NewParty Party, Ground Ground, Node3D Look, string LookPath, string IzbaPath, List<Vector3> Houses, Vector3 Site, int Village,
-    IReadOnlyList<Placed> Placed, IReadOnlyList<SmokeSource> Smoke, int MissingAngles);
+    IReadOnlyList<Placed> Placed, IReadOnlyList<SmokeSource> Smoke, int MissingAngles, IReadOnlyList<RoofPlace> Roofs);

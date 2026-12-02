@@ -89,7 +89,7 @@ public static class MapGen
 /// </summary>
 internal sealed partial class MapBuilder
 {
-    /// <summary>Площадка старта: амбар 3×2 и две избы 2×2 — земля под стройку, без предметов, ровная.</summary>
+    /// <summary>Площадка старта: амбар 3×4 и две избы 2×2 — земля под стройку, без предметов, ровная.</summary>
     internal const int StartPadCells = 5;
     const int BankMin16 = 96;        // ближний берег русла от старта: 6…8,5 клетки (в 1/16 клетки)
     const int BankMax16 = 136;

@@ -235,6 +235,67 @@ public static class ThresholdTests
         Assert.True(T14(hard).Count > 0 && T14(hard).All(f => f.Verdict == Verdict.Miss), "уровень подняли в файле — «мимо»");
     }
 
+    // ---------- раздел window: пороги самопроверки окна (заявки клиента 30.11) ----------
+
+    /// <summary>Ключи раздела — уговор с окном: оно читает их по имени, и переименование в стенде сломало бы его самопроверку.</summary>
+    static readonly string[] WindowKeys = ["p95_m", "max_m", "near_water_max_m", "smoke_inside_m", "pad_m", "gap_slack_m"];
+
+    [Test("заявки клиента 30.11: пороги окна — в stand/checks.json, раздел window; ключи — уговор с окном")]
+    public static void Window_thresholds_live_in_the_checks_file()
+    {
+        var (_, checks, errors) = StandDataLoader.Load(Stand);
+        Assert.Equal(0, errors.Count, "файлы стенда читаются: " + string.Join("; ", errors.Select(e => e.Text)));
+        var all = checks!.Window.All().ToList();
+        Assert.Equal(string.Join(", ", WindowKeys), string.Join(", ", all.Select(w => w.Key)), "ключи — те, что читает окно");
+        foreach (var (key, p) in all)
+        {
+            Assert.Equal("stand.checks.window." + key, p.Path, "путь числа — по ключу файла, как его видит окно");
+            Assert.Equal("м", p.Unit, key + ": метры");
+            Assert.True(p.V is { } v && v >= Fx.Zero, key + ": число есть и не меньше нуля");
+        }
+    }
+
+    [Probe("А1")]
+    [Test("заявки клиента 30.11: раздел window читается строго — без раздела, ключа, числа или метров стенд красный")]
+    public static void Window_section_is_read_strictly()
+    {
+        static JsonNode Window(JsonNode root, string key, Action<JsonObject> act)
+        {
+            act(root["window"]![key]!.AsObject());
+            return root;
+        }
+        var cases = new (string What, string Says, Func<JsonNode, JsonNode> Patch)[]
+        {
+            ("нет раздела", "window", root => { root.AsObject().Remove("window"); return root; }),
+            ("нет ключа", "pad_m", root => { root["window"]!.AsObject().Remove("pad_m"); return root; }),
+            ("ключ с опечаткой", "лишнее поле «p95»", root => { root["window"]!["p95"] = root["window"]!["p95_m"]!.DeepClone(); return root; }),
+            ("нет числа", "window.gap_slack_m", root => Window(root, "gap_slack_m", w => w.Remove("v"))),
+            ("сантиметры", "window.p95_m: единица «см», а окно читает метры", root => Window(root, "p95_m", w => { w["unit"] = "см"; w["v"] = 2; })),
+            ("миллиметры", "window.smoke_inside_m: единица «мм»", root => Window(root, "smoke_inside_m", w => w["unit"] = "мм")),
+            ("меньше нуля", "window.max_m: −0,35 — допуск окна не бывает меньше нуля", root => Window(root, "max_m", w => w["v"] = -0.35)),
+        };
+        foreach (var (what, says, patch) in cases)
+        {
+            var r = Checks(patch);
+            var a1 = r.Findings.Where(f => f.Key.StartsWith("А1:stand/checks.json", StringComparison.Ordinal)).ToList();
+            Assert.True(a1.Count > 0 && a1.All(f => f.Verdict == Verdict.Miss), what + ": «мимо» А1 у stand/checks.json");
+            Assert.True(a1.Any(f => f.Text.Contains(says, StringComparison.Ordinal)), $"{what}: сказано, что не так — «{says}»: {string.Join(" | ", a1.Select(f => f.Text))}");
+            Assert.True(r.DataBroken, what + ": стенд красный, а не тише");
+        }
+        var zero = Checks(root => Window(root, "gap_slack_m", w => w["v"] = 0));
+        Assert.True(Get(zero, "А1:stand/checks.json") is null, "допуск 0 — строже некуда, но не ошибка: решает судья");
+        // обязателен каждый ключ и каждое число: окно ищет их по имени (порча 30.11: необязательный gap_slack_m прошёл бы)
+        foreach (string key in WindowKeys)
+            foreach (var (what, cut) in new (string, Action<JsonObject>)[] { ("нет ключа", w => w.Remove(key)), ("нет числа", w => w[key]!.AsObject().Remove("v")) })
+            {
+                var root = JsonNode.Parse(Stand("checks"))!;
+                cut(root["window"]!.AsObject());
+                var (_, _, errors) = StandDataLoader.Load(n => n == "checks" ? root.ToJsonString() : Stand(n));
+                Assert.True(errors.Any(e => (e.Path + " " + e.Text).Contains(key, StringComparison.Ordinal)),
+                    $"{key}: {what} — ошибка загрузки с именем ключа: {string.Join(" | ", errors.Select(e => e.Text))}");
+            }
+    }
+
     [Test("свежая проверка 29.11: порог 0,125 печатался как «0,12»")]
     public static void Band_shows_the_threshold_exactly()
     {

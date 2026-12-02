@@ -35,7 +35,7 @@ public static class DoorTests
         if (n != "buildings") return text;
         var root = JsonNode.Parse(text)!;
         construction(root["construction"]!.AsObject());
-        TestWorld.Plain(root); // сдвиг двери — только где его сдвинул тест; обводов нет, амбар 3×2
+        TestWorld.Plain(root); // сдвиг двери — только где его сдвинул тест; обводов нет
         if (door is { } d) root["buildings"]!.AsArray().First(x => (string?)x!["id"] == who)!["door_offset"] = d;
         return root.ToJsonString();
     });
@@ -331,7 +331,7 @@ public static class DoorTests
             Assert.True(err is not null && err.Text.Contains(says, StringComparison.Ordinal), $"сдвиг двери {door} м: " + string.Join("; ", r.Errors.Select(e => e.Text)));
         }
         Assert.True(Load(_ => { }, 2.99).Ok, "2,99 м — ещё на передней стене избы в 6 м");
-        // амбар 3×2: передняя стена — ширина, 9 м; 4 м от середины — на ней, хоть боковая стена и 6 м
+        // амбар 3×4: передняя стена — ширина, 9 м; 4 м от середины — на ней, 4,5 м — уже угол
         Assert.True(Load(_ => { }, 4.0, "barn").Ok, "амбар: дверь в 4 м от середины — на передней стене в 9 м");
         Assert.True(Load(_ => { }, 4.5, "barn").Errors.Any(e => e.Path == "buildings.barn.door_offset"), "амбар: 4,5 м — уже угол");
     }

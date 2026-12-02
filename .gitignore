@@ -27,7 +27,9 @@ __pycache__/
 # Чужие статьи и книги (PDF) — только локально: раздавать их из публичного репозитория нельзя
 docs/research/pdf/
 
-# Замок сборки стенда (stand.sh)
+# Замок сборки стенда (stand.sh): flock и метки сторожа; .stand.lock/ — прежний замок, до 30.11
+.stand.flock
+.stand.flock.*
 .stand.lock/
 # исходники фотофактур крупнее 2K — не в git (docs/лицензии.md)
 art/textures/src/

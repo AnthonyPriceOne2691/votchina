@@ -44,11 +44,16 @@ public static class GlossaryChecks
 
     internal sealed record Term(string Id, string Word, string? Status, List<string> Names, List<string> Avoid, List<string> Ok);
 
+    /// <summary>Анахронизм (список anachronisms): слово с формами, уровень записи («не было», «не подтверждено»…), почему.</summary>
+    internal sealed record Anachronism(string Word, List<string> Forms, string Level, string Why, List<string> Ok);
+
     /// <summary>Словарь, как его поняла сверка, и счёт мест для «проверено».</summary>
     internal sealed class Glossary
     {
         public List<Gone> Gone { get; } = [];
         public List<Term> Terms { get; } = [];
+        public List<Anachronism> Anachronisms { get; } = [];
+        public int AnachronismHits { get; set; }
         public int Docs { get; set; }
         public int Hits { get; set; }
         public int Phrases { get; set; }
@@ -72,6 +77,17 @@ public static class GlossaryChecks
                 continue;
             }
             g.Gone.Add(new(word, [word, .. List(o, "also", word, lv, f)], Text(o, "replaced_by"), Text(o, "since"), List(o, "ok_phrases", word, lv, f)));
+        }
+        foreach (var (n, a) in Records(root, "anachronisms", lv, f))
+        {
+            string word = Text(a, "word");
+            if (word.Length == 0)
+            {
+                f.Add(K0(lv, $"К0:glossary:anachronisms:{n}", $"stand/glossary.json: anachronisms, запись {n} — без word",
+                    $"записано {Cut(a.ToJsonString())}; запись в сверку не идёт"));
+                continue;
+            }
+            g.Anachronisms.Add(new(word, [word, .. List(a, "also", word, lv, f)], Text(a, "level"), Text(a, "why"), List(a, "ok_phrases", word, lv, f)));
         }
         foreach (var (_, t) in Records(root, "terms", lv, f))
         {
@@ -100,9 +116,11 @@ public static class GlossaryChecks
     /// <summary>Статус термина — из тех, что знает код; иначе К0 и null: «вместо» у термина не проверяется, и это видно.</summary>
     static string? Status(JsonObject t, string id, string word, Levels? lv, List<Finding> f)
     {
-        string status = t["status"] is JsonValue v && v.TryGetValue(out string? s) ? s : "";
-        if (Known.Contains(status)) return status;
-        f.Add(K0(lv, $"К0:glossary:{id}:status", $"stand/glossary.json: у «{word}» статус «{status}» не из списка",
+        string? status = t["status"] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
+        if (status is not null && Known.Contains(status)) return status;
+        // не строка — сырой JSON: «статус 5», «статус null», а не пустые «» (проверка 30.11)
+        string shown = status is not null ? $"«{status}»" : t.TryGetPropertyValue("status", out var raw) ? Cut(raw?.ToJsonString() ?? "null") : "— нет поля";
+        f.Add(K0(lv, $"К0:glossary:{id}:status", $"stand/glossary.json: у «{word}» статус {shown} не из списка",
             $"статусы — {string.Join(", ", Known)}; пока статус не из них, «вместо» у термина не проверяется"));
         return null;
     }
@@ -200,14 +218,48 @@ public static class GlossaryChecks
         }
     }
 
+    /// <summary>
+    /// К5 — анахронизмы в живых документах (решение судьи 2026-11-30-словарь-вопросы-проверки, вопрос 6): слова из списка
+    /// anachronisms с формами — по тем же правилам, что ушедшие: целые слова, отметка рядом (<see cref="Before"/>,
+    /// <see cref="After"/>) или место внутри ok_phrases — законно («Монет нет», «вместо полиции»). Справка не живой документ:
+    /// там история. Уровень — ключ «К5» в stand/checks.json.
+    /// </summary>
+    internal static void Anachronisms(Glossary g, Func<string, string[]?> readDoc, Levels? lv, List<Finding> f)
+    {
+        var words = g.Anachronisms.Select(a => (A: a, Rx: Words(a.Forms), Ok: Words(a.Ok))).ToList();
+        int docs = 0;
+        foreach (string doc in ConsistencyChecks.LivingDocs)
+        {
+            var lines = readDoc(doc);
+            if (lines is null) continue;
+            docs++;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var (text, shown, len) = Joined(lines, i);
+                foreach (var (a, rx, okRx) in words)
+                {
+                    var ok = Spans(okRx, text);
+                    var hit = rx.Matches(text).FirstOrDefault(m => m.Index < len && !Inside(ok, m) && !Explained(text, len, m));
+                    if (hit is null) continue;
+                    g.AnachronismHits++;
+                    f.Add(new("К5", $"К5:{doc}:{i + 1}:{a.Word}", lv.Of(l => l.K5Anachronism), "0а",
+                        $"{doc}, строка {i + 1}: анахронизм «{Show(shown, hit)}»",
+                        $"{a.Level}: {a.Why}: {Trim(lines[i])}"));
+                }
+            }
+        }
+        f.Add(new("К5", "К5", Verdict.Info, "0а", "сверка анахронизмов", $"документов {docs}, слов {g.Anachronisms.Count}, мест {g.AnachronismHits}"));
+    }
+
     /// <summary>Строка «проверено» для К3: счёт мест обоих шагов.</summary>
     internal static Finding Summary(Glossary g) => new("К3", "К3", Verdict.Info, "0а", "сверка ушедших слов и слов «вместо»",
         $"документов {g.Docs}, слов {g.Gone.Count}, мест {g.Hits}; «вместо» — слов {g.Phrases}, мест {g.StrictHits}, подсказок {g.Hints}");
 
     /// <summary>
     /// Слова «вместо» по терминам; одно слово у нескольких терминов — одна запись: строгое, если строго хоть у одного.
-    /// Слово, которое уже в ушедших, здесь не проверяется. Порядок — длинные первыми: место берёт длинное слово
-    /// («водяная мельница», а не «мельница» внутри неё).
+    /// Слово, которое уже в ушедших, здесь не проверяется. Порядок — сначала строгие, потом подсказки, внутри — длинные
+    /// первыми: место берёт длинное слово («водяная мельница», а не «мельница» внутри неё), а строгое слово внутри длинной
+    /// подсказки не прячется под ней (проверка 30.11).
     /// </summary>
     static List<Avoided> Avoid(Glossary g)
     {
@@ -226,7 +278,7 @@ public static class GlossaryChecks
                 a.Ok.AddRange(t.Ok);
             }
         }
-        return [.. avoid.Values.OrderByDescending(a => Norm(a.Word).Length).ThenBy(a => a.Word, StringComparer.Ordinal)];
+        return [.. avoid.Values.OrderByDescending(a => a.Strict).ThenByDescending(a => Norm(a.Word).Length).ThenBy(a => a.Word, StringComparer.Ordinal)];
     }
 
     sealed class Avoided(string word)
