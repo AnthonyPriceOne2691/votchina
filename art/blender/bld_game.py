@@ -72,6 +72,10 @@ WHAT = {"log": "бревно", "board": "доска", "stake": "колышек",
 MATERIAL = ("log", "board")
 GAP_SIDE, GAP_FRONT = 1.5, 3.0      # полоса зазора у края участка (механика 14.9): с боков и сзади, перед дверью
 
+GROUND_NAME = dict(stones="камень", wall="нижний венец", post="столб", stulya="стул", mark="колышек разметки")
+WALK_KEYS = ("porch", "floor", "vymostka")    # ходовые части контура (walk): крыльцо со ступенями, вымостка, пол сеней
+MARK_OVER = 0.235    # колышек разметки вбит в землю: сбоку и сзади не дальше 0,235 м за участком (механика 14.9)
+
 
 def walls_stage(st):
     return st == "base" or st == "gable" or st.startswith("course")
@@ -110,14 +114,30 @@ def build(bid, seed):
     return mod, wood, props, info, trim
 
 
-def add_stakes(wood, info, seed):
-    """Колышки разметки по углам главного сруба (у постройки без сруба — где сказал вариант), свой поток случайностей."""
+def add_stakes(wood, info, seed, lot=None):
+    """Колышки разметки по углам главного сруба (у постройки без сруба — где сказал вариант), свой поток случайностей.
+    Колышек — у угла снаружи, в 0,12 м от наружных плоскостей; если так он выйдет за участок сбоку или сзади дальше
+    MARK_OVER (с толщиной 0,04 м), — у того же угла внутри линии стены, в 0,07 м от её внутренней плоскости: мимо
+    выпусков и углового камня (02.12)."""
     r2 = random.Random(seed * 31 + 7)
     light, end = g.hexs(g.PAL["wood_light"]), g.hexs(g.PAL["end_grain"])
     G = info.get("geom")
     if G is not None:
-        pts = [frame_pt(info, G["ox"] + sx * (G["ax"] + G["r"] + 0.12), G["oy"] + sy * (G["ay"] + G["r"] + 0.12))
-               for sx in (-1, 1) for sy in (-1, 1)]
+        def at(sx, sy, ix=False, iy=False):
+            dx = G["ax"] - G["r"] - 0.07 if ix else G["ax"] + G["r"] + 0.12
+            dy = G["ay"] - G["r"] - 0.07 if iy else G["ay"] + G["r"] + 0.12
+            return frame_pt(info, G["ox"] + sx * dx, G["oy"] + sy * dy)
+
+        def over(p):                                    # выступ колышка за участок сбоку и сзади (зад — +y Blender)
+            return max(abs(p[0]) - lot[0] / 2, p[1] - lot[1] / 2) + 0.04
+        pts = []
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                p = at(sx, sy)
+                if lot is not None and over(p) > MARK_OVER:
+                    p = next((q for q in (at(sx, sy, True), at(sx, sy, False, True), at(sx, sy, True, True))
+                              if over(q) <= MARK_OVER), p)
+                pts.append(p)
     else:
         pts = list(info["stakes_at"])
     for x, y in pts:
@@ -788,7 +808,7 @@ def make_one(bid, seed, out, ao_samples):
     bad = []
     nv_var = len(wood.V)
     plant_cov = coverage(nv_var + 12, wood.rec)[0]              # подсадка: 12 вершин без куска
-    add_stakes(wood, info, seed)
+    add_stakes(wood, info, seed, mod.LOT)
     n_stones = add_stones(wood, info, seed)
     outside, twice = coverage(len(wood.V), wood.rec)
     if outside or twice:
@@ -974,22 +994,8 @@ def make_one(bid, seed, out, ao_samples):
         Sb = b0["oc"] + np.array([b0["oax"][:, ia] * x + b0["oax"][:, ib] * y for x in (-0.03, 0.03) for y in (-0.03, 0.03)])
         if not through_boards([dict(P=Sb, lo=Sb.min(axis=0), hi=Sb.max(axis=0))], [b0], tol=min(0.02, float(b0["oh"].min()) * 0.5)):
             bad.append("подсадка «предмет в доске» не поймана")
-    # всё в участке, строго (участки 9×6 и 9×9): готовая постройка ниже 1,8 м с предметами двора
-    lot_over = None
-    if mod.LOT[0] == 9.0:                            # те же части, что у контура готовой постройки (без куч и кровли)
-        keep = [s for s in gorder if walls_stage(s)] + ["door", "window", "stones"] + list(FOOT_KIND)
-        LP = np.vstack([A[np.isin(stage_of[Pn], keep)]] + [it["P"] for it in items])
-        LP = LP[LP[:, 2] < vbase.FOOT_H]
-        W_, D_ = mod.LOT
-
-        def over(P):
-            return max(float(-W_ / 2 - P[:, 0].min()), float(P[:, 0].max() - W_ / 2),
-                       float(-D_ / 2 - P[:, 1].min()), float(P[:, 1].max() - D_ / 2))
-        lot_over = over(LP)
-        if lot_over > 0.0:
-            bad.append("постройка за участком %.0f×%.0f м на %.3f м" % (W_, D_, lot_over))
-        if over(np.vstack([LP, [[W_ / 2 + 0.01, 0.0, 0.5]]])) <= 0.0:
-            bad.append("подсадка «выход на 1 см» не поймана")
+    # «всё в участке строго» у 9×6 и 9×9 снято 02.12: его заменил выступ за участок по частям контура (vpiles.lot_over:
+    # сбоку и сзади до 0,7 м, спереди до 2,2 м) — концы брёвен 6 м штабеля лесорубов выходят до 7 см (механика 14.4)
     ends = [(items.index(solid[k]), n_, dv) for k, n_, dv in near_ends(solid, logs)]
     # подсадки: предмет посреди бревна стены и у торца бревна обязаны попасться
     if logs:
@@ -1107,6 +1113,13 @@ def make_one(bid, seed, out, ao_samples):
         bad += ["%s: %s" % (st["kind"], x) for x in pbad + lbad]
         if not all(plants.values()):
             bad.append("%s: подсадки не пойманы: %s" % (st["kind"], [k for k, v in plants.items() if not v]))
+    for st in info.get("loads", []):                 # штабели без кусков физики (лесорубы): ноша по balance/goods.json
+        loads, lbad = vpiles.load_check([props.wood], st["parts"], slotted=False)
+        plants = vpiles.load_plants([props.wood], st["parts"], slotted=False)
+        stacks_doc.append(dict(kind=st["kind"], loads=loads, plants_caught=sum(plants.values()), plants=len(plants)))
+        bad += ["%s: %s" % (st["kind"], x) for x in lbad]
+        if not all(plants.values()):
+            bad.append("%s: подсадки не пойманы: %s" % (st["kind"], [k for k, v in plants.items() if not v]))
     # кровли срубов не лежат одна на другой
     n_roofs, roof_gap = roofs_apart(roof_faces)
     if n_roofs > 1 and roof_gap < 0.05:
@@ -1190,7 +1203,7 @@ def make_one(bid, seed, out, ao_samples):
     # половины участка + 1,5 м, спереди + 3 м.
     half, half_z = mod.LOT[0] / 2, mod.LOT[1] / 2
     lim = {"-x": half + GAP_SIDE, "+x": half + GAP_SIDE, "-z": half_z + GAP_SIDE, "+z": half_z + GAP_FRONT}
-    low_x = [float(v.x) for v in fin_list if v.z < 1.5]
+    low_x = [float(v.x) for v in fin_list if v.z < vbase.FOOT_H]     # ниже 1,8 м — стена, и свес тоже (02.12)
     piles = dict(rule=vpiles.SITE_RULE + " Место — по рамке GLB кучи (vbase.pile_box), не ближе 3 см к концам брёвен, "
                                          "крыльцу и изгородям, в своей полосе.")
     pboxes, spans = {}, []
@@ -1215,8 +1228,12 @@ def make_one(bid, seed, out, ao_samples):
     for key, kind in FOOT_KIND.items():
         pts = [Vector(tuple(p)) for p in A[stage_of[Pn] == key]]
         if pts:
-            fparts.append((kind, pts))
+            fparts.append((kind, pts, key in WALK_KEYS))      # по крыльцу и вымостке ходят (walk)
     fparts = [p for p in fparts if p[1]]
+    # всё, что ниже 1,8 м и не вошло в стены, крыльцо и свои стадии (свесы кровли, концы слег), — стена (механика §12,
+    # геймдизайнер 02.12): часть на стреху — проекция той части кровли, что ниже 1,8 м
+    used = {s for s in gorder if walls_stage(s)} | {"door", "window", "stones", "mark"} | set(FOOT_KIND)
+    fparts += vpiles.low_parts([np.array([tuple(v) for v in by[pc["n"]]]) for pc in seq if pc["stage"] not in used])
     # предметы двора — кучками (части ближе 0,3 м в плане — одна кучка)
     cl_par = list(range(len(items)))
     for i in range(len(items)):
@@ -1267,14 +1284,53 @@ def make_one(bid, seed, out, ao_samples):
         bad.append("подсадка «куча за полосой» не поймана (%.3f)" % plant_strip)
     # готовая постройка за участком (механика §12 «Проходы», геймдизайнер 02.12): сбоку и сзади не дальше 0,7 м,
     # спереди — 2,2 м, по box_built_m; подсадки — постройка сдвинута назад, вперёд и вбок на 0,1 м за предел
-    lot_over_m, lbad = vpiles.lot_over(foot["box_built_m"], mod.LOT)
-    lot_plants = vpiles.lot_over_plants(foot["box_built_m"], mod.LOT)
+    lot_over_m, lbad = vpiles.lot_over(foot, mod.LOT)
+    lot_plants = vpiles.lot_over_plants(foot, mod.LOT, fparts + iparts)
+    # подсадка «ходовые как стена»: те же части, все walk = false, — выступ обязан вырасти там, где крыльцо или
+    # вымостка выходят дальше остального (у лечца — прежние 1,212 спереди): lot_over видит walk
+    wp_ = [q for p_ in foot["parts"] if p_.get("walk") for q in p_["poly"]]
+    if wp_:
+        hx_, hz_ = mod.LOT[0] / 2, mod.LOT[1] / 2
+        w_over = {"-x": -min(q[0] for q in wp_) - hx_, "+x": max(q[0] for q in wp_) - hx_,
+                  "-z": -min(q[1] for q in wp_) - hz_, "+z": max(q[1] for q in wp_) - hz_}
+        sides_ = [s for s in w_over if w_over[s] > lot_over_m[s] + 5e-4]
+        if sides_:
+            lw_ = vpiles.lot_over(vbase.footprint([p_[:2] for p_ in fparts] + iparts), mod.LOT)[0]
+            lot_plants["ходовые как стена"] = all(lw_[s] > lot_over_m[s] + 5e-4 for s in sides_)
+            foot_walk_plant = dict(sides=sides_, lot_over_all_solid_m=lw_)
     bad += lbad
     if not all(lot_plants.values()):
         bad.append("подсадки «выступ за участок» не пойманы: %s" % [k for k, v in lot_plants.items() if not v])
     foot["lot_over_m"] = lot_over_m
-    foot["rule"] += (" lot_over_m — выступ готовой постройки за участок по сторонам (box_built_m минус половина "
-                     "участка): сбоку и сзади не больше 0,7 м, спереди — 2,2 м (механика §12, проход между соседями 1,6 м).")
+    vpiles.foot_rule(foot)
+    # опора в участке (механика 14.9, геймдизайнер 02.12): сбоку и сзади ось стены и середины камней (у сруба на
+    # стульях — стульев) — внутри участка или на границе, всё на земле (ниже 0,1 м) — не дальше vpiles.GROUND_OVER_M,
+    # спереди — до 2,2 м; концы брёвен за наружной плоскостью стен висят; кучи не в счёт, колышки разметки — в счёт
+    srubs_ = info.get("srubs") or ([G] if G else [])
+    obox = [srub_box(info, G2) for G2 in srubs_]
+    axes_ = [("сруб %d" % (k + 1), b.x0 + G2["r"], b.x1 - G2["r"], b.y0 + G2["r"], b.y1 - G2["r"])
+             for k, (b, G2) in enumerate(zip(obox, srubs_))]
+    stones_ = [("камень", x, y) for G2 in info.get("srubs", []) if G2["z0"] - G2["r"] + 0.02 <= 0.05
+               for x, y, _, _ in vbase.plinth_specs([srub_box(info, G2)], G2["r"], G2["z0"] - G2["r"])]
+    stones_ += [("стул", pc["c"][0], pc["c"][1]) for pc in seq if pc["role"] == "stulya"]
+    gpieces = [(GROUND_NAME.get(pc["role"], FOOT_KIND.get(pc["stage"], pc["stage"])), [tuple(v) for v in by[pc["n"]]],
+                pc["role"] == "wall" and pc["kind"] == "log") for pc in seq]
+    gpieces += [("предмет двора", [tuple(v) for v in mb.V], False) for mb in (props, cloth, pwood) if mb.V]
+    on_, hang_ = vpiles.ground_parts(gpieces, [(b.x0, b.x1, b.y0, b.y1) for b in obox])
+    ground_doc, gbad = vpiles.ground_check(mod.LOT, on_, axes_, stones_, hang_)
+    ground_doc["plants"] = vpiles.ground_plants(mod.LOT, on_, axes_, stones_)
+    bad += gbad
+    if not all(ground_doc["plants"].values()):
+        bad.append("подсадки «опора в участке» не пойманы: %s" % [k for k, v in ground_doc["plants"].items() if not v])
+    # куча стройки не входит ни в один кусок постройки (геймдизайнер 02.12): все куски готовой, без разбора стадий;
+    # подсадка — куча брёвен серединой у ближайшей вершины постройки
+    pmesh = {k: vpiles.pile_mesh(os.path.join(PILES_DIR, piles[k]["glb"]), piles[k]["pos"], piles[k]["yaw_deg"])
+             for k in pboxes}
+    into, ibad = vpiles.into_check(wood.V, wood.F, pmesh)
+    into_plants = vpiles.into_plants(wood.V, wood.F, pmesh)
+    bad += ibad
+    if not all(into_plants.values()):
+        bad.append("подсадки «куча в постройке» не пойманы: %s" % [k for k, v in into_plants.items() if not v])
     allv = fin_list + [v for mb in (props, cloth, pwood) for v in mb.V]
     foot["box_any_height_m"] = {"-x": round(-min(v.x for v in allv), 3), "+x": round(max(v.x for v in allv), 3),
                                 "-z": round(max(v.y for v in allv), 3), "+z": round(-min(v.y for v in allv), 3)}
@@ -1370,7 +1426,7 @@ def make_one(bid, seed, out, ao_samples):
                                       stages=sorted({(seq[a]["stage"], seq[b]["stage"]) for a, b, _ in wtw})[:6]),
                stage_support=dict(pieces=len(seq), unsupported=len(unsup_st),
                                   first=[(n_, seq[n_]["stage"], round(seq[n_]["z"][0], 3)) for n_ in unsup_st[:6]]),
-               lot_over_m=None if lot_over is None else round(lot_over, 3),
+               piles_into=dict(inside=into, plants=into_plants),
                stacks=stacks_doc,
                worst=[dict(what=w, item=items[k]["kind"], at=[round(float(x), 2) for x in
                                                               (items[k]["lo"] + items[k]["hi"]) / 2],
@@ -1383,7 +1439,7 @@ def make_one(bid, seed, out, ao_samples):
                plant_strip_over_m=round(plant_strip, 3), yard=yard_doc, roofs=n_roofs, fence=fence_doc,
                roof_gap_m=round(roof_gap, 3) if n_roofs > 1 else None, footprint=dict(
                    box_m=foot["box_m"], box_built_m=foot["box_built_m"], box_any_height_m=foot["box_any_height_m"],
-                   lot_over_m=foot["lot_over_m"], lot_over_plants=lot_plants), yard_entry=entry_chk,
+                   lot_over_m=foot["lot_over_m"], lot_over_plants=lot_plants), ground=ground_doc, yard_entry=entry_chk,
                seconds=dict(geometry=round(t1 - t0, 2), checks=round(t2 - t1, 2), total=round(time.perf_counter() - t0, 2)),
                verdict="в порядке" if not bad else "мимо: " + "; ".join(bad))
     with open(os.path.join(out, name + ".json"), "w", encoding="utf-8") as fh:

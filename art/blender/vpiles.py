@@ -61,6 +61,9 @@ SITE_GAP = 0.006      # зазор опоры при сборке: бревно 
 BOARD_GAP = 0.002     # доска на доске и на бруске: грани плоские, шума нет
 LEN_TOL = 0.15        # load_check: длина бревна и доски — goods.length ± LEN_TOL, м
 TOUCH, PEN = 0.015, 0.005    # pile_check: «лежит» — зазор до опоры не больше TOUCH; «входит» — глубже PEN
+SITE_SKIDS = (-2.3, 0.0, 2.3)    # подкладки кучи стройки по длине, м
+UNDER_CANOPY = ("barn",)         # кучи лежат поперёк лаг будущего навеса (x −2,6 / 0 / 2,6): подкладки — SKIDS_TWO
+SKIDS_TWO = (-1.6, 1.6)          # две подкладки ±1,6 м — ни одна не на линии лаг (геймдизайнер 02.12)
 SITE_IDS = ("house", "barn", "woodcutters", "carpentry", "gumno", "mill", "bakery", "fishery", "hunters", "foragers",
             "garden", "healer")   # постройки с моделью стройки: изба, амбар, первая волна (bld_game.IDS)
 
@@ -319,7 +322,7 @@ def _nest(radii, base, rows, side):
     return out
 
 
-def site_logs(rng, seed, slots, per_slot=LOG_SLOT, length=LOG_L, radius=SITE_LOG_R, skid_over=0.02):
+def site_logs(rng, seed, slots, per_slot=LOG_SLOT, length=LOG_L, radius=SITE_LOG_R, skid_over=0.02, skid_ys=None):
     """Куча брёвен стройки на slots мест (место s — сетка s, номер куска s): пирамида «в замок» на трёх подкладках
     поперёк (подкладки — с первой ношей). Толстые брёвна — вниз. Брёвна прямые (без изгиба оси): лежат на подкладках
     и в ложбинах по расчёту, шум толщины сетки — в зазоре SITE_GAP. Возвращает (сетки, числа, куски для pile_check)."""
@@ -329,7 +332,7 @@ def site_logs(rng, seed, slots, per_slot=LOG_SLOT, length=LOG_L, radius=SITE_LOG
     skid_r = 0.07
     z0 = 2 * skid_r                                   # верх подкладок
     width = max(abs(x) + r for x, _, r in pos[0]) * 2
-    ys = (-2.3, 0.0, 2.3)
+    ys = tuple(skid_ys or SITE_SKIDS)
     mbs = []
     for s in range(slots):
         mb = g.MB(salt=seed * 101 + s)
@@ -358,7 +361,7 @@ def site_logs(rng, seed, slots, per_slot=LOG_SLOT, length=LOG_L, radius=SITE_LOG
 
 
 def site_planks(rng, seed, slots, per_slot=PLANK_SLOT, per_layer=PLANK_LAYER, length=None, bat_every=1,
-                skid_over=0.02, lags=None):
+                skid_over=0.02, lags=None, skid_ys=None):
     """Куча тёса на slots мест: место — per_slot досок, слой — per_layer досок (у кучи меньше слоя — сколько есть),
     доска — PLANK_W × PLANK_T и длиной length (по умолчанию из balance/goods.json). Снизу три подкладки поперёк (с
     первой ношей): 0,7 м от концов и посередине. lags — (места опор по длине, верх) чужих опор, лаг навеса амбара:
@@ -372,7 +375,7 @@ def site_planks(rng, seed, slots, per_slot=PLANK_SLOT, per_layer=PLANK_LAYER, le
     pitch = PLANK_W + 0.03
     width = per_layer * pitch
     skid_r, bat = 0.06, 0.02
-    ys = tuple(lags[0]) if lags else (-(length / 2 - 0.7), 0.0, length / 2 - 0.7)
+    ys = tuple(lags[0]) if lags else tuple(skid_ys or (-(length / 2 - 0.7), 0.0, length / 2 - 0.7))
     mbs = []
     for s in range(slots):
         mb = g.MB(salt=seed * 131 + s)
@@ -418,6 +421,104 @@ def site_planks(rng, seed, slots, per_slot=PLANK_SLOT, per_layer=PLANK_LAYER, le
                      on_lags=lags is not None, height_m=round(zb + PLANK_T, 3)), parts
 
 
+def _hollow(a, b, r):
+    """Середина бревна r в ложбине брёвен a и b (x, z, r): с зазором SITE_GAP до обоих (пересечение окружностей)."""
+    (xa, za, ra), (xb, zb, rb) = a, b
+    da, db = r + ra + SITE_GAP, r + rb + SITE_GAP
+    L = math.hypot(xb - xa, zb - za)
+    ux, uz = (xb - xa) / L, (zb - za) / L
+    t = (da * da - db * db + L * L) / (2 * L)
+    hgt = math.sqrt(max(da * da - t * t, 0.0))
+    return xa + ux * t - uz * hgt, za + uz * t + ux * hgt
+
+
+def stock_logs(rng, seed, slots, lags, per_row=7, length=None, radius=SITE_LOG_R, stake_ys=(-1.8, 1.8), stake_r=0.05):
+    """Штабель запаса брёвен на лагах навеса (амбар, геймдизайнер 02.12): своих подкладок нет, ряды по per_row и
+    per_row − 1 бревну «в замок» — бревно короткого ряда в ложбине двух нижних; у длинного ряда внутренние — в
+    ложбинах, крайние — на крайнем нижнем и у кольев. Колья — по обе стороны штабеля в stake_ys по длине (мимо лаг),
+    вбиты в землю, с первой ношей. Брёвна прямые, толстые — вниз, зазор опоры SITE_GAP; место — LOG_SLOT брёвен.
+    lags — (места лаг по длине, верх лаг[, вершины лаг]): с вершинами нижний ряд ложится на лаги по их модели, как
+    их видит pile_check (ось и радиус), — на самую высокую под бревном. Возвращает (сетки, числа, куски)."""
+    length = LOG_L if length is None else length
+    n = slots * LOG_SLOT
+    radii = sorted((rng.uniform(*radius) for _ in range(n)), reverse=True)
+    top = lags[1]
+    lm = [_model("skid", np.asarray(P, dtype=float)) for P in (lags[2] if len(lags) > 2 else ())]
+
+    def on_lags(x):
+        """Верх лаг под бревном в x и места по длине тех, на которых бревно лежит (в пределах касания)."""
+        if not lm:
+            return top, None
+        tops = [(float(m["c"][1]), m["c"][2] + (x - m["c"][0]) / m["a"][0] * m["a"][2] + m["r"]) for m in lm]
+        zt = max(t for _, t in tops)
+        return zt, [y for y, t in tops if t >= zt - (TOUCH - SITE_GAP) + 0.002]
+    dyr = {}
+    rows, k = [], 0
+    while k < n:
+        rows.append(min(per_row if len(rows) % 2 == 0 else per_row - 1, n - k))
+        k += rows[-1]
+    side = 0.01
+    while True:
+        pitch = 2 * radius[1] + side
+        xs = (per_row - 1) / 2 * pitch + radius[1] + SITE_GAP + stake_r      # ось кола от середины
+        pos, prev, kk = [], None, 0
+        for j, m in enumerate(rows):
+            cur = []
+            for q in range(m):
+                r = radii[kk]
+                kk += 1
+                if j == 0:
+                    x = (q - (per_row - 1) / 2) * pitch
+                    zt, touch = on_lags(x)
+                    z = zt + SITE_GAP + r
+                    if touch:                                    # середина бревна — между лагами, на которых лежит
+                        dyr[kk - 1] = (min(touch) + 0.3, max(touch) - 0.3)
+                elif j % 2 == 1:
+                    x, z = _hollow(prev[q], prev[q + 1], r)
+                elif q == 0 or q == per_row - 1:                 # крайнее — у кола, на крайнем нижнем
+                    b = prev[0] if q == 0 else prev[-1]
+                    x = (-1 if q == 0 else 1) * (xs - stake_r - SITE_GAP - r)
+                    z = b[1] + math.sqrt(max((r + b[2] + SITE_GAP) ** 2 - (x - b[0]) ** 2, 0.0))
+                else:
+                    x, z = _hollow(prev[q - 1], prev[q], r)
+                cur.append((x, z, r))
+            pos.append(cur)
+            prev = cur
+        flat = [p for row in pos for p in row]
+        if all(math.hypot(a[0] - b[0], a[1] - b[1]) >= a[2] + b[2] + 0.004
+               for i, a in enumerate(flat) for b in flat[i + 1:]) or side > 0.1:
+            break
+        side += 0.005
+    mbs = []
+    for s in range(slots):
+        mb = g.MB(salt=seed * 101 + s)
+        mb.cur = s
+        mbs.append(mb)
+    parts = []
+    z_hold = max(z for row in pos[2::2] for x, z, r in (row[0], row[-1])) if len(pos) > 2 else top + 0.5
+    for sx in (-1.0, 1.0):                                   # колья: вбиты на 0,25 м, выше оси верхних крайних брёвен
+        for y in stake_ys:
+            v0 = len(mbs[0].V)
+            _log(mbs[0], (sx * xs, y, -0.25), (sx * xs, y + 0.001, z_hold + 0.1), stake_r, rng, rng.uniform(0.3, 0.5),
+                 segs=8, wobble=0.0)
+            parts.append(dict(kind="stake", slot=0, v0=v0, v1=len(mbs[0].V)))
+    for i, (x, z, r) in enumerate(flat):
+        s = i // LOG_SLOT
+        L = length + rng.uniform(-0.1, 0.1)
+        dy = rng.uniform(-0.12, 0.12)
+        if i in dyr and dyr[i][0] < dyr[i][1]:
+            dy = min(max(dy, dyr[i][0]), dyr[i][1])
+        p0, p1 = (x, dy - L / 2, z), (x, dy + L / 2, z)
+        if rng.random() < 0.5:
+            p0, p1 = p1, p0
+        v0 = len(mbs[s].V)
+        _log(mbs[s], p0, p1, r, rng, rng.uniform(0.05, 0.35), wobble=0.0)
+        parts.append(dict(kind="log", slot=s, v0=v0, v1=len(mbs[s].V)))
+    return mbs, dict(slots=slots, logs=n, rows=rows, side_gap_m=round(side, 3), stakes=2 * len(stake_ys),
+                     stake_x_m=round(xs, 3), width_m=round(2 * (xs + stake_r), 3), length_m=length,
+                     height_m=round(max(z + r for x, z, r in flat), 3)), parts
+
+
 # ---- физика кучи (правила владельца 30.11: всё на опоре, ничто не проходит сквозь другое)
 def _seg_seg(p1, d1, h1, p2, d2, h2):
     """Наименьшее расстояние между отрезками p ± d·h (d — единичные)."""
@@ -437,7 +538,7 @@ def _model(kind, P):
     c = P.mean(axis=0)
     ax = np.linalg.svd(P - c, full_matrices=False)[2][0]
     m = dict(kind=kind, lo=lo, hi=hi, c=c, a=ax, zc=float((lo[2] + hi[2]) / 2))
-    if kind in ("log", "skid"):
+    if kind in ("log", "skid", "stake"):
         t = (P - c) @ ax
         h = float(np.abs(t).max())
         inner = np.abs(t) < h - PROFILE[-1][0] * 0.5
@@ -492,19 +593,27 @@ def pile_check(mbs, parts, move=None, fixed=None):
             if not -0.03 <= float(A["lo"][2]) <= 0.01:
                 float_.append((A["n"], "подкладка не на земле", round(float(A["lo"][2]), 3)))
             continue
+        if A["kind"] == "stake":                      # кол вбит в землю
+            if float(A["lo"][2]) > 0.01:
+                float_.append((A["n"], "кол не в земле", round(float(A["lo"][2]), 3)))
+            continue
         a = np.array((A["a"][0], A["a"][1], 0.0))
         a /= max(np.linalg.norm(a), 1e-9)
         nrm = np.array((-a[1], a[0], 0.0))
         along, across, spans, sup = [], [], False, []
         for B in M:
-            if B is A or B["slot"] > A["slot"] or B["zc"] > A["zc"] - 0.01:
+            if B is A or B["slot"] > A["slot"] or (B["kind"] != "stake" and B["zc"] > A["zc"] - 0.01):
                 continue
             d = _gap(A, B)
             if d > TOUCH or d < -PEN:
                 continue
-            if B["kind"] not in (("skid", "log") if A["kind"] == "log" else ("skid", "bat", "board")):
+            if B["kind"] not in (("skid", "log", "stake") if A["kind"] == "log" else ("skid", "bat", "board")):
                 continue
             sup.append((B["n"], round(d, 4)))
+            if B["kind"] == "stake":                  # кол держит сбоку: точка по длине и сторона
+                along.append(float((B["c"] - A["c"]) @ a))
+                across.append(float((B["c"] - A["c"]) @ nrm))
+                continue
             b = np.array((B["a"][0], B["a"][1], 0.0))
             b /= max(np.linalg.norm(b), 1e-9)
             if abs(float(a @ b)) > 0.7:               # вдоль: опора по длине — отрезок перекрытия, поперёк — смещение
@@ -538,7 +647,7 @@ def pile_plants(mbs, parts, fixed=None):
     """Подсадки pile_check, обязаны дать «мимо»: верхний кусок поднят на 5 см; нижний (на подкладках) поднят на 5 см;
     верхний опущен на 3 см — входит в опору. Возвращает {подсадка: поймана}."""
     top = max(range(len(parts)), key=lambda i: (parts[i]["slot"], i))
-    low = next(i for i, p in enumerate(parts) if p["kind"] != "skid")
+    low = next(i for i, p in enumerate(parts) if p["kind"] not in ("skid", "stake"))
     out = {}
     for name, mv in (("верхний на 5 см выше", {top: (0.0, 0.0, 0.05)}),
                      ("нижний на 5 см выше", {low: (0.0, 0.0, 0.05)}),
@@ -633,35 +742,257 @@ def load_plants(mbs, parts, slotted=True):
     return out
 
 
-# ---- участок (механика §12 «Проходы», геймдизайнер 02.12: между стенами соседей проход 1,6 м)
-LOT_OVER = {"-x": 0.7, "+x": 0.7, "-z": 0.7, "+z": 2.2}   # выступ готовой постройки за участок: сбоку, сзади, спереди
-
-
-def lot_over(box, lot):
-    """Выступ готовой постройки за участок по сторонам: box — box_built_m (оси Godot, перед +z), lot — (по x, по z).
-    Возвращает ({сторона: выступ, м}, список «мимо» — где выступ больше LOT_OVER)."""
-    half = {"-x": lot[0] / 2, "+x": lot[0] / 2, "-z": lot[1] / 2, "+z": lot[1] / 2}
-    over = {k: round(float(box[k]) - half[k], 3) for k in LOT_OVER}
-    return over, ["выступ за участок %s %.3f м, предел %.1f" % (k, over[k], LOT_OVER[k]) for k in LOT_OVER
-                  if over[k] > LOT_OVER[k] + 1e-6]
-
-
-def lot_over_plants(box, lot):
-    """Подсадки lot_over, обязаны дать «мимо»: постройка сдвинута назад, вперёд и вбок так, что выступ на 0,1 м за
-    пределом (сзади 0,8 м, спереди 2,3 м, сбоку 0,8 м). Возвращает {подсадка: поймана}."""
-    half = {"-x": lot[0] / 2, "+x": lot[0] / 2, "-z": lot[1] / 2, "+z": lot[1] / 2}
-    out = {}
-    for name, k, opp in (("назад", "-z", "+z"), ("вперёд", "+z", "-z"), ("вбок", "+x", "-x")):
-        d = half[k] + LOT_OVER[k] + 0.1 - float(box[k])
-        moved = dict(box)
-        moved[k], moved[opp] = float(box[k]) + d, float(box[opp]) - d
-        out[name] = bool(lot_over(moved, lot)[1])
-    return out
-
-
 def log_carry(rng, seed, length=LOG_L, r=0.115):
     """Бревно сруба как ноша: 6 м, толщина 23 см, вдоль Y, ось в начале координат (руки и плечи — у аниматора)."""
     mb = g.MB(salt=seed * 151)
     mb.cur = 0
     _log(mb, (0.0, -length / 2, 0.0), (0.0, length / 2, 0.0), r, rng, 0.2)
     return mb, dict(length_m=length, diameter_m=round(2 * r, 3))
+
+
+# ---- участок (механика §12 «Проходы», геймдизайнер 02.12: между стенами соседей проход 1,6 м; свес кровли ниже 1,8 м
+# — стена). Выступ за участок считается, как в тесте ядра «модель в участке»: по частям контура с walk = false, без куч.
+LOT_OVER = {"-x": 0.7, "+x": 0.7, "-z": 0.7, "+z": 2.2}   # выступ готовой постройки за участок: сбоку, сзади, спереди
+FOOT_LOW = 1.8                                            # ниже — стена (vbase.FOOT_H)
+LOW_KIND = "свес кровли ниже 1,8 м"
+HUNTERS_EAVE = (1.607, 1.06)     # стреха охотников до 02.12: высота и выступ за участок, м — подсадка
+
+
+def low_parts(pieces, height=FOOT_LOW, link=0.05):
+    """Части контура «ниже 1,8 м» у кусков, что не вошли в стены и крыльцо (свесы кровли, концы слег): у куска —
+    его сечение ниже height в плане (вершины ниже и точки, где отрезки между вершинами пересекают height: кусок
+    выпуклый), куски ближе link в плане — одна часть, выпуклый многоугольник (одна стреха — одна часть). pieces —
+    вершины кусков (N×3, оси Blender). Возвращает [(LOW_KIND, вершины Vector)] для vbase.footprint."""
+    from mathutils import Vector
+    cut = []
+    for P in pieces:
+        P = np.asarray(P, dtype=float)
+        if len(P) == 0 or P[:, 2].min() >= height:
+            continue
+        lo = P[P[:, 2] < height]
+        hi = P[P[:, 2] >= height]
+        if len(hi):
+            a_, b_ = lo[:, None, :], hi[None, :, :]
+            t = (height - 0.001 - a_[..., 2]) / (b_[..., 2] - a_[..., 2])
+            lo = np.vstack([lo, (a_ + (b_ - a_) * t[..., None]).reshape(-1, 3)])
+        cut.append(lo)
+    par = list(range(len(cut)))
+
+    def root(i):
+        while par[i] != i:
+            i = par[i]
+        return i
+    box = [(c[:, 0].min(), c[:, 0].max(), c[:, 1].min(), c[:, 1].max()) for c in cut]
+    for i in range(len(cut)):
+        for j in range(i + 1, len(cut)):
+            if (box[i][0] - link <= box[j][1] and box[j][0] - link <= box[i][1] and
+                    box[i][2] - link <= box[j][3] and box[j][2] - link <= box[i][3]):
+                par[max(root(i), root(j))] = min(root(i), root(j))
+    groups = {}
+    for i, c in enumerate(cut):
+        groups.setdefault(root(i), []).append(c)
+    return [(LOW_KIND, [Vector(tuple(q)) for q in np.vstack(cs)]) for cs in groups.values()]
+
+
+def foot_rule(foot):
+    """Текст rule поля footprint под правило 02.12: свес кровли ниже 1,8 м — стена; выступ — по частям walk = false."""
+    foot["rule"] = foot["rule"].replace("всё, что стоит на земле ниже 1,8 м, —", "всё, что ниже 1,8 м, —") + (
+        " С 02.12 (механика §12 «Проходы», геймдизайнер): свес кровли ниже 1,8 м — стена: часть «%s» (walk = false) — "
+        "выпуклый многоугольник проекции той части кровли, что ниже 1,8 м, по стрехе; она в box_m и box_built_m. "
+        "lot_over_m — выступ за участок по сторонам по частям с walk = false, без куч (как тест ядра «модель в "
+        "участке»): сбоку и сзади не больше 0,7 м, спереди — 2,2 м." % LOW_KIND)
+
+
+def solid_box(foot):
+    """Обвод частей контура с walk = false без куч (оси Godot): {сторона: вынос от середины, м}."""
+    import vbase
+    pts = [q for p in foot["parts"] if not p["walk"] and not p["kind"].startswith(vbase.SITE_ONLY) for q in p["poly"]]
+    return {"-x": -min(q[0] for q in pts), "+x": max(q[0] for q in pts), "-z": -min(q[1] for q in pts),
+            "+z": max(q[1] for q in pts)}
+
+
+def lot_over(foot, lot, box=None):
+    """Выступ готовой постройки за участок по сторонам: по частям контура с walk = false, без куч (foot — поле
+    footprint, lot — (по x, по z)). Возвращает ({сторона: выступ, м}, список «мимо» — где больше LOT_OVER)."""
+    box = box or solid_box(foot)
+    half = {"-x": lot[0] / 2, "+x": lot[0] / 2, "-z": lot[1] / 2, "+z": lot[1] / 2}
+    over = {k: round(float(box[k]) - half[k], 3) for k in LOT_OVER}
+    return over, ["выступ за участок %s %.3f м, предел %.1f" % (k, over[k], LOT_OVER[k]) for k in LOT_OVER
+                  if over[k] > LOT_OVER[k] + 1e-6]
+
+
+def lot_over_plants(foot, lot, fparts):
+    """Подсадки lot_over, обязаны дать «мимо»: постройка сдвинута назад, вперёд и вбок так, что выступ на 0,1 м за
+    пределом (сзади 0,8, спереди 2,3, сбоку 0,8 м); «стреха охотников» — доска на высоте прежней стрехи охотников
+    (1,607 м) с выступом 1,06 м слева идёт тем же путём (low_parts → vbase.footprint); «свес на 1,9 м» — такая же
+    доска выше 1,8 м стеной не считается (поймана — если выступ не вырос). fparts — части контура без куч."""
+    import vbase
+    from mathutils import Vector
+    half = {"-x": lot[0] / 2, "+x": lot[0] / 2, "-z": lot[1] / 2, "+z": lot[1] / 2}
+    box = solid_box(foot)
+    out = {}
+    for name, k, opp in (("назад", "-z", "+z"), ("вперёд", "+z", "-z"), ("вбок", "+x", "-x")):
+        d = half[k] + LOT_OVER[k] + 0.1 - box[k]
+        moved = dict(box)
+        moved[k], moved[opp] = box[k] + d, box[opp] - d
+        out[name] = bool(lot_over(foot, lot, moved)[1])
+    for name, z in (("стреха охотников", HUNTERS_EAVE[0]), ("свес на 1,9 м", 1.9)):
+        x0, x1 = -(half["-x"] + HUNTERS_EAVE[1]), -half["-x"] + 0.5
+        slab = [(x, y, zz) for x in (x0, x1) for y in (-1.0, 1.0) for zz in (z - 0.05, z)]
+        fp = vbase.footprint(list(fparts) + low_parts([slab]))
+        bad = lot_over(fp, lot)[1]
+        out[name] = bool(bad) if z < FOOT_LOW else lot_over(fp, lot)[0]["-x"] <= lot_over(foot, lot)[0]["-x"] + 1e-6
+    return out
+
+
+# ---- куча стройки не входит ни в один кусок постройки (геймдизайнер 02.12: все куски готовой, без разбора стадий)
+def pile_mesh(path, pos, yaw):
+    """Сетка кучи из её GLB на месте из json (pos — оси Godot, yaw_deg): (вершины N×3 в осях Blender постройки,
+    грани). Импортированное сразу удаляется из файла сцены."""
+    import bpy
+    from mathutils import Matrix
+    before = {k: set(getattr(bpy.data, k)) for k in ("objects", "meshes", "materials", "images", "textures")}
+    bpy.ops.import_scene.gltf(filepath=path)
+    new = {k: [x for x in getattr(bpy.data, k) if x not in before[k]] for k in before}
+    M = Matrix.Translation((pos[0], -pos[2], pos[1])) @ Matrix.Rotation(math.radians(yaw), 4, "Z")
+    V, F = [], []
+    for o in new["objects"]:
+        if o.type == "MESH":
+            W = M @ o.matrix_world
+            off = len(V)
+            V += [tuple(W @ v.co) for v in o.data.vertices]
+            F += [tuple(i + off for i in p.vertices) for p in o.data.polygons]
+    for k in ("objects", "meshes", "materials", "textures", "images"):
+        for x in new[k]:
+            getattr(bpy.data, k).remove(x)
+    return np.array(V), F
+
+
+def into_check(V, F, piles, move=None):
+    """Куча стройки не входит ни в один кусок постройки: V, F — сетка всех кусков готовой постройки (оси Blender),
+    piles — {имя: (вершины, грани)} куч на местах. Вершина кучи внутри куска глубже PEN (по ближайшей грани и её
+    нормали) или вершина куска внутри кучи — «мимо». move — {имя: сдвиг (x, y, z)} для подсадок. Возвращает
+    ({имя: вершин внутри}, «мимо»)."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    tb = BVHTree.FromPolygons([tuple(v) for v in V], [tuple(f) for f in F])
+    Vb = np.array([tuple(v) for v in V])
+    out, bad = {}, []
+    for name, (PV, PF) in piles.items():
+        PV = np.asarray(PV) + np.array(move.get(name, (0.0, 0.0, 0.0)) if move else (0.0, 0.0, 0.0))
+        tp = BVHTree.FromPolygons([tuple(v) for v in PV], PF)
+        n = 0
+        for v in PV:
+            loc, nrm, _, _ = tb.find_nearest(Vector(v), 0.3)
+            n += loc is not None and (Vector(v) - loc).dot(nrm) < -PEN
+        lo, hi = PV.min(axis=0) - 0.05, PV.max(axis=0) + 0.05
+        for v in Vb[np.all((Vb > lo) & (Vb < hi), axis=1)]:
+            loc, nrm, _, _ = tp.find_nearest(Vector(v), 0.3)
+            n += loc is not None and (Vector(v) - loc).dot(nrm) < -PEN
+        out[name] = int(n)
+        if n:
+            bad.append("куча %s входит в постройку: %d вершин" % (name, n))
+    return out, bad
+
+
+def into_plants(V, F, piles, extra=None):
+    """Подсадки into_check, обязаны дать «мимо»: куча брёвен сдвинута серединой к ближайшей вершине постройки на
+    высоте 0,2–0,6 м («куча на стене»); extra — {подсадка: (имя кучи, сдвиг)}, у амбара — «подкладка в лаге».
+    Возвращает {подсадка:
+    поймана}."""
+    Vb = np.array([tuple(v) for v in V])
+    name = "logs" if "logs" in piles else next(iter(piles))
+    c = np.asarray(piles[name][0]).mean(axis=0)
+    mid = Vb[(Vb[:, 2] > 0.2) & (Vb[:, 2] < 0.6)]          # на высоте брёвен кучи: стена, столб, а не лага у земли
+    mid = mid if len(mid) else Vb
+    near = mid[np.argmin(np.linalg.norm(mid[:, :2] - c[:2], axis=1))]
+    plants = {"куча на стене": (name, (float(near[0] - c[0]), float(near[1] - c[1]), 0.0))}
+    plants.update(extra or {})
+    return {k: bool(into_check(V, F, {nm: piles[nm]}, {nm: mv})[1]) for k, (nm, mv) in plants.items()}
+
+
+# ---------------------------------------------------------------- опора в участке (механика 14.9, 02.12)
+GROUND_OVER_M = 0.25      # всё, что стоит на земле, — не дальше этого за участком сбоку и сзади (геймдизайнер 02.12)
+GROUND_H = 0.1            # «на земле» — ниже 0,1 м над основанием
+AXIS_TOL = 0.001          # ось стены и середина камня — внутри участка или на его границе: допуск 1 мм на счёт
+GROUND_RULE = ("Опора в участке (механика 14.9, геймдизайнер 02.12): сбоку и сзади ось стены и середины "
+               "камней (у сруба "
+               "на стульях — стульев) — внутри участка или на его границе, допуск 1 мм; всё, что стоит на земле (ниже "
+               "0,1 м: камни, нижний венец, столбы, ступени, колья, предметы двора), — не дальше GROUND_OVER_M за "
+               "участком сбоку и сзади, спереди — до 2,2 м. Концы брёвен за наружной плоскостью стен висят и сюда не "
+               "идут (их предел — выступ 0,7 м); кучи не в счёт; колышки разметки — в счёт: вбиты в землю, а за "
+               "участком может быть вода. Больше 0 — за границей, м.")
+
+
+def _over_sides(P, lot):
+    """Выступ точек плана Blender (x, y) за участок по сторонам Godot: −x, +x, −z (зад: +y Blender), +z (перёд)."""
+    hx, hz = lot[0] / 2, lot[1] / 2
+    P = np.asarray(P, dtype=float).reshape(-1, 2)
+    return {"-x": float((-P[:, 0]).max() - hx), "+x": float(P[:, 0].max() - hx),
+            "-z": float(P[:, 1].max() - hz), "+z": float((-P[:, 1]).max() - hz)}
+
+
+def ground_parts(pieces, boxes=()):
+    """pieces — [(имя, вершины Blender (N, 3), бревно стены?)]: точки ниже GROUND_H. У бревна стены, что заходит в
+    сруб (boxes — наружные плоскости [(x0, x1, y0, y1)]), точки за плоскостями — висящий конец, не опора.
+    Возвращает (на земле, висящие концы) — списки (имя, точки плана (N, 2))."""
+    on, hang = [], []
+    for name, V, wall in pieces:
+        V = np.asarray(V, dtype=float).reshape(-1, 3)
+        V = V[V[:, 2] < GROUND_H]
+        if wall and len(boxes) and len(V):
+            inb = np.zeros(len(V), dtype=bool)
+            for x0, x1, y0, y1 in boxes:
+                inb |= ((V[:, 0] > x0 - 0.002) & (V[:, 0] < x1 + 0.002) &
+                        (V[:, 1] > y0 - 0.002) & (V[:, 1] < y1 + 0.002))
+            if inb.any() and (~inb).any():
+                hang.append((name, V[~inb, :2]))
+                V = V[inb]
+        if len(V):
+            on.append((name, V[:, :2]))
+    return on, hang
+
+
+def ground_check(lot, on, axes, stones, hang=()):
+    """Опора в участке. on — точки на земле [(имя, (N, 2))], axes — оси стен [(имя, x0, x1, y0, y1)] в плане Blender,
+    stones — середины камней и стульев [(имя, x, y)]. Возвращает (замер по сторонам, ошибки)."""
+    lim = {"-x": GROUND_OVER_M, "+x": GROUND_OVER_M, "-z": GROUND_OVER_M, "+z": LOT_OVER["+z"]}
+    groups = {"axis_over_m": [(n, [(x0, y0), (x1, y1)]) for n, x0, x1, y0, y1 in axes],
+              "stone_over_m": [(n, [(x, y)]) for n, x, y in stones],
+              "ground_over_m": list(on), "hanging_over_m": list(hang)}
+    doc, bad = dict(limit_m=lim, rule=GROUND_RULE), []
+    for key, items in groups.items():
+        doc[key] = {}
+        for side in ("-x", "+x", "-z", "+z"):
+            w = max(((_over_sides(P, lot)[side], n) for n, P in items), default=None)
+            if w is None:
+                continue
+            doc[key][side] = [round(w[0], 3), w[1]]
+            if key in ("axis_over_m", "stone_over_m") and side != "+z" and w[0] > AXIS_TOL:
+                bad.append("%s за участком (%s) на %.3f м: %s" % (
+                    "ось стены" if key == "axis_over_m" else "середина опоры", side, w[0], w[1]))
+            if key == "ground_over_m" and w[0] > lim[side] + 1e-6:
+                bad.append("на земле за участком (%s) на %.3f м при пределе %.2f: %s" % (side, w[0], lim[side], w[1]))
+    return doc, bad
+
+
+def ground_plants(lot, on, axes, stones):
+    """Подсадки опоры. «Стена сзади на 0,5 м за участком» — всё сдвинуто назад: задняя ось (нет срубов — задняя точка
+    на земле) на 0,5 м за границей. «Камень серединой на 0,1 м за участком» — задний камень вынесен за границу."""
+    hz = lot[1] / 2
+    rear = max(a[4] for a in axes) if axes else max(float(np.asarray(P)[:, 1].max()) for _, P in on)
+    d = hz + 0.5 - rear
+    _, b1 = ground_check(lot, [(n, np.asarray(P) + np.array([0.0, d])) for n, P in on],
+                         [(n, x0, x1, y0 + d, y1 + d) for n, x0, x1, y0, y1 in axes],
+                         [(n, x, y + d) for n, x, y in stones])
+    st = list(stones)
+    if st:
+        k = max(range(len(st)), key=lambda i: st[i][2])
+        st[k] = (st[k][0] + " (подсадка)", st[k][1], hz + 0.1)
+    else:
+        st = [("камень-подсадка", 0.0, hz + 0.1)]
+    _, b2 = ground_check(lot, on, axes, st)
+    _, b3 = ground_check(lot, list(on) + [("колышек-подсадка", np.array([[0.0, hz + 0.3]]))], axes, stones)
+    return {"стена сзади на 0,5 м за участком": any("(-z)" in m for m in b1),
+            "камень серединой на 0,1 м за участком": any(m.startswith("середина опоры") and "(-z)" in m for m in b2),
+            "колышек на 0,3 м за участком сзади": any(m.startswith("на земле") and "(-z)" in m for m in b3)}
