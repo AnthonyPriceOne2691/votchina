@@ -13,8 +13,9 @@ public static partial class GateTests
     // «гейт занят» печатает проба до ожидания), и оставляет метку «стенд был» рядом с папкой гейта.
     const string FakeStand = "#!/bin/sh\n" +
         "/usr/bin/lockf -k -s -t 0 ../stand-gate.flock true; [ $? = 75 ] || { echo 'стенд не под замком гейта' >&2; exit 1; }\n" +
+        "[ -z \"${GIT_DIR:-}${GIT_WORK_TREE:-}${GIT_INDEX_FILE:-}\" ] || { echo 'переменные git дошли до стенда' >&2; exit 1; }\n" +
         "touch ../stand-ran\n" +
-        "grep -qx ok a.txt || { echo 'a.txt не ok' >&2; exit 1; }\ntest -f need.txt || { echo 'нет need.txt' >&2; exit 1; }\n";
+        "/usr/bin/grep -qx ok a.txt || { echo 'a.txt не ok' >&2; exit 1; }\ntest -f need.txt || { echo 'нет need.txt' >&2; exit 1; }\n";
 
     static string Hooks => Path.Combine(Repo.Root, "tools", "git-hooks");
 
@@ -72,6 +73,10 @@ public static partial class GateTests
             Git(dir, "add", "c.txt");
             var vars = new Dictionary<string, string> { ["GIT_DIR"] = Path.Combine(dir, ".git"), ["GIT_WORK_TREE"] = dir };
             Commit(dir, true, "", "коммит с GIT_DIR и GIT_WORK_TREE — зелёный", vars, "commit", "-q", "-m", "4");
+            Write(dir, "c2.txt", "c\n");
+            Git(dir, "add", "c2.txt");
+            Commit(dir, true, "", "чужой grep первым в PATH — переменные git до стенда всё равно не дошли", new Dictionary<string, string>(vars) { ["PATH"] = FakeGrep(dir) },
+                "commit", "-q", "-m", "4б");
 
             string gate = GateDir(dir);
             File.WriteAllText(Path.Combine(gate, ".git"), "gitdir: " + Path.Combine(dir, "нет такой папки") + "\n"); // ссылка в никуда
@@ -185,8 +190,8 @@ public static partial class GateTests
         });
     }
 
-    [Test("проверка ведущего 30.11: личный путь и в переименованном файле, и в двоичном")]
-    public static void Gate_finds_personal_paths_in_renames_and_binaries()
+    [Test("проверка ведущего 30.11: личный путь и в правленом файле, и в переименованном, и в двоичном — и с чужим grep в PATH")]
+    public static void Gate_finds_personal_paths_in_edits_renames_and_binaries()
     {
         string personal = "/" + "Users" + "/someone/x"; // в исходнике целиком не пишем: его не пустил бы сам гейт
         InSample(dir =>
@@ -199,10 +204,29 @@ public static partial class GateTests
             Git(dir, "add", "doc2.md");
             Gate(dir, false, "doc2.md", "git mv и личный путь — красный");
             Git(dir, "reset", "-q", "--hard");
+            File.AppendAllText(Path.Combine(dir, "doc.md"), personal + "\n");
+            Git(dir, "add", "doc.md");
+            Gate(dir, false, "doc.md", "правленый файл с личным путём — красный (проверка 30.11: порча «только новые файлы» выжила)");
+            Git(dir, "reset", "-q", "--hard");
             File.WriteAllBytes(Path.Combine(dir, "pic.png"), [0x89, 0x50, 0x00, 0x00, .. System.Text.Encoding.UTF8.GetBytes(personal), 0x00]);
             Git(dir, "add", "pic.png");
             Gate(dir, false, "pic.png", "двоичный файл с личным путём — красный");
+            Gate(dir, false, "pic.png", "чужой grep первым в PATH — гейт всё равно видит личный путь", new() { ["PATH"] = FakeGrep(dir) });
         });
+    }
+
+    /// <summary>
+    /// PATH, где первым стоит grep, что ничего не находит, — как обёртка, которая не ищет в двоичных файлах. Гейт зовёт
+    /// /usr/bin/grep полным путём, и от такого grep ни поиск личных путей, ни снятие переменных git не зависят.
+    /// </summary>
+    static string FakeGrep(string dir)
+    {
+        string fake = Path.Combine(Path.GetDirectoryName(dir)!, "fake-bin");
+        Directory.CreateDirectory(fake);
+        Write(fake, "grep", "#!/bin/sh\nexit 1\n");
+        if (!OperatingSystem.IsWindows()) // проект только под macOS; проверка — для анализатора
+            File.SetUnixFileMode(Path.Combine(fake, "grep"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return fake + ":" + Environment.GetEnvironmentVariable("PATH");
     }
 
     /// <summary>Пробный репозиторий: a.txt «ok» и stand.sh в индексе, need.txt и чужой файл — только в рабочей папке.</summary>

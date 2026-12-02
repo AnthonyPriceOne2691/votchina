@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Votchina.Core.Balance;
 using Votchina.Tools.Stand;
 
@@ -104,6 +107,33 @@ public static class RunsTests
     [Test("проверка 30.11: отпечаток таблиц у слоя 0 и у команд — один и тот же")]
     public static void Layer0_and_commands_share_the_tables_fingerprint() =>
         Assert.Equal(Layer0.Hash(Repo.ReadBalance), BalanceLoader.Load(Repo.ReadBalance).Data!.Fingerprint, "иначе «таблицы те же» не сойдётся никогда");
+
+    [Test("проверка 30.11: отпечаток кода — SHA-256 по байтам ядра и стенда, что сейчас работают, а не по именам файлов")]
+    public static void Code_print_is_the_bytes_of_the_core_and_the_stand()
+    {
+        // сборки — по своим типам, а не через Runs.CodeFiles: тест не повторяет код, а считает сам
+        string core = typeof(BalanceData).Assembly.Location, stand = typeof(Runs).Assembly.Location;
+        byte[] both = [.. File.ReadAllBytes(core), .. File.ReadAllBytes(stand)];
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(both))[..8], Runs.Code(),
+            "первые 8 знаков SHA-256 по байтам ядра, затем стенда: правка суда или генератора — другой отпечаток, прогон «устарел»");
+    }
+
+    [Test("проверка 30.11: в отпечатке кода — всё, что стенд берёт не из .NET: ядро, сам стенд и пакеты, если появятся")]
+    public static void Code_print_covers_every_assembly_of_the_stand()
+    {
+        string runtime = RuntimeEnvironment.GetRuntimeDirectory();
+        var mine = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var queue = new Queue<Assembly>([typeof(Runs).Assembly]); queue.TryDequeue(out var a);)
+        {
+            if (a.Location.StartsWith(runtime, StringComparison.Ordinal) || !seen.Add(a.FullName ?? a.Location)) continue;
+            mine.Add(a.Location);
+            foreach (var r in a.GetReferencedAssemblies()) queue.Enqueue(Assembly.Load(r));
+        }
+        Assert.True(mine.Count >= 2 && mine.Contains(typeof(BalanceData).Assembly.Location), "стенд и ядро — не из .NET: " + string.Join(", ", mine));
+        foreach (string f in mine)
+            Assert.True(Runs.CodeFiles.Contains(f), $"{Path.GetFileName(f)} — код, по которому идут maps и speed, а в отпечатке его нет: правка в нём не сделает прогон «устаревшим»");
+    }
 
     [Test("проверка 30.11: файлы maps и speed — те, что читает строка прогона")]
     public static void Commands_write_what_the_line_reads() => InDir(dir =>
