@@ -29,6 +29,11 @@ sys.dont_write_bytecode = True        # не писать __pycache__ рядом
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "blender"))
+if __name__ == "__main__":
+    # clips.py идёт сценарием Blender (__main__), а сборки клипов берут «import clips as CL» — пусть это будет он же, а
+    # не вторая копия модуля, где HGT и всё, что ставит main, осталось по умолчанию (02.12: проверка подола в клипах
+    # бревна у Завида 1,65 мерила в росте 1,70 — кольцо у паха не отсекалось, 18 «протыканий»)
+    sys.modules["clips"] = sys.modules[__name__]
 
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
