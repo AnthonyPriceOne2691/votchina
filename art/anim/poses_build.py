@@ -161,14 +161,21 @@ def probe(key, poses, N, cls, P):
                       b.startswith(("Left", "Right")) and not b.endswith(("UpperLeg", "LowerLeg", "Foot", "Toes"))]
                 for b in up:
                     ps.G[b] = G.Rz(-20.0) @ ps.G[b]
+            if 0.02 < u < 0.06:                               # «держит», а рука отведена: пальцы далеко от кудели
+                for b_ in ("LeftUpperArm", "LeftLowerArm", "LeftHand"):     # вся рука в сторону на 80°
+                    ps.G[b_] = G.Rz(-80.0) @ ps.G[b_]
             if 0.75 < u < 0.85:                               # пряха съехала по лавке к прялке: левое бедро в лопасти
                 ps.hips_pos = ps.hips_pos + Vector((AN.DISTAFF["x"] - 0.16, 0, 0))   # от места прялки, а не числом
         elif key == "sleep":
             if 0.30 < u < 0.50:                               # таз на 3 см ниже верха лежанки
                 ps.hips_pos = ps.hips_pos - Vector((0, 0.03, 0))
+            if 0.55 < u < 0.62:                               # рука отведена в сторону на 30° — за край лавки
+                ps.G["LeftUpperArm"] = G.Rz(30.0) @ ps.G["LeftUpperArm"]
+            elif 0.62 <= u < 0.68:
+                ps.G["LeftUpperArm"] = G.Rz(-30.0) @ ps.G["LeftUpperArm"]
             if 0.70 < u < 0.80:                               # голень уведена вбок на 30°
-                tz = (ps.G["LeftUpperLeg"] @ Vector((0, 0, 1))).normalized()
-                ps.G["LeftLowerLeg"] = Matrix.Rotation(math.radians(30.0), 3, tz) @ ps.G["LeftLowerLeg"]
+                ty = (ps.G["LeftUpperLeg"] @ Vector((0, 1, 0))).normalized()     # вокруг оси бедра: голень вбок
+                ps.G["LeftLowerLeg"] = Matrix.Rotation(math.radians(30.0), 3, ty) @ ps.G["LeftLowerLeg"]
     if key == "sleep":                                        # шов: последний кадр не равен первому
         last = cls.pose(0.0)
         last.G["Head"] = G.Rx(5.0) @ last.G["Head"]
@@ -211,11 +218,19 @@ class Skin:
         self.Wt = gl.acc(pr["attributes"]["WEIGHTS_0"])
         self.C = gl.acc(pr["attributes"]["COLOR_0"])[:, :3] if "COLOR_0" in pr["attributes"] else None
         tg = pr.get("targets", [])
-        self.dP = acc_any(gl, tg[0]["POSITION"]) if tg else None
+        self.dPs = [acc_any(gl, t["POSITION"]) for t in tg]
+        self.dP = self.dPs[0] if tg else None
         self.mesh = nd["mesh"]
 
     def __call__(self, W, wm=0.0):
-        P = self.P if (self.dP is None or wm == 0.0) else self.P + wm * self.dP
+        """wm — вес ключа 0 (число) или веса всех ключей (список)."""
+        if np.ndim(wm) == 0:
+            P = self.P if (self.dP is None or wm == 0.0) else self.P + wm * self.dP
+        else:
+            P = self.P.copy()
+            for w_, dP in zip(wm, self.dPs):
+                if w_:
+                    P = P + w_ * dP
         Sm = np.stack([W[j] @ self.ibm[k] for k, j in enumerate(self.joints)])
         Ph = np.concatenate([P, np.ones((len(P), 1))], 1)
         out = np.zeros((len(P), 3))
@@ -243,26 +258,51 @@ def morph_weight(an, mesh_node, t):
     return float(np.interp(t, tm, v))
 
 
+def morph_weights(an, mesh_node, t):
+    """Веса всех ключей формы узла в миг t (список)."""
+    ch = an.get(mesh_node, {})
+    if "weights" not in ch:
+        return [0.0]
+    tm, vals, interp = ch["weights"]
+    v = vals.reshape(len(tm), -1)
+    return [float(np.interp(t, tm, v[:, j])) for j in range(v.shape[1])]
+
+
 # ---------------------------------------------------------------- проверки по готовому GLB
 def check_glb(path, clips, meta):
     gl = R.GLB(path)
     names = gl.names()
     anims = gl.animations()
     W0 = R.world_mats(gl)
-    nb, nh, nd = names.index("chr_body"), names.index("chr_hair"), names.index("chr_beard")
-    body, hair, beard = Skin(gl, nb), Skin(gl, nh), Skin(gl, nd)
+    nb = names.index("chr_body")
+    body = Skin(gl, nb)
+    # жёсткие части головы (волосы, борода; у женщины — уборы): meta["head_nodes"], по умолчанию — мужские
+    heads = [Skin(gl, names.index(n)) for n in meta.get("head_nodes", ("chr_hair", "chr_beard")) if n in names]
+    blanket = Skin(gl, names.index("prop_blanket")) if "prop_blanket" in names else None
     spoon, spindle = Skin(gl, names.index("prop_spoon")), Skin(gl, names.index("prop_spindle"))
     mesh_of_body = gl.js["nodes"][nb]["mesh"]
     P0 = body.P
-    k = 1.0
+    k = meta.get("k", 1.0)
     out = dict(animations={a: sorted({p for ch in an.values() for p in ch}) for a, an in anims.items()},
                morph_targets=len(gl.js["meshes"][mesh_of_body]["primitives"][0].get("targets", [])),
                morph_names=gl.js["meshes"][mesh_of_body].get("extras", {}).get("targetNames"))
     dom = body.dominant(names)
     sole = np.where(P0[:, 1] < B.SOLE_Y)[0]
     sole_l, sole_r = sole[P0[sole, 0] > 0], sole[P0[sole, 0] < 0]
-    torso = color_is(body.C, B.COL["shirt"]) | color_is(body.C, B.COL["belt"]) | color_is(body.C, B.COL["trim"])
-    pants = color_is(body.C, B.COL["pants"])
+    tc = meta.get("torso_cols", (B.COL["shirt"], B.COL["belt"], B.COL["trim"]))
+    torso = np.zeros(len(P0), bool)
+    for hx in tc:
+        torso |= color_is(body.C, hx)
+    pants = color_is(body.C, meta.get("pants_col", B.COL["pants"]))
+    shoe = np.where(color_is(body.C, B.COL["shoe"]))[0]
+    bl_tri = R.mesh_data(gl, names.index("prop_blanket"))["tri"] if blanket is not None else None
+    bed = [b for b in PO.furniture("sleep") if b[0] == "bed"][0]
+    skinc = np.zeros(len(P0), bool)
+    for hx in (B.COL["skin"], B.COL["nose"], B.COL["eye"]):
+        skinc |= color_is(body.C, hx)
+    clothes = np.where(~skinc)[0]                                     # всё, кроме кожи, — одежда и обувь
+    hips_rest = float(W0[names.index("Hips")][1, 3])
+    skirt_v = np.where(torso & (P0[:, 1] < hips_rest - 0.15 * k))[0]  # подол: от середины бедра вниз
     butt = np.where((torso | pants) & (P0[:, 1] > 0.55 * k) & (P0[:, 1] < 0.95 * k) & (P0[:, 2] < 0.05 * k))[0]
     arm = np.array([d.endswith(("UpperArm", "LowerArm", "Hand")) for d in dom])
     back = np.where(torso & ~arm & (P0[:, 2] < 0.02 * k) & (P0[:, 1] > 0.70 * k) & (P0[:, 1] < 1.40 * k))[0]
@@ -295,10 +335,9 @@ def check_glb(path, clips, meta):
             Wf.append(W)
             wm = morph_weight(an, nb, t)
             rec["wm"].append(wm)
-            pb = body(W, wm)
-            ph, pd = hair(W), beard(W)
+            pb = body(W, morph_weights(an, nb, t))
             pso, psp = spoon(W), spindle(W)
-            allp = np.concatenate([pb, ph, pd])
+            allp = np.concatenate([pb] + [h(W) for h in heads])
             if key != "sleep":
                 rec["sole"].append(pb[sole])
                 rec["feet"].append((pb[sole_l, 1].min(), pb[sole_r, 1].min()))
@@ -315,6 +354,27 @@ def check_glb(path, clips, meta):
                 rec["lie_min"].append(float(allp[:, 1].min()))
                 i = int(np.argmin(allp[:, 1]))
                 rec["lie_where"] = str(dom[i]) if i < len(pb) else "волосы/борода"
+                rec.setdefault("cloth_low", []).append(float(pb[clothes, 1].min()))
+                caps = []
+                for s_ in ("Left", "Right"):
+                    hp_, kn_, an_ = (W[names.index(s_ + b)][:3, 3] for b in ("UpperLeg", "LowerLeg", "Foot"))
+                    caps += [(hp_, kn_, 0.056 * k), (kn_, an_, 0.050 * k)]
+                q = pb[skirt_v]
+                dmin = np.full(len(q), 9.0)
+                for a_, b_, r_ in caps:
+                    ab = b_ - a_
+                    tt = np.clip(((q - a_) @ ab) / (ab @ ab), 0.0, 1.0)
+                    dmin = np.minimum(dmin, np.linalg.norm(q - (a_ + tt[:, None] * ab), axis=1) - r_)
+                far = np.minimum(dmin, q[:, 1])
+                ab_all = np.concatenate([np.abs(allp[:, 0])] + ([np.abs(blanket(W)[:, 0])] if blanket is not None else []))
+                rec.setdefault("side_over", []).append(float(ab_all.max()) - SEAT_HALF)
+                rec.setdefault("bell", []).append(float(far.max()))
+                if float(far.max()) >= max(rec["bell"]):
+                    rec["bell_where"] = [round(float(x), 3) for x in P0[skirt_v[int(np.argmax(far))]]]
+                if blanket is not None and (fi % 3 == 0 or fi == len(times) - 1):
+                    pbl = blanket(W)
+                    npk, dep, fout = cover_check(pbl, bl_tri, pb, shoe)
+                    rec.setdefault("cover", []).append((npk, dep, fout, float(PO.box_depth(pbl, *bed[1:]).max()), fi))
             every = np.concatenate([allp, pso if key == "eat" else np.zeros((0, 3)), psp if key == "spin" else np.zeros((0, 3))])
             for nm, lo, hi in boxes:
                 dep = PO.box_depth(every, lo, hi)
@@ -327,6 +387,11 @@ def check_glb(path, clips, meta):
                 mth = W[head_i] @ np.linalg.inv(W0[head_i]) @ mouth_rest
                 c = pso[bowl].mean(0)
                 rec["spoon"].append((float(c[1]), float(np.linalg.norm(c - mth[:3]))))
+            if key == "spin":                         # пальцы левой — до коробки кудели; фаза тяги
+                tip = W[names.index("LeftHand")][:3, 3] + W[names.index("LeftHand")][:3, 1] * (0.15 * k)
+                kb = [b for b in PO.furniture("spin") if b[0] == "kudel"][0]
+                gap_ = np.maximum(0.0, np.maximum(np.array(kb[1]) - tip, tip - np.array(kb[2])))
+                rec.setdefault("kudel", []).append((float(np.linalg.norm(gap_)), (t / times[-1] * P["drafts"]) % 1.0))
             if key == "spin":                         # до поверхности кисти (BVH по её треугольникам в этом кадре)
                 bvh = BVHTree.FromPolygons([tuple(p) for p in pb], hand_tri)
                 d = min(bvh.find_nearest(Vector(p), 0.5)[3] for p in psp[zone])
@@ -356,6 +421,8 @@ def check_glb(path, clips, meta):
         loop_err = 0.0
         for ch in an.values():
             for tm, vals, _ in ch.values():
+                if len(vals) != len(tm):      # веса ключей формы: строка на кадр
+                    vals = vals.reshape(len(tm), -1)
                 d = vals[-1] - vals[0]
                 if len(d) == 4 and np.dot(vals[-1], vals[0]) < 0:
                     d = vals[-1] + vals[0]
@@ -403,8 +470,24 @@ def check_glb(path, clips, meta):
         else:
             lb, lm = np.array(rec["lie_back"]), np.array(rec["lie_min"])
             r.update(back_low_m=[round(float(lb.min()), 4), round(float(lb.max()), 4)], lowest_m=round(float(lm.min()), 4),
-                     lowest_part=rec.get("lie_where"))
+                     lowest_part=rec.get("lie_where"), clothes_low_mm=round(1000 * min(rec["cloth_low"]), 2),
+                     hem_far_from_legs_or_bench_max_mm=round(1000 * max(rec["bell"]), 1), hem_far_rest=rec.get("bell_where"))
+            ok["cloth_support"] = min(rec["cloth_low"]) >= -CLOTH_LOW_MM / 1000
+            ok["hem_bell"] = max(rec["bell"]) <= BELL_MM / 1000
+            r["over_bench_edge_max_mm"] = round(1000 * max(rec["side_over"]), 1)
+            ok["on_bench"] = max(rec["side_over"]) <= ON_BENCH_MM / 1000
             ok["lying"] = bool(np.all(np.abs(lb) <= LIE_TOL) and lm.min() >= -LIE_TOL)
+            if rec.get("cover"):
+                cv = rec["cover"]
+                r.update(cover=dict(frames_checked=len(cv), poke_vertices_max=max(c[0] for c in cv),
+                                    poke_depth_max_mm=round(1000 * max(c[1] for c in cv), 1),
+                                    feet_uncovered_max=max(c[2] for c in cv),
+                                    bench_depth_max_mm=round(1000 * max(c[3] for c in cv), 2),
+                                    rule="тело под покрывалом не выше его низа больше 3 мм; все вершины туфель под ним; "
+                                         "покрывало не входит в лежанку глубже 2 мм"))
+                ok["cover"] = max(c[0] for c in cv) == 0
+                ok["cover_feet"] = max(c[2] for c in cv) == 0
+                ok["cover_bench"] = max(c[3] for c in cv) * 1000 <= COVER_BENCH_MM
         if key == "eat":
             ys = np.array([a for a, _ in rec["spoon"]])
             ds = np.array([b for _, b in rec["spoon"]])
@@ -418,14 +501,50 @@ def check_glb(path, clips, meta):
             r.update(spoon_tops=tops, spoon_min_mm=round(1000 * float(ds.min()), 1), spoon_weights_one_bone=so_w_ok)
             ok["spoon"] = so_w_ok and all(t["mouth_mm"] <= SPOON_MM for t in tops)
         if key == "spin":
+            hold = [d_ for d_, ph_ in rec["kudel"] if ph_ < 0.15]
             r.update(spindle_to_hand_surface_max_mm=round(1000 * max(rec["spindle"]), 2), spindle_weights_one_bone=sp_w_ok,
-                     spindle_grip_vertices=int(len(zone)))
+                     spindle_grip_vertices=int(len(zone)), fingers_to_kudel_hold_max_mm=round(1000 * max(hold), 1),
+                     body_in_distaff_mm=round(1000 * max(rec["box"].get("distaff", 0.0), rec["box"].get("kudel", 0.0)), 2))
+            ok["kudel_reach"] = max(hold) <= KUDEL_REACH
+            ok["distaff_touch"] = rec["box"].get("distaff", 0.0) == 0.0 and rec["box"].get("kudel", 0.0) == 0.0
             ok["spindle"] = sp_w_ok and len(zone) > 0 and max(rec["spindle"]) * 1000 <= SPINDLE_MM
         ok = {n: bool(v) for n, v in ok.items()}
         r["checks"] = ok
         r["verdict"] = "в норме" if all(ok.values()) else "мимо"
         out["clips"][key] = r
     return out
+
+
+COVER_MM = 3.0           # тело выше низа покрывала не больше этого
+CLOTH_LOW_MM = 0.5       # лёжа одежда не ниже верха лежанки
+BELL_MM = 30.0           # лёжа подол не дальше 3 см от ног или лежанки
+KUDEL_REACH = 0.12       # пряха: пальцы левой у кудели в фазе «держит» не дальше 12 см
+ON_BENCH_MM = 30.0       # лёжа тело и покрывало не дальше 3 см за край лавки вбок
+SEAT_HALF = PO.SEAT_D / 2
+COVER_BENCH_MM = 2.0     # покрывало в лежанке не глубже этого
+
+
+def cover_check(pbl, tri, pts, shoe):
+    """Покрывало в кадре: сколько вершин тела под ним вылезло выше его низа (и насколько), сколько вершин туфель не
+    накрыто. Луч сверху вниз в точке (x, z) вершины: первое касание — верх покрывала, второе — его низ."""
+    bvh = BVHTree.FromPolygons([tuple(p) for p in pbl], [tuple(int(i) for i in t) for t in tri])
+    lo, hi = pbl.min(0), pbl.max(0)
+    cand = np.where((pts[:, 0] > lo[0]) & (pts[:, 0] < hi[0]) & (pts[:, 2] > lo[2]) & (pts[:, 2] < hi[2]))[0]
+    down = Vector((0.0, -1.0, 0.0))
+    poke, worst, covered = 0, 0.0, set()
+    for i in cand:
+        x, y, z = (float(c) for c in pts[i])
+        h1 = bvh.ray_cast(Vector((x, float(hi[1]) + 0.5, z)), down, 5.0)
+        if h1[0] is None:
+            continue
+        h2 = bvh.ray_cast(Vector((x, h1[0].y - 1e-4, z)), down, 5.0)
+        if h2[0] is None:
+            continue
+        covered.add(int(i))
+        if y > h2[0].y + COVER_MM / 1000:
+            poke += 1
+            worst = max(worst, y - h2[0].y)
+    return poke, worst, sum(1 for i in shoe if int(i) not in covered)
 
 
 # ---------------------------------------------------------------- превью: мебель коробками

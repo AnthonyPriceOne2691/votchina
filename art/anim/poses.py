@@ -89,7 +89,8 @@ def box_depth(P, lo, hi):
 
 # ---------------------------------------------------------------- кожа numpy (для касаний и ключа подола)
 class Skinner:
-    def __init__(self, mb, height=S.REF_H):
+    def __init__(self, mb, height=S.REF_H, col=None):
+        self.col = col or B.COL          # ключ цвета -> hex (женщина: meshkit.PAL)
         self.V = np.array([tuple(p) for p in mb.V], dtype=float)
         self.C = np.array(mb.C, dtype=float)
         self.idx = {b: i for i, b in enumerate(S.NAMES)}
@@ -121,7 +122,7 @@ class Skinner:
     def mask(self, *keys):
         m = np.zeros(len(self.V), bool)
         for key in keys:
-            m |= np.abs(self.C - np.array(B.lin(B.COL[key]))).max(1) < 0.01
+            m |= np.abs(self.C - np.array(B.lin(self.col[key]))).max(1) < 0.01
         return m
 
 
@@ -412,7 +413,7 @@ def lap_top(seat, x, z, sag=0.020):
     return best
 
 
-def skirt_key(sk, ps, box, mask, seat=None, lift=0.004, lap=0.010):
+def skirt_key(sk, ps, box, mask, seat=None, lift=0.004, lap=0.010, section=None):
     """Ключ формы подола: сдвиги вершин в исходной позе (n, 3), после которых при позе ps ткань лежит как ткань.
     Задняя пола, что попала внутрь лавки, выходит к ближайшей из граней «верх» и «перед» с зазором lift; передняя
     пола, что стоит над коленями подносом, ложится на бёдра (зазор lap, внутренний купол подола — на 4 мм ниже).
@@ -441,7 +442,7 @@ def skirt_key(sk, ps, box, mask, seat=None, lift=0.004, lap=0.010):
             w = 1.0 - G.smoothstep(0.78 * kk, 0.88 * kk, pr[1])
             top = lap_top(seat, X[0], X[2]) if w > 0 else None
             if top is not None:
-                A_, B_, zc, pw = B.torso_section(pr[1] / kk)
+                A_, B_, zc, pw = (section or B.torso_section)(pr[1] / kk)
                 rn = ((abs(pr[0]) / (A_ * kk)) ** pw + (abs(pr[2] - zc * kk) / (B_ * kk)) ** pw) ** (1.0 / pw)
                 top += lap * kk - (0.004 * kk if rn < 0.97 else 0.0)
                 if X[1] > top:
@@ -464,13 +465,14 @@ def sit_params(height=S.REF_H):
                       (0.87, -11.0), (0.95, 0.0), (1.0, 0.0)])
 
 
-def knee_grip(ps, seat, side, t, fin):
-    """Ладонь на верху бедра у колена: пальцы вдоль бедра и чуть внутрь, ладонь вниз."""
+def knee_grip(ps, seat, side, t, fin, lift=0.0):
+    """Ладонь на верху бедра у колена: пальцы вдоль бедра и чуть внутрь, ладонь вниз. lift — ткань на бедре толще
+    (у женщины понёва и рубаха поверх бедра)."""
     sfx = "Left" if side > 0 else "Right"
     L = seat.legs[side]
     up = (ps.G[sfx + "UpperLeg"] @ Vector((0, 0, 1))).normalized()     # ось Z бедра сидя смотрит вверх
     along = (L["K"] - L["Hp"]).normalized()
-    gw = L["Hp"] + (L["K"] - L["Hp"]) * t + up * (0.057 * seat.k)
+    gw = L["Hp"] + (L["K"] - L["Hp"]) * t + up * (0.057 * seat.k + lift)
     return wrist_for(gw, G.Ry(-side * fin) @ along, -up, seat.k)
 
 
@@ -479,7 +481,7 @@ class Sit:
         self.P, self.seat, self.J, self.k = P, seat, seat.J, seat.k
         self.look = periodic_keys(P["look"])
         ps = seat.pose()
-        self.grip = {s: knee_grip(ps, seat, s, P["knee_grip"], P["finger_in"]) for s in (+1, -1)}
+        self.grip = {s: knee_grip(ps, seat, s, P["knee_grip"], P["finger_in"], P.get("palm_lift", 0.0)) for s in (+1, -1)}
         self.stats = {}
 
     def pose(self, u):
@@ -590,7 +592,8 @@ def spin_params(height=S.REF_H):
     return dict(name="anm_spin_bench", pose="spin", place="bench", height=height, T=6.0, drafts=2, twirls=12,
                 breaths=2, lean=15.0, side=-9.0, twist=-6.0, breath=0.4, look_yaw=16.0, look_down=30.0,
                 twirl_deg=18.0, palm_r=(0.85, -0.25, -0.40), draft0=(0.140, 0.240, 0.250), draft1=(0.090, 0.100, 0.310),
-                left_fing=(0.15, 0.45, 0.88), left_palm=(-1.0, -0.30, 0.10), left_pole=(0.45, -0.85, 0.25),
+                draft_hold=(-0.095, -0.060, 0.125), draft_len=0.38,
+                left_fing=(0.10, 0.85, 0.50), left_palm=(-1.0, -0.30, 0.10), left_pole=(-0.55, -0.55, 0.65),
                 spindle_knee=(-0.090, 0.170, -0.040),
                 spindle=(-0.100, -0.125, 0.315), spindle_tilt=(0.12, 1.0, 0.18), bob=0.018)
 
@@ -602,6 +605,8 @@ class Spin:
         self.Fsp_h = Matrix((x, s, z)).transposed()
         self.grip_h = SPINDLE["grip"] * self.k
         self.kudel = Vector((AN.DISTAFF["x"], AN.DISTAFF["blade_top"] - 0.6 * KUDEL["h"], AN.DISTAFF["z"] + KUDEL["r"]))
+        # низ кудели (коробка прялки в furniture: ось кудели — x, z прялки): отсюда пальцы берут волокно
+        self.kudel_low = Vector((AN.DISTAFF["x"], AN.DISTAFF["blade_top"] - KUDEL["h"], AN.DISTAFF["z"]))
         self.stats = {}
 
     def uc(self, ps, off):
@@ -622,11 +627,17 @@ class Spin:
         br = math.sin(2 * math.pi * P["breaths"] * u)
         trunk(ps, lean=P["lean"] + 1.2 * pull, side=P["side"], twist=P["twist"] + 2.0 * pull, breath=P["breath"] * br)
         clavicles(ps, -1.0 + 0.5 * br + 2.0 * (1 - pull), fwd=4.0)
-        yaw = P["look_yaw"] + 4.0 * (1 - pull)
-        head_to(ps, G.Ry(yaw) @ G.Rx(P["look_down"] - 6.0 * (1 - pull)))
-        # левая: середина ладони между началом и концом тяги, пальцы — к кудели, ладонь — вправо и вниз
-        a0, a1 = self.uc(ps, P["draft0"]), self.uc(ps, P["draft1"])
+        # левая — от кудели: в начале тяги пальцы у низа кудели, тянет вниз, вперёд и вправо по нити к веретену
+        sg0 = self.seat.legs[-1]["K"] + Vector(P["spindle_knee"]) * k
+        a0 = self.kudel_low + Vector(P["draft_hold"]) * k
+        a1 = a0.lerp(sg0, P["draft_len"])
         gw = a0.lerp(a1, pull)
+        # взгляд: в начале — на кудель, потом вдоль нити за рукой
+        tgt = self.kudel_low.lerp(gw, 0.3 + 0.5 * pull)
+        d = tgt - (ps.pos("Neck") + ps.G["UpperChest"] @ Vector((0.0, 0.17 * k, 0.07 * k)))    # глаза — от шеи
+        yaw = math.degrees(math.atan2(d.x, d.z))
+        pitch = math.degrees(math.atan2(-d.y, math.hypot(d.x, d.z)))
+        head_to(ps, G.Ry(0.8 * yaw) @ G.Rx(min(40.0, 0.8 * pitch + 8.0)))
         self.stats["left_palm_y_min_m"] = min(self.stats.get("left_palm_y_min_m", 9.0), gw.y)
         self.stats["left_palm_y_max_m"] = max(self.stats.get("left_palm_y_max_m", 0.0), gw.y)
         Guc = ps.G["UpperChest"]
@@ -658,17 +669,25 @@ BACK = Matrix(((-1, 0, 0), (0, 0, 1), (0, 1, 0)))      # тело -> мир лё
 
 
 def sleep_params(height=S.REF_H):
-    """Спит на спине: правая рука согнута за голову — голова лежит на кисти (чуть приподнята), левая ладонь на
-    животе, колени чуть согнуты, пятки на лежанке. Дыхание медленное: два вдоха за 8 с — живот и грудь."""
+    """Спит на спине под покрывалом и весь на лавке 0,42 м (свес не больше 3 см): затылок на лавке, ладони на
+    животе и груди под покрывалом, локти у боков, колени подтянуты (бедро 40°), стопы всей подошвой стоят на лежанке —
+    под покрывалом не торчат (слово владельца 30.11). Дыхание медленное: два вдоха за 8 с — живот и грудь."""
     return dict(name="anm_sleep_bench", pose="sleep", place="bench", height=height, T=8.0, breaths=2,
-                hip_flex=10.0, hip_abd=3.0, plantar=24.0, toe_out=16.0, pelvis=0.0, ext=2.0, breath=1.4,
+                hip_flex=40.0, hip_abd=4.0, plantar=None, toe_out=6.0, pelvis=0.0, ext=2.0, breath=1.4,
                 belly=0.010, hand_sink=0.004, wrist_y=0.048, elbow_y=0.050, right_fing=(-1.0, 0.0, -0.20),
                 right_elbow_prefer=(0.30, 0.0, 1.0),
-                left_belly=(-0.020, 1.060, 0.0), left_elbow_pole=(-0.35, 0.0, -1.0))
+                left_belly=(-0.020, 1.060, 0.0), left_elbow_pole=(-0.35, 0.0, -1.0),
+                right_chest=(0.030, 1.170, 0.0), head_rest=0.002, elbow_down=(0.15, -1.0, -0.55))
 
 
 class Sleep:
-    def __init__(self, P, parts):
+    """cols — части по ключам цвета (женщина: torso, pal — meshkit.PAL), section — сечение туловища в долях 1,70."""
+
+    def __init__(self, P, parts, cols=None, section=None, back_extra=None):
+        """back_extra — сетка, что лёжа под спиной ниже тела (коса девушки): спина ложится на неё."""
+        cols = cols or {}
+        self.sk_extra = Skinner(back_extra, P["height"]) if back_extra is not None else None
+        self.section = section or B.torso_section
         self.P = P
         self.h = P["height"]
         k = self.k = self.h / S.REF_H
@@ -676,14 +695,14 @@ class Sleep:
         self.L1 = (J["LeftLowerLeg"] - J["LeftUpperLeg"]).length
         self.L2 = (J["LeftFoot"] - J["LeftLowerLeg"]).length
         self.hip_off = {+1: J["LeftUpperLeg"] - J["Hips"], -1: J["RightUpperLeg"] - J["Hips"]}
-        self.sk = Skinner(parts["chr_body"], self.h)
+        self.sk = Skinner(parts["chr_body"], self.h, cols.get("pal"))
         sk = self.sk
         V = sk.V
-        torso = sk.mask("shirt", "belt", "trim")
+        torso = sk.mask(*cols.get("torso", ("shirt", "belt", "trim")))
         dom = np.array([S.NAMES[i] for i in sk.Wt.argmax(1)])
         arm = np.array([d.endswith(("UpperArm", "LowerArm", "Hand")) for d in dom])
         self.back = np.where(torso & ~arm & (V[:, 2] < 0.02 * k) & (V[:, 1] > 0.70 * k) & (V[:, 1] < 1.40 * k))[0]
-        self.heel = np.where(sk.mask("shoe") & (V[:, 2] < J["LeftFoot"].z - 0.01 * k))[0]
+        self.heel = np.where(sk.mask("shoe") & (V[:, 1] < B.SOLE_Y * k + 0.002))[0]     # подошва: стопа стоит плоско
         head = sk.mask("skin", "nose", "eye") & (V[:, 1] > 1.47 * k)
         self.head = np.where(head)[0]
         self.hair = np.array([tuple(p) for p in parts["chr_hair"].V])
@@ -712,7 +731,9 @@ class Sleep:
             _, Bt, Bs, _ = G.leg_ik(Hp, A, self.L1, self.L2, K - Hp)
             ps.set_global(sfx + "UpperLeg", Bt)
             ps.set_global(sfx + "LowerLeg", Bs)
-            ps.set_delta(sfx + "Foot", (G.Ry(side * P["toe_out"]) @ G.pitch(-P["plantar"])).to_quaternion())
+            # стопа плоско на лежанке: носок вдоль лежанки, от голени — на 90° минус наклон голени
+            pl = P["plantar"] if P["plantar"] is not None else 90.0 - (kappa - P["hip_flex"])
+            ps.set_delta(sfx + "Foot", (G.Ry(side * P["toe_out"]) @ G.pitch(-pl)).to_quaternion())
             ps.set_delta(sfx + "Toes", Quaternion())
         trunk(ps, lean=-P["ext"], breath=P["breath"] * br)
         clavicles(ps, -1.0 + 0.6 * br)
@@ -730,12 +751,15 @@ class Sleep:
         k = self.k
         self.tz = -(BACK @ self.J["Hips"]).z
         ps = self.body_pose(0.0, self.kappa, self.nu)
-        self.ty = -float(self.sk(ps, self.back)[:, 1].min())
+        low = float(self.sk(ps, self.back)[:, 1].min())
+        if self.sk_extra is not None:
+            low = min(low, float(self.sk_extra(ps)[:, 1].min()))
+        self.ty = -low
 
         def heel_y(kap):
             return float(self.sk(self.body_pose(0.0, kap, self.nu), self.heel)[:, 1].min())
 
-        lo, hi = 0.0, 80.0                      # колено больше — пятка ниже
+        lo, hi = 0.0, 140.0                     # колено больше — стопа ниже
         for _ in range(30):
             mid = 0.5 * (lo + hi)
             if heel_y(mid) > 0.001:
@@ -743,14 +767,14 @@ class Sleep:
             else:
                 hi = mid
         self.kappa = 0.5 * (lo + hi)
-        want = (self.P["wrist_y"] + 0.022) * k - self.P["hand_sink"]   # затылок на ладони: запястье + 2,2 см
+        want = self.P["head_rest"]                     # затылок на лавке
 
         def head_y(nu):
             ps_ = self.body_pose(0.0, self.kappa, nu)
             hy = rigid_points(ps_, "Head", self.hair, self.h)[:, 1].min()
             return float(min(hy, self.sk(ps_, self.head)[:, 1].min()))
 
-        lo, hi = -10.0, 40.0                    # голова к груди — затылок выше
+        lo, hi = -35.0, 40.0                    # голова к груди — затылок выше
         for _ in range(30):
             mid = 0.5 * (lo + hi)
             if head_y(mid) < want:
@@ -760,28 +784,193 @@ class Sleep:
         self.nu = 0.5 * (lo + hi)
         ps = self.body_pose(0.0, self.kappa, self.nu)
         # живот: точка на рубахе спереди — в осях Spine, чтобы ладонь ехала с дыханием
-        bx, by, bz = self.P["left_belly"]
-        sec = B.torso_section(by)
-        p_rest = Vector((bx * k, by * k, (sec[1] + sec[2]) * k))
-        self.belly_local = S.REST_AXES["Spine"].transposed() @ (p_rest - self.J["Spine"])
+        self.hand_local = {}
+        for side, key, bone in ((+1, "left_belly", "Spine"), (-1, "right_chest", "Chest")):
+            bx, by, bz = self.P[key]
+            sec = self.section(by)
+            p_rest = Vector((bx * k, by * k, (sec[1] + sec[2]) * k))
+            self.hand_local[side] = (bone, S.REST_AXES[bone].transposed() @ (p_rest - self.J[bone]))
         self.contact = dict(kappa_deg=round(self.kappa, 2), neck_flex_deg=round(self.nu, 2), hips_y_m=round(self.ty, 4))
+
+    def lie_key(self, keys=("shirt", "trim"), probe=False, gap=0.022, floor=0.004):
+        """Ключ формы подола лёжа (skirt_lie): подол, что висит колоколом вокруг поднятых бёдер, ложится на ноги (не
+        дальше gap от бедра и голени — капсулы по костям) и на лежанку (не ниже floor над её верхом). Сдвиг в исходной
+        позе — обратным смешиванием костей, как skirt_key. probe — подсадка: левая половина подола не ложится.
+        -> (сдвиги (n, 3), сколько вершин, наибольший сдвиг в позе)"""
+        sk, k = self.sk, self.k
+        ps = self.body_pose(0.0, self.kappa, self.nu)
+        M = sk.mats(ps)
+        caps = []
+        for s_ in ("Left", "Right"):
+            hp, kn, an = (np.array(ps.pos(s_ + b)) for b in ("UpperLeg", "LowerLeg", "Foot"))
+            caps += [(hp, kn, 0.056 * k), (kn, an, 0.050 * k)]
+        mask = sk.mask(*keys) & (sk.V[:, 1] < self.J["Hips"].y - 0.15 * k)
+        out = np.zeros_like(sk.V)
+        moved, worst = 0, 0.0
+        for i in np.where(mask)[0]:
+            if probe and sk.V[i][0] > 0:
+                continue
+            Mi = np.zeros((4, 4))
+            for b, m in M.items():
+                w = sk.Wt[i, sk.idx[b]]
+                if w > 0:
+                    Mi += w * m
+            X = Mi[:3, :3] @ sk.V[i] + Mi[:3, 3]
+            best = None
+            for a, b_, r in caps:
+                ab = b_ - a
+                t = min(1.0, max(0.0, float((X - a) @ ab / (ab @ ab))))
+                c = a + ab * t
+                dd = float(np.linalg.norm(X - c)) - r
+                if best is None or dd < best[0]:
+                    best = (dd, c, r)
+            Xt = X.copy()
+            dd, c, r = best
+            if dd > gap and X[1] > floor + gap:
+                Xt = c + (X - c) / max(1e-9, float(np.linalg.norm(X - c))) * (r + gap)
+            if Xt[1] < floor:
+                Xt[1] = floor
+            if float(np.linalg.norm(Xt - X)) > 1e-6:
+                out[i] = np.linalg.solve(Mi[:3, :3], Xt - Mi[:3, 3]) - sk.V[i]
+                moved += 1
+                worst = max(worst, float(np.linalg.norm(Xt - X)))
+        self.lie_delta = out
+        return out, moved, worst
 
     def pose(self, u):
         P, k = self.P, self.k
         ps = self.body_pose(u, self.kappa, self.nu)
-        # правая под головой: середина ладони — под затылком, ладонь вверх, пальцы к левому плечу; локоть на лежанке
-        occ = head_point(ps, self.J, OCCIPUT * k)
-        gw = Vector((occ.x - 0.02 * k, (P["wrist_y"] + 0.022) * k - P["hand_sink"], occ.z - 0.005 * k))
-        wr, hr = wrist_for(gw, Vector(P["right_fing"]), Vector((0, 1, 0)), k)
-        arm_to_elbow_y(ps, self.J, -1, wr, P["elbow_y"] * k, Vector(P["right_elbow_prefer"]), hr, self.stats)
-        # левая на животе: точка живота едет с Spine (дыхание), ладонь к животу, пальцы к правому боку
-        Gs = ps.G["Spine"]
-        bp = ps.pos("Spine") + Gs @ self.belly_local
-        nrm = (Gs @ Vector((0, 0, 1))).normalized()
-        fing = (Gs @ Vector((-1.0, -0.25, 0.0))).normalized()
-        lw, lr = wrist_for(bp + nrm * (0.004 * k), fing, -nrm, k)
-        arm_to(ps, self.J, +1, lw, Vector(P["left_elbow_pole"]), lr, self.stats)
+        # ладони на животе (левая) и на груди (правая): точки едут с Spine и Chest (дыхание), ладонь к телу, пальцы
+        # поперёк тела; локти вниз, к лавке и к ногам — у боков, не за краем лавки
+        ex, ey, ez = P["elbow_down"]
+        for side, (bone, loc) in self.hand_local.items():
+            Gs = ps.G[bone]
+            bp = ps.pos(bone) + Gs @ loc
+            nrm = (Gs @ Vector((0, 0, 1))).normalized()
+            fing = (Gs @ Vector((-side * 1.0, -0.25, 0.0))).normalized()
+            lw, lr = wrist_for(bp + nrm * (P.get("belly_lift", 0.004) * k), fing, -nrm, k)
+            arm_to(ps, self.J, side, lw, Vector((-side * ex, ey, ez)), lr, self.stats)
         return ps
+
+
+# ---------------------------------------------------------------- покрывало спящего
+# Овчина мехом вверх (ответ техарту 30.11: ткань 6 — мех; cloth.BLANKET_FABRIC). Ложится поверх тела в позе сна:
+# снизу — огибающая тела с зазором, края свисают; веса — от ближайших вершин тела, поэтому дышит вместе с ним.
+BLANKET = dict(gap=0.012, thick=0.022, slope=1.15, side=0.085, over_feet=0.07, below_arm=0.11, hang=0.07, over_edge=0.028,
+               fold_amp=0.006, fold_len=0.21, nz=28, nx=17)
+
+
+def blanket_mesh(sl, probe=False, name="prop_blanket", pal=None, fab=None):
+    """Покрывало на спящем (Sleep после solve): плита из двух поверхностей и кромки, от подмышек до за стопы, по
+    ширине — тело плюс 8,5 см на свес. Низ — огибающая тела «шатром»: над каждой точкой тела не ниже её на зазор,
+    в стороны спадает с наклоном 1,15; на лежанке — на 3 мм выше верха, за краем лежанки свисает. Складки поперёк
+    тела — только вверх (тела не открывают). Исходная поза вершин — обратным смешиванием костей ближайших вершин
+    тела: в клипе сна покрывало лежит ровно так, в других клипах его не показывают (как ложку и веретено).
+    probe — порча для подсадки: над животом провал на 4,5 см, конец не доходит до стоп, у края лежанки — в лавку.
+    -> (MeshT, сведения)"""
+    import meshkit as MK
+    Pc = BLANKET
+    k = sl.k
+    ps = sl.pose(0.0)
+    sk = sl.sk
+    Pb = sk(ps, delta=getattr(sl, "lie_delta", None))        # тело с подолом лёжа (ключ skirt_lie)
+    W = ps.world()
+    z_edge = float(W["LeftUpperArm"].translation.z) - Pc["below_arm"] * k
+    side_max = SEAT_D / 2 + Pc["over_edge"]            # покрывало не дальше 3 см за край лавки
+    z_end = float(Pb[:, 2].min()) - Pc["over_feet"] * k
+    if probe:
+        z_end = float(Pb[:, 2].min()) + 0.25 * k
+    Q = Pb[Pb[:, 2] < z_edge + 0.06]
+    nz, nx = Pc["nz"], Pc["nx"]
+    zs = np.linspace(z_end, z_edge, nz)
+    half = SEAT_D / 2
+    hw = []
+    for z in zs:
+        m = np.abs(Q[:, 2] - z) < 0.05
+        hw.append(min(side_max, max(half, (float(np.abs(Q[m, 0]).max()) if m.any() else 0.15) + Pc["side"] * k)))
+    hw = np.array(hw)
+    hw = np.minimum(side_max, np.maximum(hw, np.convolve(np.pad(hw, 2, mode="edge"), np.ones(5) / 5, mode="valid")))
+    ss = np.linspace(-1.0, 1.0, nx)
+    X = hw[:, None] * ss[None, :]
+    Z = np.repeat(zs[:, None], nx, 1)
+    r0 = 0.6 * max(float(np.diff(zs).max()), float((2 * hw.max()) / (nx - 1)))
+    d = np.sqrt((X[..., None] - Q[None, None, :, 0]) ** 2 + (Z[..., None] - Q[None, None, :, 2]) ** 2)
+    env = (Q[None, None, :, 1] + Pc["gap"] - Pc["slope"] * np.maximum(0.0, d - r0)).max(-1)
+    base = np.where(np.abs(X) <= half, 0.003, np.maximum(-Pc["hang"], 0.003 - 2.2 * (np.abs(X) - half)))
+    Hb = np.maximum(env, base)
+    fold = Pc["fold_amp"] * 0.5 * (1 - np.cos(2 * math.pi * (Z / Pc["fold_len"] + 0.35 * ss[None, :] ** 2)))
+    Hb = Hb + fold * (0.35 + 0.65 * ss[None, :] ** 2)
+    if probe:
+        zb = float(W["Spine"].translation.z)
+        i_b = int(np.argmin(np.abs(zs - zb)))
+        Hb[i_b - 1:i_b + 2, nx // 2 - 1:nx // 2 + 2] -= 0.045
+        jb = int(np.argmin(np.abs(np.abs(X[0]) - (half - 0.04))))
+        Hb[0:2, jb] = -0.012
+    Ht = Hb + Pc["thick"]
+    # веса: 6 ближайших вершин тела, с весом 1/(d + 1 см)
+    Wt = sk.Wt
+    pts = []
+    for i in range(nz):
+        for j in range(nx):
+            pts.append((X[i, j], Hb[i, j], Z[i, j]))
+    for i in range(nz):
+        for j in range(nx):
+            pts.append((X[i, j], Ht[i, j], Z[i, j]))
+    pts = np.array(pts)
+    M = sk.mats(ps)
+    mb = MK.MeshT(name, pal, fab)
+    mb.part("blanket", (0.0, 0.0, z_end), (0.0, 0.0, 1.0), kind="flat", axis2=(1.0, 0.0, 0.0))
+    uvf = []
+    border = set()
+    for i in range(nz):
+        for j in range(nx):
+            if i in (0, nz - 1) or j in (0, nx - 1):
+                border.add(i * nx + j)
+    for c0 in range(0, len(pts), 512):
+        blk = pts[c0:c0 + 512]
+        dd = np.linalg.norm(blk[:, None, :] - Pb[None, :, :], axis=2)
+        nn = np.argsort(dd, axis=1)[:, :6]
+        for r, row in enumerate(nn):
+            gi = c0 + r
+            wv = (1.0 / (dd[r, row] + 0.01))[:, None] * Wt[row]
+            wv = wv.sum(0)
+            top = np.argsort(-wv)[:4]
+            w = {S.NAMES[b]: float(wv[b]) for b in top if wv[b] > 1e-6}
+            tot = sum(w.values())
+            w = {b: x / tot for b, x in w.items()}
+            Mi = np.zeros((4, 4))
+            for b, x in w.items():
+                Mi += x * (M[b] if b in M else np.array(W[b] @ sk.RWi[b]))
+            prest = np.linalg.solve(Mi[:3, :3], blk[r] - Mi[:3, 3])
+            cell = gi % (nz * nx)
+            is_top = gi >= nz * nx
+            key = "blanket" if (is_top and cell not in border) else "blanket_edge"
+            mb.vk(Vector(prest), key, w)
+            uvf.append((float(blk[r][0]), float(blk[r][2] - z_end)))
+    mb.end()
+    mb.uv_fixed = uvf
+    nb = nz * nx
+
+    def b(i, j):
+        return i * nx + j
+
+    for i in range(nz - 1):
+        for j in range(nx - 1):
+            a, bb, c, dd_ = b(i, j), b(i, j + 1), b(i + 1, j + 1), b(i + 1, j)
+            mb.f(a, bb, c, dd_)                                   # низ: нормаль вниз
+            mb.f(nb + a, nb + dd_, nb + c, nb + bb)               # верх: нормаль вверх
+    loop = [b(0, j) for j in range(nx)] + [b(i, nx - 1) for i in range(1, nz)] + \
+           [b(nz - 1, j) for j in range(nx - 2, -1, -1)] + [b(i, 0) for i in range(nz - 2, 0, -1)]
+    rim = []
+    for p_, q_ in zip(loop, loop[1:] + loop[:1]):
+        rim.append((p_, nb + p_, nb + q_, q_))
+    mb.F += rim
+    if B.component_volumes(mb)[0] < 0:                            # кромка — наружу
+        mb.F = mb.F[:len(mb.F) - len(rim)] + [tuple(reversed(f)) for f in rim]
+    info = dict(z_edge_m=round(z_edge, 3), z_end_m=round(z_end, 3), half_width_max_m=round(float(hw.max()), 3),
+                thick_m=Pc["thick"], gap_m=Pc["gap"], grid=[nz, nx], triangles=mb.tris(),
+                fabric="мех (овчина), номер 6", probe=bool(probe))
+    return mb, info
 
 
 CLASSES = {"sit": (sit_params, Sit), "eat": (eat_params, Eat), "spin": (spin_params, Spin), "sleep": (sleep_params, Sleep)}

@@ -207,17 +207,62 @@ SPEC_FIELD = dict(
     turn_h=[(0.50, 6.0), (0.98, 22.0), (1.25, 24.0, 0.0), ("l1to", 22.0), ("l2", 6.0)],
     turn_c=[(0.50, 12.0), (0.98, 44.0), (1.25, 48.0, 0.0), ("l1to", 42.0), ("l2", 12.0)],
     passer_x=0.20, t_meet=1.22, look_max=95.0, nod=(1.22, 0.24, 12.0), bow=0.25,   # встречный — в 0,20 м от оси (договор)
+    heart=True,         # на кивке правая рука — к сердцу (поклон); уступка влево: так она не идёт навстречу встречному
 )
 # с мешком 4 пуда на спине: лицом к тропе не разворачивается (корпус наклонён на 55°, голова и плечи вышли бы на
 # тропу — встречный задел бы), а сходит лицом вдоль тропы и так стоит, не доворачиваясь (см. ниже);
 # мешок остаётся над обочиной. Стопы на обочине рядом, таз над ними; кивок меньше, взгляд — не дальше 50°.
 SPEC_SACK = dict(SPEC_FIELD, frames=68, r1=(-0.55, 0.255, -3.0), l1=(-0.36, 0.30, 2.0), nod=(1.22, 0.24, 6.0), bow=0.0,
+                 heart=False,    # руки держат ушки мешка
                  look_max=50.0, passer_x=0.30,   # мимо мешка встречный идёт в 0,30 м от оси: на 0,20 мешок входил в него
                  cz=[(0.50, 0.15), (0.98, 0.27), (1.22, 0.285, 0.012), ("l1to", 0.30), ("l2", 0.32)],
+                 # таз на тропу — позже (02.12): в миг, когда ближняя нога встаёт на тропу, он ещё в 0,19 м от оси, а не
+                 # в 0,13, при отрыве дальней — в 0,12, а не в 0,065. Задний край мешка проходил мимо встречного в 7,7 мм
+                 # (уступка влево), теперь — 49; боковая скорость (0,83 м/с) и ускорение (6,3 м/с²) — не больше прежних
+                 cx=[(0.50, -0.16), (0.64, -0.26), (0.98, -0.425), (1.22, -0.43, 0.0), ("l1to", -0.41), ("l2", -0.19),
+                     ("r1to", -0.12)],
                  turn_h=[(0.50, 0.0), (0.98, 0.0), (1.25, 0.0, 0.0), ("l1to", 0.0), ("l2", 0.0)],
                  turn_c=[(0.50, 0.0), (0.98, 0.0), (1.25, 0.0, 0.0), ("l1to", 0.0), ("l2", 0.0)])
 # без доворота (30.11, разбор кадров ведущего): доворот ближнего плеча на 18° заносил задний конец мешка на тропу —
 # мешок входил во встречного на 0,20 м от оси до 29 мм (проверка passer в meet_build.py). Под 4 пудами не крутятся
+
+
+# правая рука к сердцу на кивке: середина ладони — на груди чуть левее середины, ладонью к груди, пальцы к левому плечу,
+# локоть вниз и наружу. В осях груди исходной позы (UpperChest), от её сустава, м — для роста 1,70 (дальше в масштабе).
+# Перед рубахи там — z 0,130 от пола в исходной позе (сустав груди — z −0,016): ладонь в 8 мм снаружи. К груди кисть
+# идёт дугой спереди (arc): по прямой от бедра к груди она шла сквозь живот
+HEART = dict(palm=(0.035, -0.045, 0.154), fing=(0.80, 0.55, 0.0), pole=(-0.55, -0.80, -0.25), arc=0.09)
+
+
+def vslerp(a, b, w):
+    a, b = Vector(a).normalized(), Vector(b).normalized()
+    ang = math.acos(max(-1.0, min(1.0, a.dot(b))))
+    if ang < 1e-7:
+        return b
+    ax = a.cross(b)
+    ax = ax.normalized() if ax.length > 1e-7 else a.orthogonal().normalized()
+    return Matrix.Rotation(ang * w, 3, ax) @ a
+
+
+def arm_ik(ps, side, wrist, pole, hand_rot, L1, L2):
+    """Запястье в точку wrist (мир), локоть — к pole, кисть — поворот hand_rot (как logpair.Rig.arm_to)."""
+    sfx = "Left" if side > 0 else "Right"
+    Sj = ps.pos(sfx + "UpperArm")
+    v = wrist - Sj
+    d = min(v.length, L1 + L2 - 1e-4)
+    u = v.normalized()
+    w = (pole - u * pole.dot(u)).normalized()
+    ca = max(-1.0, min(1.0, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d)))
+    E = Sj + (u * ca + w * math.sqrt(max(0.0, 1 - ca * ca))) * L1
+    ya = (E - Sj).normalized()
+    yf = (wrist - E).normalized()
+    n = ya.cross(yf)
+    n = n.normalized() if n.length > 1e-5 else ya.cross(w).normalized()
+    za = n if side > 0 else -n
+    ps.set_global(sfx + "UpperArm", Matrix((ya.cross(za), ya, za)).transposed())
+    ps.set_global(sfx + "LowerArm", Matrix((n, yf, n.cross(yf))).transposed())
+    ps.set_global(sfx + "Hand", hand_rot)
+    return L1 + L2 - v.length
 
 
 class Yield:
@@ -492,12 +537,41 @@ class Yield:
             R3 = Mw.to_3x3()
             for hand, (gp, palm, fing) in grips.items():
                 G.Walk.grip_arm(self, ps, hand, Mw @ gp, R3 @ palm, R3 @ fing)
+        wh = self.heart_w(t) if self.spec.get("heart") and "RightHand" not in grips else 0.0
+        if wh > 0.0:
+            self.hand_to_heart(ps, wh)
         Guc = ps.G["UpperChest"]
         want = G.Ry(self.look(t)) @ G.Rz(-P.get("head_roll", 0.0)) @ G.Rx(P["look_down"] + nod)
         qn = (Guc.transposed() @ want).to_quaternion()
         qh = Quaternion().slerp(qn, 0.45)
         ps.set_delta("Neck", qh)
         ps.set_delta("Head", qh.inverted() @ qn)
+
+    def heart_w(self, t):
+        """Вес руки у сердца: подходит до кивка, держит, пока встречный рядом, и уходит в ходьбу до конца клипа."""
+        tm, hw, _ = self.spec["nod"]
+        return sstep(tm - hw - 0.45, tm - hw, t) * (1.0 - sstep(tm + hw + 0.10, tm + hw + 0.55, t))
+
+    def hand_to_heart(self, ps, w):
+        """Правая кисть от руки ходьбы к груди (HEART): запястье — по прямой, локоть и кисть — кратчайшим поворотом."""
+        k, J = self.k, self.J
+        Mc = ps.G["UpperChest"] @ S.REST_AXES["UpperChest"].transposed()
+        palm = (Mc @ Vector((0.0, 0.0, -1.0))).normalized()
+        fing = Mc @ Vector(HEART["fing"])
+        fing = (fing - palm * fing.dot(palm)).normalized()
+        gp = ps.pos("UpperChest") + Mc @ (Vector(HEART["palm"]) * k)
+        wrist = gp - fing * (0.075 * k) - palm * (0.022 * k)
+        Sj, E0, W0 = ps.pos("RightUpperArm"), ps.pos("RightLowerArm"), ps.pos("RightHand")
+        ax = (W0 - Sj).normalized()
+        pole0 = ((E0 - Sj) - ax * (E0 - Sj).dot(ax)).normalized()
+        H0 = ps.G["RightHand"]
+        Ht = S.frame_from(fing, palm)
+        hr = S.frame_from(vslerp(H0.col[1], Ht.col[1], w), vslerp(H0.col[2], Ht.col[2], w))
+        pole = pole0.lerp((Mc @ Vector(HEART["pole"])).normalized(), w).normalized()
+        L1 = (J["RightLowerArm"] - J["RightUpperArm"]).length
+        L2 = (J["RightHand"] - J["RightLowerArm"]).length
+        wr = W0.lerp(wrist, w) + (Mc @ Vector((0.0, 0.0, 1.0))) * (HEART["arc"] * k * 4.0 * w * (1.0 - w))
+        self.heart_reach = min(getattr(self, "heart_reach", 9.0), arm_ik(ps, -1, wr, pole, hr, L1, L2))
 
     def poses(self):
         out, infos = [], []

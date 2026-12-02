@@ -38,6 +38,7 @@ import body as B  # noqa: E402
 import clips as CL  # noqa: E402
 import gait as G  # noqa: E402
 import glbread as R  # noqa: E402
+import guard as GD  # noqa: E402
 import lift as L  # noqa: E402
 import logpair as LP  # noqa: E402
 import skel as S  # noqa: E402
@@ -66,7 +67,19 @@ def args():
 
 
 # ---------------------------------------------------------------- клипы
-def compute(skin):
+def copy_pose(ps):
+    out = S.Pose(ps.h)
+    out.G = {b: m.copy() for b, m in ps.G.items()}
+    out.hips_pos, out.prop_pos = ps.hips_pos.copy(), ps.prop_pos.copy()
+    return out
+
+
+def free_of(hold):
+    """Стороны со свободной рукой: кисть не держит бревно (hold[кисть] is None)."""
+    return {sd for sd, hn in ((+1, "LeftHand"), (-1, "RightHand")) if hold.get(hn) is None}
+
+
+def compute(skin, guard=None):
     ref = LP.field_reference()
     xb, ycar, hr = LP.solve_walk(skin, ref)
     c_loc = LP.carry_local(ycar)
@@ -81,7 +94,16 @@ def compute(skin):
     wt[-1] = wt[0]
     lf = LP.PairLift(rig, skin, c_loc, xb, hr)
     lt = [lf.pose(f) for f in range(lf.N + 1)]
-    lw = [lf.pose(lf.N - f) for f in range(lf.N + 1)]           # опускание — подъём задом наперёд
+    gs = {}
+    if guard is not None:       # свободная кисть не входит в своё тело (guard.py): рука отходит от полы, бедра, голени
+        # шов: ожидание (кадр 0) → подъём (кадр 0); опускание кончается тем же кадром. Конец подъёма — не поза ходьбы
+        # (левая рука после бревна висит в осях наклонённого корпуса), его страж правит
+        gs["wait"] = guard.solve([p for p, _ in wt], [free_of(h) for _, h in wt], loop=True, pins=(0,))
+        gs["lift"] = guard.solve([p for p, _ in lt], [free_of(h) for _, h in lt], pins=(0,))
+        gs["walk"] = guard.solve(wp, [{+1}] * len(wp), loop=True)                  # правая держит бревно
+    lw = [(copy_pose(p), h) for p, h in reversed(lt)]           # опускание — подъём задом наперёд (те же позы)
+    if guard is not None:
+        gs["lower"] = gs["lift"]
     fe = int(round(lf.TAKEN * LP.FPS))
     ground = Vector((LP.X_GROUND, LP.R_LOG, 0.0))
     C = dict(
@@ -96,6 +118,8 @@ def compute(skin):
                    rest=[lf.on_shoulder((lf.N - f) / LP.FPS) for f in range(lf.N + 1)],
                    event=dict(type="laid", f=lf.N - fe), tl=[(lf.N - f) / LP.FPS for f in range(lf.N + 1)]),
     )
+    for k, st in gs.items():
+        C[k]["guard"] = st
     meta = dict(ref=ref, x_bias=xb, head_roll=hr, carry_y=ycar, c_loc=c_loc, P=P, W=W, rig=rig, lf=lf, ground=ground)
     return C, meta
 
@@ -117,15 +141,15 @@ def digest(C):
     return h.hexdigest()
 
 
-def prepare(skin, probe_on):
+def prepare(skin, probe_on, guard=None):
     """Позы, события, (подсадка), равновесие и повтор: второй расчёт с нуля обязан дать побайтно те же позы."""
-    C, meta = compute(skin)
+    C, meta = compute(skin, guard)
     set_events(C, meta)
     d1 = digest(C)
     if probe_on:
         probe(C, meta)
     bal, bal_ok = balance(C, meta)
-    C2, _ = compute(skin)
+    C2, _ = compute(skin, guard)
     if probe_on:                                                 # подсадка повтора: таз на 0,1 мм в одном кадре
         ps = C2["wait"]["poses"][5]
         ps.hips_pos = ps.hips_pos + Vector((0, 0.0001, 0))
@@ -302,6 +326,8 @@ def clip_json(k, c, meta, bal):
     j = dict(name=NAMES[k], frames=N, fps=LP.FPS, duration_s=round(N / LP.FPS, 4), speed_mps=c["v"], loop=c["loop"],
              load="log_pair", skirt_key_weight=0.0, prop_track=PROP_TRACK, next_clip=NEXT[NAMES[k]],
              playback_rule=PLAYBACK[k], balance_margin_mm=bal)
+    if "guard" in c:            # страж кисти (guard.py): худший запас до и после, мм; наибольший отвод руки, °
+        j["hands_guard"] = c["guard"]
     if k == "walk":
         W, P = meta["W"], meta["P"]
         j.update(step_m=round(P["step"], 4), stride_m=round(P["stride"], 4), cadence_steps_per_min=round(120.0 / P["T"], 1),
@@ -344,7 +370,8 @@ def man_clips(ctx):
     t0 = time.perf_counter()
     parts = ctx["parts"]
     skin = LP.Skin([parts["chr_body"], parts["chr_hair"], parts["chr_beard"]])
-    C, meta, bal, bal_ok, repeat_ok = prepare(skin, bool(ctx.get("probe")))
+    guard = GD.Guard(ctx.get("guard_body", parts["chr_body"]), ctx.get("height", S.REF_H))     # без подсадки
+    C, meta, bal, bal_ok, repeat_ok = prepare(skin, bool(ctx.get("probe")), guard)
     out = {}
     for k, c in C.items():
         name = NAMES[k]

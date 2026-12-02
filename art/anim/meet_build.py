@@ -35,6 +35,7 @@ from mathutils.bvhtree import BVHTree  # noqa: E402
 import body as B  # noqa: E402
 import gait as G  # noqa: E402
 import glbread as R  # noqa: E402
+import guard as GD  # noqa: E402
 import meet as M  # noqa: E402
 import skel as S  # noqa: E402
 import vgeo as g  # noqa: E402
@@ -142,8 +143,10 @@ def loop_carrier(P, N):
 
 
 # ---------------------------------------------------------------- мои клипы
-def meet_entries(sack=None, probe_on=False, jitter=False):
-    """Позы и данные шести клипов (без ходьбы для сверки — её печёт clips.py или отдельная проба)."""
+def meet_entries(sack=None, probe_on=False, jitter=False, guard=None):
+    """Позы и данные шести клипов (без ходьбы для сверки — её печёт clips.py или отдельная проба). guard — страж
+    кисти (guard.py): свободная рука отходит от своего тела, пока корпус доворачивается к встречному."""
+    both = {+1, -1}
     clips = {}
     Pf = G.walk_params("field")
     Wf = G.Walk(Pf)
@@ -154,12 +157,16 @@ def meet_entries(sack=None, probe_on=False, jitter=False):
         clips["anm_meet_yield_" + key] = dict(P=Pf, poses=poses, infos=infos, loop=False, kind="yield", load=None,
                                               carrier=y.carrier_table(), events=y.events(), plan=y,
                                               ref="anm_walk_field-loop", ref_T=Pf["T"], side=side)
+        if guard is not None:
+            clips["anm_meet_yield_" + key]["guard"] = guard.solve(poses, [both] * len(poses), pins=(0, len(poses) - 1))
     for sg, key in ((+1, "l"), (-1, "r")):
         poses = [M.pass_pose(Wf, f / N, sg * TURN_PASS, sg * HEAD_PASS)[0] for f in range(N + 1)]
         poses[N] = poses[0]
         clips["anm_walk_field_pass_%s-loop" % key] = dict(P=Pf, poses=poses, loop=True, kind="pass", load=None,
                                                          carrier=loop_carrier(Pf, N), ref="anm_walk_field-loop",
                                                          ref_T=Pf["T"], turn=sg * TURN_PASS)
+        if guard is not None:
+            clips["anm_walk_field_pass_%s-loop" % key]["guard"] = guard.solve(poses, [both] * len(poses), loop=True)
     if sack is not None and getattr(sack, "carry", None) is not None:
         Ps = G.walk_params("sack")
         Ps["prop"] = sack
@@ -500,6 +507,8 @@ def clip_json(n, C):
     N = len(C["poses"]) - 1
     d = dict(name=n, frames=N, fps=FPS, duration_s=round(N / FPS, 4), loop=C["loop"], load=C["load"], kind=C["kind"],
              speed_mps=P["v"], skirt_key_weight=0.0)
+    if "guard" in C:            # страж кисти (guard.py): худший запас до и после, мм; наибольший отвод руки, °
+        d["hands_guard"] = C["guard"]
     if C["kind"] == "yield":
         sm = C["plan"].summary()
         d.update(sm, walk_clip=C["ref"], next_clip=C["ref"], next_clip_start_s=round(sm["end_phase"] * P["T"], 4),
@@ -520,7 +529,8 @@ def clip_json(n, C):
 def man_clips(ctx):
     """Позы шести клипов, печать на ctx["arm_ob"] через ctx["bake"] (вес ключа формы 0 — явно в каждом клипе).
     got = dict(clips={имя: dict(act, check, json)}, json=правила для игры)."""
-    entries = meet_entries(ctx["props"].get("sack"), bool(ctx.get("probe")), bool(ctx.get("jitter")))
+    guard = GD.Guard(ctx.get("guard_body", ctx["parts"]["chr_body"]), ctx.get("height", S.REF_H))     # без подсадки
+    entries = meet_entries(ctx["props"].get("sack"), bool(ctx.get("probe")), bool(ctx.get("jitter")), guard)
     out = {}
     for n, C in entries.items():
         act = ctx["bake"](ctx["arm_ob"], n, C["poses"], ctx.get("key_db"), 0.0)

@@ -100,12 +100,12 @@ def per_smooth(vals, sigma):
 
 
 # ---------------------------------------------------------------- параметры
-def walk_params(kind="field"):
+def walk_params(kind="field", height=S.REF_H):
     """Ходьба по полю 1,26 м/с и по дороге 1,83 м/с (сутки 10 минут, журнал решений 29.11).
     Длина шага — по «отношению ходьбы» шаг/каденция ≈ 0,0064 м·мин (взрослые 1,6–1,8 м): поле 0,69 м,
     дорога 0,85 м. Каденция 109 и 129 шагов в минуту. Цикл — целое число кадров при 30 к/с."""
     base = dict(
-        fps=30, height=S.REF_H,
+        fps=30, height=height,
         # опора: доли цикла
         beta=0.60, ff=0.10, ho=0.28, tr=0.49,
         # наклон стопы, градусы (плюс — носок вверх); наклоны кривых — градусы на долю цикла
@@ -158,6 +158,19 @@ def walk_params(kind="field"):
                         elbow_pole={"LeftHand": (0.35, 0.55, 1.0), "RightHand": (-0.35, 0.55, 1.0)})
     else:
         raise ValueError(kind)
+    if height == S.REF_H:
+        base["arm_abd"] = base["arm_abd"] + ARM_ABD_MAN
+    if height != S.REF_H:
+        # другой рост при той же скорости: «отношение ходьбы» шаг/каденция растёт с ростом, тогда каденция ∝ 1/√рост —
+        # цикл длиннее в √(рост/1,70) раз (женщина 1,58: поле 32 кадра, дорога 27, с ношей 29); ширина шага — в масштабе
+        base["frames"] = int(round(base["frames"] * math.sqrt(height / S.REF_H)))
+        if kind == "road" and height < S.REF_H:     # дорога: шаг — та же доля роста, что у мужчины (короче — подол цел)
+            base["frames"] = int(round(base["frames"] * height / S.REF_H / math.sqrt(height / S.REF_H)))
+        base["step_width"] = base["step_width"] * height / S.REF_H
+        base["arm_abd"] = base["arm_abd"] + ARM_ABD_WIDE     # широкая понёва: руки чуть в стороны, кисть мимо бедра
+        if kind == "sack":      # лёгкое тело (54,6 кг) с тем же мешком 64 кг: корпус вперёд ещё на 8° — центр масс над опорой
+            base["lean"] = base["lean"] + 9.0 + max(0.0, 1.58 - height) * 150.0     # ниже ростом — легче: ещё вперёд
+            base["pelvis_pitch"] = base["pelvis_pitch"] + 2.0
     base["T"] = base["frames"] / base["fps"]
     base["stride"] = base["v"] * base["T"]
     base["step"] = base["stride"] / 2
@@ -508,9 +521,25 @@ class Walk:
 
 
 # ---------------------------------------------------------------- стоит
-def stand_params():
-    """Стоит: петля 6 с — два вдоха, перенос веса с ноги на ногу, взгляд влево и вправо; стопы на месте."""
-    return dict(name="anm_stand", kind="stand", v=0.0, fps=30, frames=180, height=S.REF_H,
+ARM_ABD_WIDE = 9.0      # женщина: руки отведены на 9° больше — кисть проходит мимо понёвы, а не сквозь неё
+ARM_ABD_MAN = 4.5       # мужчина: на 4,5° больше — кисть мимо полы рубахи (проверка hands_body мужчин, 30.11)
+
+
+def stand_params(height=S.REF_H):
+    """Стоит: петля 6 с — два вдоха, перенос веса с ноги на ногу, взгляд влево и вправо; стопы на месте.
+    Тело со своими суставами (женщина 1,58): таз — на столько же ниже своего сустава, как у мужчины (hips_dy)."""
+    P = _stand_params(height)
+    if height == S.REF_H:
+        P["arm_abd"] = P["arm_abd"] + ARM_ABD_MAN
+    if height != S.REF_H:
+        k = height / S.REF_H
+        P["hips_dy"] = S.joints(height)["Hips"].y - S.JOINTS_170["Hips"][1] * k
+        P["arm_abd"] = P["arm_abd"] + ARM_ABD_WIDE
+    return P
+
+
+def _stand_params(height):
+    return dict(name="anm_stand", kind="stand", v=0.0, fps=30, frames=180, height=height,
                 feet={+1: (0.095, 0.012, 9.0), -1: (-0.095, -0.018, -9.0)},     # x, z голеностопа, носок наружу
                 hips_y=0.8995, shift_x=0.014, shift_z=0.004, yaw=1.5, list_=2.0, breath_bob=0.0015,
                 breath_chest=0.7, breath_clav=0.9, arm_flex=2.0, arm_sway=1.5, arm_abd=9.0, arm_twist=12.0,
@@ -539,7 +568,7 @@ class Stand:
         s1, s2 = math.sin(2 * math.pi * phi), math.sin(4 * math.pi * phi)
         ps = S.Pose(P["height"])
         x = P["shift_x"] * k * s1                       # вес на левую ногу в 0,25, на правую в 0,75
-        y = P["hips_y"] * k + P["breath_bob"] * k * s2
+        y = P["hips_y"] * k + P.get("hips_dy", 0.0) + P["breath_bob"] * k * s2
         z = P["shift_z"] * k * math.sin(2 * math.pi * phi + 1.0)
         yaw = P["yaw"] * math.sin(2 * math.pi * phi + 0.5)
         lst = P["list_"] * s1                            # бедро ненагруженной ноги ниже

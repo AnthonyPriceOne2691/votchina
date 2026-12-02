@@ -272,6 +272,9 @@ class Rig:
             self.feet[side] = (Vector((x * k, 0.075 * k, z * k)), Y, Y @ Vector((0, 0, 1)))
         self.m = Vector((0, -0.072 * k, 0.135 * k))     # сгиб у плюсны от голеностопа (как gait.Foot)
         self.stats = dict(reach_min=9.0, elbow_max=0.0, knee_max=0.0, dorsi_max=0.0, leg_margin_min=9.0)
+        # руки висят шире, как в «стоит» (gait.stand_params): мужчина — на 4,5° (кисть мимо полы рубахи), женщина —
+        # на 9° (широкая понёва). Без этого в покое ожидания кисть входила в полу (02.12, проверка hands_body)
+        self.abd = G.ARM_ABD_WIDE if S.figure_of(height) not in (None, "man") else G.ARM_ABD_MAN
 
     def ankle(self, side, heel):
         A0, Y, _ = self.feet[side]
@@ -337,7 +340,7 @@ class Rig:
         for side in (+1, -1):
             sfx = "Left" if side > 0 else "Right"
             sw = c["arm_l"] if side > 0 else c["arm_r"]
-            Qa = G.Rx(-2.0 - sw) @ G.Rz(-side * 81.0) @ S.rot((side, 0, 0), 12.0).to_matrix()
+            Qa = G.Rx(-2.0 - sw) @ G.Rz(-side * (81.0 - self.abd)) @ S.rot((side, 0, 0), 12.0).to_matrix()
             ps.set_delta(sfx + "UpperArm", Qa.to_quaternion())
             ps.set_delta(sfx + "LowerArm", G.Ry(-side * 14.0).to_quaternion())
             ps.set_delta(sfx + "Hand", (G.Ry(-side * 3.0) @ G.Rz(-side * 8.0)).to_quaternion())
