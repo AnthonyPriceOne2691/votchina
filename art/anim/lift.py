@@ -155,6 +155,11 @@ def bisect(f, lo, hi, want, it=40):
     return 0.5 * (lo + hi)
 
 
+def smoothstep(e0, e1, x):
+    t = min(1.0, max(0.0, (x - e0) / (e1 - e0)))
+    return t * t * (3 - 2 * t)
+
+
 def blend_m(A, B, s):
     """Матрица между A и B: место — по прямой, поворот — по дуге."""
     qa, qb = A.to_quaternion(), B.to_quaternion()
@@ -186,6 +191,24 @@ STANCE = {+1: (0.12, 0.0, 15.0), -1: (-0.12, 0.0, -15.0)}      # голенос�
 
 CARRY = dict(hy=0.876, hz=0.020, pp=17.0, lean=38.0, clav=4.0, look=14.0, ear_dh=0.090)   # стоит с мешком на спине
 GRAB = dict(hy=0.520, hz=-0.170, pp=0.0, lean=2.0, clav=8.0, look=10.0)                   # присел спиной к мешку
+WOMAN_SLOW = 1.10
+
+
+def stretch_params(P, s):
+    """Клип подъёма медленнее в s раз: все времена ключей, событий, рук и окон равновесия; наклоны ключей — / s."""
+    def kk(spec):
+        return [(r[0] * s, r[1]) + ((r[2] / s,) if len(r) > 2 and r[2] else tuple(r[2:])) for r in spec]
+    out = dict(P)
+    for n in ("hy", "hz", "pp", "lean", "look", "clav"):
+        out[n] = kk(P[n])
+    out.update(T=P["T"] * s, t_event=P["t_event"] * s, t_set=P["t_set"] * s, arm_t=tuple(t * s for t in P["arm_t"]),
+               balance={w: (a * s, b * s) for w, (a, b) in P["balance"].items()})
+    return out
+
+
+WOMAN_HZ_LOAD = 0.040                  # женщина с мешком: таз вперёд на 4 см (центр масс над стопами)
+WOMAN_ARM_T = {"pickup": (0.12, 0.45, 0.68), "putdown": (2.65, 2.25, 1.99)}
+WOMAN_LOW_EXTRA = -0.030               # рука короче: плечи на 3 см ниже, чем у мужчины над мешком, — ушки достаёт без рывка
 POLE_HOLD = (0.35, 0.55, 1.0)          # локти вперёд и вверх: кисти через плечи на ушках (оси UpperChest)
 
 
@@ -241,6 +264,8 @@ class Lift:
     def __init__(self, kind, prop, body_mb, height=S.REF_H):
         self.kind, self.prop = kind, prop
         self.P = P = lift_params(kind)
+        if S.figure_of(height) not in (None, "man"):    # женщина с тем же мешком — на 7 % медленнее (кость не рвётся)
+            self.P = P = stretch_params(P, WOMAN_SLOW)
         self.h = height
         self.k = k = height / S.REF_H
         J = S.joints(height)
@@ -259,6 +284,16 @@ class Lift:
         self.N = round(P["T"] * FPS)
         self.body_mb = body_mb
         self.RWi = {b: m.inverted() for b, m in S.rest_world(height).items()}
+        # своя таблица суставов (женщина): высоты таза в ключах — от её сустава, как у мужчины от его (у мужчины 0)
+        own = S.figure_of(height) not in (None, "man")
+        self.dy = J["Hips"].y - S.JOINTS_170["Hips"][1] * k if own else 0.0
+        # мешок того же размера: в низкой части клипа плечи — на той же высоте над мешком, что у мужчины (присед мельче
+        # у тела ниже ростом); с мешком на спине таз вперёд (hz_load): лёгкое тело с тем же мешком иначе валится назад
+        jm = S.JOINTS_170
+        self.lowfix = ((GRAB["hy"] + jm["LeftUpperArm"][1] - jm["Hips"][1])
+                       - (GRAB["hy"] * k + self.dy + J["LeftUpperArm"].y - J["Hips"].y) + WOMAN_LOW_EXTRA) if own else 0.0
+        self.hz_load = (WOMAN_HZ_LOAD + max(0.0, 1.58 - height) * 0.4) if own else 0.0
+        self.abd = 81.0 - (17.0 if own else 7.0)          # мужчине — на 7°: кисть мимо полы рубахи          # руки висят: женщине — шире, мимо понёвы
         self.mask = no_arms_mask(body_mb)
         self.bvh = prop_bvh(prop)
         self.reach_min = 9.0
@@ -270,7 +305,13 @@ class Lift:
         ps = S.Pose(self.h)
         R = G.Rx(c["pp"])
         # таз не выше, чем позволяет нога с коленом 2,5° (гладкий минимум, 1,5 мм — как в «стоит»)
-        x, y, z = 0.0, c["hy"] * self.k, c["hz"] * self.k
+        x, y, z = 0.0, c["hy"] * self.k + self.dy, c["hz"] * self.k
+        if self.lowfix:
+            y += self.lowfix * smoothstep(0.80, 0.60, c["hy"])
+        if self.hz_load:
+            P = self.P
+            te, ts = P["t_event"], P["t_set"]
+            z += self.hz_load * (smoothstep(te, ts, t) if self.kind == "pickup" else 1.0 - smoothstep(ts - 0.3, te, t))
         d2 = self.L1 ** 2 + self.L2 ** 2 + 2 * self.L1 * self.L2 * math.cos(2.5 * D2R)
         ys = [y]
         for side, (A, _, _) in self.feet.items():
@@ -319,7 +360,7 @@ class Lift:
         """Руки висят (как в «стоит»)."""
         for side in sides:
             sfx = "Left" if side > 0 else "Right"
-            Qa = G.Rx(-2.0) @ G.Rz(-side * 81.0) @ S.rot((side, 0, 0), 12.0).to_matrix()
+            Qa = G.Rx(-2.0) @ G.Rz(-side * self.abd) @ S.rot((side, 0, 0), 12.0).to_matrix()
             ps.set_delta(sfx + "UpperArm", Qa.to_quaternion())
             ps.set_delta(sfx + "LowerArm", G.Ry(-side * 14.0).to_quaternion())
             ps.set_delta(sfx + "Hand", (G.Ry(-side * 3.0) @ G.Rz(-side * 8.0)).to_quaternion())
@@ -400,7 +441,8 @@ class Lift:
             (x1, y1, z1), (x2, y2, z2) = P["arm_w"]
             (a1, b1, c1), (a2, b2, c2) = P["arm_pole"]
             ph = Vector((side * POLE_HOLD[0], POLE_HOLD[1], POLE_HOLD[2]))
-            wk = [(ta[0], w0, 0), (ta[1], Vector((side * x1, y1, z1))), (ta[2], Vector((side * x2, y2, z2))), (te, wg, 0)]
+            wk = [(ta[0], w0, 0), (ta[1], Vector((side * x1, y1, z1)) * self.k), (ta[2], Vector((side * x2, y2, z2)) * self.k),
+                  (te, wg, 0)]                        # промежуточные точки рук — в долях роста
             pts_p = [(ta[0], p0, 0), (ta[1], Vector((side * a1, b1, c1))), (ta[2], Vector((side * a2, b2, c2))),
                      (te, ph, 0)]
             rk, dk = [], []
