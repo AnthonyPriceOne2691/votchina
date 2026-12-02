@@ -66,7 +66,8 @@ take_lock() {
     sleep 1
   done
   echo $$ > "$lock/pid"
-  trap 'stand_lock_release; rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT INT TERM
+  trap 'stand_lock_release; rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT
+  trap 'exit 130' INT TERM # Ctrl-C и kill — выход (замки снимет EXIT), как у stand.sh, а не следующий шаг без замков
 }
 drop_lock() { rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; trap - EXIT INT TERM; }
 

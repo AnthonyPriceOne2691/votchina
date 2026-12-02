@@ -500,6 +500,23 @@ public static class StandScriptTests
             });
     }
 
+    [Test("находка 02.12: Ctrl-C посреди сборки окна — выход 130, а не следующий шаг без замков; оба замка сняты")]
+    public static void Window_build_exits_on_ctrl_c() => InPairDir((dir, start) =>
+    {
+        var w = start("окно", 2);
+        var wOut = w.StandardOutput.ReadToEndAsync();
+        var wErr = w.StandardError.ReadToEndAsync();
+        Until(() => Calls(dir) == "окно-сборка+", 10_000, "сборка окна пошла: " + Calls(dir));
+        // сигнал — только скрипту, как kill: он ждёт конца шага, потом ловушка; дальше скрипт идти не должен
+        using (var kill = Process.Start("/bin/kill", ["-INT", w.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)])!) kill.WaitForExit();
+        Assert.True(w.WaitForExit(20_000), "сборка окна кончилась");
+        Assert.Equal(130, w.ExitCode, "Ctrl-C — код 130: " + wOut.Result + wErr.Result);
+        Assert.False(wErr.Result.Contains("замок потерян", StringComparison.Ordinal), "не «замок потерян»: замки сняла сама остановка — " + wErr.Result);
+        Assert.True(LockFree(dir), "замок стенда свободен");
+        Assert.Equal("", Guards(dir), "сторожей не осталось");
+        Assert.False(Directory.Exists(Path.Combine(dir, "game", ".godot", "run.lock")), "свой замок окна (run.lock) снят");
+    });
+
     [Test("находка 02.12: замок потерян за время сборки окна — godot.sh стоит с причиной: рядом мог собирать стенд")]
     public static void Window_build_stops_when_the_lock_is_lost() => InPairDir((dir, start) =>
     {
