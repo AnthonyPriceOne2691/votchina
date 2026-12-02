@@ -27,6 +27,15 @@ public static class GlossaryChecks
     public static readonly string[] Before = ["нет", "без", "вместо"];
     public static readonly string[] After = ["нет", "убран…", "ушл…", "ушёл", "отмен…", "устарел…", "не нужн…"];
 
+    /// <summary>
+    /// Отметки анахронизмов — уже, чем у ушедших (проверка 30.11: «убран…» прощал «убранство», «отмен…» — «отменный», а
+    /// «нет» в 40 знаках — всё подряд): перед словом — те же, через одно слово самое большее; после — только «нет», тоже
+    /// через одно слово самое большее и без знаков между («Монет нет», «кирпичных труб тоже нет»). Прочее законное —
+    /// ok_phrases записи. Шапка (meta.matching.legit_markers_k5) пишет те же списки — сверяет тест.
+    /// </summary>
+    public static readonly string[] K5Before = ["нет", "без", "вместо"];
+    public static readonly string[] K5After = ["нет"];
+
     /// <summary>Статусы терминов, которые знает код; шапка (meta.statuses) пишет те же — иначе К0.</summary>
     public static readonly string[] Strict = ["решён", "в документах"];
     public const string Hint = "предложен";
@@ -39,6 +48,25 @@ public static class GlossaryChecks
     static readonly char[] ClauseEnd = ['.', ';', '!', '?'];
     static readonly Regex NegBefore = new($@"(?<!{Letter})({Alt(Before)})\s+({Letter}+\s+)?$", Opts);
     static readonly Regex NegAfter = new($@"^[^.;!?]{{0,40}}?(?<!{Letter})({Alt(After)})(?!{Letter})", Opts);
+    static readonly Regex K5NegBefore = new($@"(?<!{Letter})({Alt(K5Before)})\s+({Letter}+\s+)?$", Opts);
+    static readonly Regex K5NegAfter = new($@"^\s+({Letter}+\s+)?({Alt(K5After)})(?!{Letter})", Opts);
+
+    /// <summary>Окончания прилагательного из двух букв: основа такого слова — без них («водяная» → «водян»).</summary>
+    static readonly string[] AdjectiveEnds = ["ая", "яя", "ое", "ее", "ые", "ие", "ый", "ий", "ой"];
+
+    /// <summary>
+    /// Падежные окончания существительных и прилагательных, ё сведено к е; пустое — голая основа («монет», «мельниц»).
+    /// «ия», «ию», «ием», «ии» — у слов на «-ие» («чаепития»).
+    /// </summary>
+    static readonly string[] Endings =
+    [
+        "", "а", "я", "о", "е", "ы", "и", "у", "ю", "ь", "й",
+        "ой", "ей", "ою", "ею", "ом", "ем", "ам", "ям", "ами", "ями", "ах", "ях", "ов", "ев",
+        "ый", "ий", "ая", "яя", "ое", "ее", "ые", "ие", "ого", "его", "ому", "ему", "ым", "им", "ую", "юю", "ых", "их", "ыми", "ими",
+        "ия", "ию", "ием", "ии",
+    ];
+
+    static readonly string EndingGroup = "(?:" + string.Join("|", Endings.OrderByDescending(e => e.Length).Select(Regex.Escape)) + ")";
 
     internal sealed record Gone(string Word, List<string> Forms, string Replaced, string Since, List<string> Ok);
 
@@ -47,12 +75,20 @@ public static class GlossaryChecks
     /// <summary>Анахронизм (список anachronisms): слово с формами, уровень записи («не было», «не подтверждено»…), почему.</summary>
     internal sealed record Anachronism(string Word, List<string> Forms, string Level, string Why, List<string> Ok);
 
+    /// <summary>
+    /// Место находки слова «вместо» в документе: начало и конец — от начала документа, строки через «\n»; строгая ли,
+    /// и что советует словарь.
+    /// </summary>
+    internal sealed record Place(string Doc, int Start, int End, bool Strict, string Advice, Finding Finding);
+
     /// <summary>Словарь, как его поняла сверка, и счёт мест для «проверено».</summary>
     internal sealed class Glossary
     {
         public List<Gone> Gone { get; } = [];
         public List<Term> Terms { get; } = [];
         public List<Anachronism> Anachronisms { get; } = [];
+        /// <summary>Места находок «вместо»: анахронизм на том же месте — одна находка, а не две (проверка 30.11).</summary>
+        public List<Place> InsteadPlaces { get; } = [];
         public int AnachronismHits { get; set; }
         public int Docs { get; set; }
         public int Hits { get; set; }
@@ -197,6 +233,7 @@ public static class GlossaryChecks
         {
             var lines = readDoc(doc);
             if (lines is null) continue;
+            var starts = LineStarts(lines);
             for (int i = 0; i < lines.Length; i++)
             {
                 var (text, shown, len) = Joined(lines, i);
@@ -210,9 +247,11 @@ public static class GlossaryChecks
                     taken.Add((hit.Index, hit.Index + hit.Length));
                     if (a.Strict) g.StrictHits++;
                     else g.Hints++;
-                    f.Add(new("К3", $"К3:вместо:{doc}:{i + 1}:{a.Word}", a.Strict ? lv.Of(l => l.K3Obsolete) : Verdict.Info, "0а",
-                        $"{doc}, строка {i + 1}: «{Show(shown, hit)}» — словарь {(a.Strict ? "велит" : "советует")}: {string.Join(" или ", a.Use.Distinct())}",
-                        $"stand/glossary.json, use_instead_of: {Trim(lines[i])}"));
+                    string advice = $"словарь {(a.Strict ? "велит" : "советует")}: {string.Join(" или ", a.Use.Distinct())}";
+                    var finding = new Finding("К3", $"К3:вместо:{doc}:{i + 1}:{a.Word}", a.Strict ? lv.Of(l => l.K3Obsolete) : Verdict.Info, "0а",
+                        $"{doc}, строка {i + 1}: «{Show(shown, hit)}» — {advice}", $"stand/glossary.json, use_instead_of: {Trim(lines[i])}");
+                    f.Add(finding);
+                    g.InsteadPlaces.Add(new(doc, starts[i] + hit.Index, starts[i] + hit.Index + hit.Length, a.Strict, advice, finding));
                 }
             }
         }
@@ -220,35 +259,76 @@ public static class GlossaryChecks
 
     /// <summary>
     /// К5 — анахронизмы в живых документах (решение судьи 2026-11-30-словарь-вопросы-проверки, вопрос 6): слова из списка
-    /// anachronisms с формами — по тем же правилам, что ушедшие: целые слова, отметка рядом (<see cref="Before"/>,
-    /// <see cref="After"/>) или место внутри ok_phrases — законно («Монет нет», «вместо полиции»). Справка не живой документ:
-    /// там история. Уровень — ключ «К5» в stand/checks.json.
+    /// anachronisms со всеми падежными формами (<see cref="Inflected"/>), целыми словами. Законно — узкая отметка рядом
+    /// (<see cref="K5Before"/>, <see cref="K5After"/>) или место внутри ok_phrases («Монет нет», «вместо полиции»).
+    /// Справка не живой документ: там история. Уровень — ключ «К5» в stand/checks.json.
+    /// Одно место — одна находка (проверка 30.11: «кремль», «монета» давали и К3 «вместо», и К5): место берёт находка
+    /// строже, при равных — К3 «вместо», она говорит, чем заменить; почему слово — анахронизм, дописано в её текст.
+    /// В «мест» — находки К5.
     /// </summary>
     internal static void Anachronisms(Glossary g, Func<string, string[]?> readDoc, Levels? lv, List<Finding> f)
     {
-        var words = g.Anachronisms.Select(a => (A: a, Rx: Words(a.Forms), Ok: Words(a.Ok))).ToList();
+        var words = g.Anachronisms.Select(a => (A: a, Rx: InflectedWords(a.Forms), Ok: Words(a.Ok))).ToList();
+        var level = lv.Of(l => l.K5Anachronism);
         int docs = 0;
         foreach (string doc in ConsistencyChecks.LivingDocs)
         {
             var lines = readDoc(doc);
             if (lines is null) continue;
             docs++;
+            var starts = LineStarts(lines);
             for (int i = 0; i < lines.Length; i++)
             {
                 var (text, shown, len) = Joined(lines, i);
                 foreach (var (a, rx, okRx) in words)
                 {
                     var ok = Spans(okRx, text);
-                    var hit = rx.Matches(text).FirstOrDefault(m => m.Index < len && !Inside(ok, m) && !Explained(text, len, m));
+                    var hit = rx.Matches(text).FirstOrDefault(m => m.Index < len && !Inside(ok, m) && !Explained(text, len, m, K5NegBefore, K5NegAfter));
                     if (hit is null) continue;
+                    string why = $"{a.Level}: {a.Why}";
+                    int start = starts[i] + hit.Index, end = start + hit.Length;
+                    var k3 = g.InsteadPlaces.FirstOrDefault(p => p.Doc == doc && p.Start < end && start < p.End);
+                    if (k3 is not null && Weight(k3.Finding.Verdict) >= Weight(level))
+                    {
+                        // место — у К3 «вместо»: к её тексту — почему это ещё и анахронизм
+                        var merged = k3.Finding with { Text = $"{k3.Finding.Text}; анахронизм — {why}" };
+                        f[f.IndexOf(k3.Finding)] = merged;
+                        g.InsteadPlaces[g.InsteadPlaces.IndexOf(k3)] = k3 with { Finding = merged };
+                        continue;
+                    }
+                    if (k3 is not null)
+                    {
+                        // К5 строже: место берёт она, совет словаря — в её текст
+                        f.Remove(k3.Finding);
+                        g.InsteadPlaces.Remove(k3);
+                        if (k3.Strict) g.StrictHits--;
+                        else g.Hints--;
+                    }
                     g.AnachronismHits++;
-                    f.Add(new("К5", $"К5:{doc}:{i + 1}:{a.Word}", lv.Of(l => l.K5Anachronism), "0а",
+                    f.Add(new("К5", $"К5:{doc}:{i + 1}:{a.Word}", level, "0а",
                         $"{doc}, строка {i + 1}: анахронизм «{Show(shown, hit)}»",
-                        $"{a.Level}: {a.Why}: {Trim(lines[i])}"));
+                        $"{why}{(k3 is null ? "" : $"; {k3.Advice}")}: {Trim(lines[i])}"));
                 }
             }
         }
         f.Add(new("К5", "К5", Verdict.Info, "0а", "сверка анахронизмов", $"документов {docs}, слов {g.Anachronisms.Count}, мест {g.AnachronismHits}"));
+    }
+
+    /// <summary>Строгость вердикта для «одно место — одна находка»: «мимо», потом «нет числа», «на грани», «справочно».</summary>
+    static int Weight(Verdict v) => v switch
+    {
+        Verdict.Miss => 3,
+        Verdict.NoNumber => 2,
+        Verdict.Edge => 1,
+        _ => 0,
+    };
+
+    /// <summary>Начало каждой строки от начала документа (строки через «\n»): места разных шагов сверяются по нему.</summary>
+    static int[] LineStarts(string[] lines)
+    {
+        var s = new int[lines.Length];
+        for (int i = 1; i < lines.Length; i++) s[i] = s[i - 1] + lines[i - 1].Length + 1;
+        return s;
     }
 
     /// <summary>Строка «проверено» для К3: счёт мест обоих шагов.</summary>
@@ -305,6 +385,32 @@ public static class GlossaryChecks
         return list.Count == 0 ? Never : new($"(?<!{Letter})(" + string.Join("|", list.Select(Pattern)) + $")(?!{Letter})", Opts);
     }
 
+    /// <summary>Слова записи анахронизма со всеми формами (<see cref="Inflected"/>) — целыми словами, длинные первыми.</summary>
+    static Regex InflectedWords(IEnumerable<string> forms)
+    {
+        var list = forms.Select(x => Norm(x).Trim()).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(x => x.Length).Select(Inflected).Distinct(StringComparer.Ordinal).ToList();
+        return list.Count == 0 ? Never : new($"(?<!{Letter})(" + string.Join("|", list) + $")(?!{Letter})", Opts);
+    }
+
+    /// <summary>
+    /// Слово или оборот со всеми падежными формами (проверка 30.11: «картошки», «водяную мельницу», «полицию», «чаем»
+    /// проходили — искались только формы из also): каждое слово — основа и окончание существительного или прилагательного
+    /// (<see cref="Endings"/>). Основа — слово без окончания прилагательного из двух букв («ая», «ый»…), иначе без последней
+    /// гласной, «ь» или «й»; слово в две буквы и короче («в») — как есть. Беглую гласную («картошек», «досок», «угля»)
+    /// правило не видит: такие формы пишут в also.
+    /// </summary>
+    static string Inflected(string phrase) => string.Join(@"\s+", Regex.Split(phrase.Trim(), @"\s+").Where(w => w.Length > 0).Select(Inflect));
+
+    static string Inflect(string w)
+    {
+        if (w.Length <= 2) return Regex.Escape(w);
+        string stem = w.Length > 4 && AdjectiveEnds.Any(e => w.EndsWith(e, StringComparison.OrdinalIgnoreCase)) ? w[..^2]
+            : "аяоеыиуюьй".Contains(char.ToLowerInvariant(w[^1]), StringComparison.Ordinal) ? w[..^1]
+            : w;
+        return Regex.Escape(stem) + EndingGroup;
+    }
+
     /// <summary>
     /// Оборот — слова через любые пробелы: \s в .NET ловит и неразрывный пробел, и перевод строки; режем оборот словаря
     /// тоже по любому пробелу — неразрывный пробел в самом словаре тоже пробел.
@@ -329,11 +435,14 @@ public static class GlossaryChecks
     static bool Overlaps(List<(int Index, int End)> spans, Match m) => spans.Any(s => s.Index < m.Index + m.Length && m.Index < s.End);
 
     /// <summary>Отметка рядом с ушедшим словом: в его строке, а у оборота на стыке — вместе со следующей строкой.</summary>
-    static bool Explained(string text, int len, Match m)
+    static bool Explained(string text, int len, Match m) => Explained(text, len, m, NegBefore, NegAfter);
+
+    /// <summary>То же с отметками before и after — у анахронизмов свои, уже (<see cref="K5Before"/>, <see cref="K5After"/>).</summary>
+    static bool Explained(string text, int len, Match m, Regex before, Regex after)
     {
         string ctx = m.Index + m.Length <= len ? text[..len] : text;
         int from = m.Index == 0 ? 0 : ctx.LastIndexOfAny(ClauseEnd, m.Index - 1) + 1;
-        return NegBefore.IsMatch(ctx[from..m.Index]) || NegAfter.IsMatch(ctx[(m.Index + m.Length)..]);
+        return before.IsMatch(ctx[from..m.Index]) || after.IsMatch(ctx[(m.Index + m.Length)..]);
     }
 
     static string Show(string shown, Match m) => shown.Substring(m.Index, m.Length).Replace('\n', ' ');

@@ -15,24 +15,35 @@ public static class GlossaryTests
     /// Слой 0 на документе-пробе: шапка словаря живая, а термины и ушедшие слова — только свои, на пустых списках
     /// (проверка 30.11: «стоит» у «куны» в живом словаре ронял два теста).
     /// </summary>
-    static Layer0Result Docs(string[] plan, Action<JsonNode>? glossary = null, Action<JsonNode>? checks = null) => Layer0.Run(Repo.ReadBalance,
-        n =>
-        {
-            if (n == "checks" && checks is not null)
+    static Layer0Result Docs(string[] plan, Action<JsonNode>? glossary = null, Action<JsonNode>? checks = null) =>
+        DocsIn(new() { ["план.md"] = plan }, glossary, checks);
+
+    /// <summary>
+    /// То же на нескольких документах по имени (живые и справка; остальные — пустые). live — словарь целиком живой:
+    /// термины, ушедшие и анахронизмы из stand/glossary.json.
+    /// </summary>
+    static Layer0Result DocsIn(Dictionary<string, string[]> docs, Action<JsonNode>? glossary = null, Action<JsonNode>? checks = null, bool live = false) =>
+        Layer0.Run(Repo.ReadBalance,
+            n =>
             {
-                var c = JsonNode.Parse(Stand(n))!;
-                checks(c);
-                return c.ToJsonString();
-            }
-            if (n != "glossary") return Stand(n);
-            var root = JsonNode.Parse(Stand(n))!;
-            root["terms"] = new JsonArray();
-            root["obsolete"] = new JsonArray();
-            root["anachronisms"] = new JsonArray();
-            glossary?.Invoke(root);
-            return root.ToJsonString();
-        },
-        name => name == "план.md" ? plan : []);
+                if (n == "checks" && checks is not null)
+                {
+                    var c = JsonNode.Parse(Stand(n))!;
+                    checks(c);
+                    return c.ToJsonString();
+                }
+                if (n != "glossary") return Stand(n);
+                var root = JsonNode.Parse(Stand(n))!;
+                if (!live)
+                {
+                    root["terms"] = new JsonArray();
+                    root["obsolete"] = new JsonArray();
+                    root["anachronisms"] = new JsonArray();
+                }
+                glossary?.Invoke(root);
+                return root.ToJsonString();
+            },
+            name => docs.TryGetValue(name, out var lines) ? lines : []);
 
     static List<Finding> Instead(Layer0Result r) => r.Findings.Where(f => f.Key.StartsWith("К3:вместо:", StringComparison.Ordinal)).ToList();
 
@@ -328,5 +339,127 @@ public static class GlossaryTests
         }, c => c["levels"]!["К5"] = "мимо");
         Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:anachronisms:1")?.Verdict, "без word");
         Assert.Equal(Verdict.Miss, Get(r, "К0:glossary:anachronisms:2")?.Verdict, "не объект");
+    }
+
+    // ---------- проверка К5 30.11: формы, узкие отметки, все документы, живой словарь, одно место — одна находка ----------
+
+    static List<Finding> K5(Layer0Result r) => r.Findings.Where(f => f.Check == "К5" && f.Key != "К5").ToList();
+
+    static string K5Summary(Layer0Result r) => r.Findings.Single(f => f.Key == "К5").Text;
+
+    /// <summary>Ключи по порядку строк, а не отчёта: отчёт сортирует ключи как строки («10» раньше «6»).</summary>
+    static string Keys(IEnumerable<string> keys) => string.Join(", ", keys.Order(StringComparer.Ordinal));
+
+    static string Keys(IEnumerable<Finding> fs) => Keys(fs.Select(f => f.Key));
+
+    [Probe("К5")]
+    [Test("проверка 30.11: формы анахронизма — все падежи слова и оборота, а не только also")]
+    public static void Anachronism_forms_are_found()
+    {
+        var words = All(Anachron("картофель", also: ["картошка"]), Anachron("водяная мельница"), Anachron("полиция"), Anachron("чай"), Anachron("банк"));
+        var r = Docs(["- Картошки на огороде.", "- Строим водяную мельницу.", "- Полицию не зовём.", "- Пьём с чаем.", "- Картофелем кормят.",
+            "- Водяных мельниц две.", "- Часы бьют.", "- Банкет у князя.", "- Чайка над рекой."], words, c => c["levels"]!["К5"] = "на грани");
+        Assert.Equal(Keys(["К5:план.md:1:картофель", "К5:план.md:2:водяная мельница", "К5:план.md:3:полиция", "К5:план.md:4:чай", "К5:план.md:5:картофель", "К5:план.md:6:водяная мельница"]),
+            Keys(K5(r)), "все падежи слова и оборота — находки; «часы», «банкет» и «чайка» — другие слова");
+        Assert.Contains("«водяную мельницу»", Get(r, "К5:план.md:2:водяная мельница")!.Title, "в находке — оборот, как в документе");
+    }
+
+    [Probe("К5")]
+    [Test("проверка 30.11: отметки анахронизмов уже, чем у ушедших, — шапка та же, что код")]
+    public static void Anachronism_markers_are_narrow()
+    {
+        var m = JsonNode.Parse(Stand("glossary"))!["meta"]!["matching"]!["legit_markers_k5"]!;
+        Assert.Equal(string.Join(" | ", GlossaryChecks.K5Before), string.Join(" | ", m["before"]!.AsArray().Select(x => (string?)x)), "перед словом — как в шапке");
+        Assert.Equal(string.Join(" | ", GlossaryChecks.K5After), string.Join(" | ", m["after"]!.AsArray().Select(x => (string?)x)), "после слова — как в шапке");
+        string[] quiet = ["- Без полиции живём.", "- Нет тут полиции.", "- Вместо полиции — сотские.", "- Полиции нет.", "- Полиции тоже нет."];
+        string[] loud = ["- Полиция убрана в сундук, а убранство цело.", "- Полиция отменная.", "- Полиция ходит, а репы нет.", "- Полиции у нас нет.",
+            "- Полиция — нет, не здесь.", "- Полиция ходит; нет репы.", "- Нет у нас полиции."];
+        var r = Docs([.. quiet, .. loud], Anachron("полиция"), c => c["levels"]!["К5"] = "на грани");
+        Assert.Equal(Keys(Enumerable.Range(quiet.Length + 1, loud.Length).Select(i => $"К5:план.md:{i}:полиция")), Keys(K5(r)),
+            "законно: «без», «нет», «вместо» перед словом и «нет» после — сразу или через одно слово; «убран…», «отмен…», «нет» дальше одного слова, через знак или в другой части — нет");
+    }
+
+    [Probe("К5")]
+    [Test("проверка 30.11: анахронизмы ищутся во всех четырёх живых документах, а справка — история")]
+    public static void Anachronisms_in_every_living_doc()
+    {
+        var docs = new Dictionary<string, string[]>
+        {
+            ["план.md"] = ["- Картошка на огороде."],
+            ["механика ядра.md"] = ["", "- Картошку копают."],
+            ["производство.md"] = ["", "", "- Картошки много."],
+            ["визуальный стиль.md"] = ["", "", "", "- Картошкой кормят."],
+            ["историческая справка.md"] = ["- Картошку завезли позже."],
+        };
+        var r = DocsIn(docs, All(Anachron("картофель", also: ["картошка"]), Anachron("кокошник")), c => c["levels"]!["К5"] = "на грани");
+        Assert.Equal(Keys(["К5:план.md:1:картофель", "К5:механика ядра.md:2:картофель", "К5:производство.md:3:картофель", "К5:визуальный стиль.md:4:картофель"]),
+            Keys(K5(r)), "по месту в каждом живом документе; справку проверка не читает");
+        Assert.Equal("документов 4, слов 2, мест 4", K5Summary(r), "строка «проверено» — целиком");
+        var none = DocsIn(new() { ["план.md"] = ["- Картошка на огороде."] }, Anachron("картофель", also: ["картошка"]), c => c["levels"]!["К5"] = "на грани");
+        Assert.Equal("документов 4, слов 1, мест 1", K5Summary(none), "документы без слова тоже считаются");
+        var unread = Layer0.Run(Repo.ReadBalance, Stand, name => name == "план.md" ? ["- Ничего."] : null);
+        Assert.Equal($"документов 1, слов {JsonNode.Parse(Stand("glossary"))!["anachronisms"]!.AsArray().Count}, мест 0", K5Summary(unread), "непрочитанный документ — не в счёте");
+    }
+
+    [Probe("К5")]
+    [Test("проверка 30.11: каждое слово живого словаря ищется — и одно место даёт одну находку")]
+    public static void Live_anachronisms_are_all_checked()
+    {
+        var live = JsonNode.Parse(Stand("glossary"))!["anachronisms"]!.AsArray().OfType<JsonObject>().Select(a => (string)a["word"]!).ToList();
+        Assert.True(live.Count >= 20, "живой список читается: " + live.Count);
+        string[] forms = ["- Картошки на огороде.", "- Строим водяную мельницу.", "- Полицию не зовём.", "- Пьём с чаем."];
+        var lines = live.Select(w => $"- {char.ToUpperInvariant(w[0])}{w[1..]} — проба.").Concat(forms).ToArray();
+        var r = DocsIn(new() { ["план.md"] = lines }, live: true);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            var here = r.Findings.Where(f => (f.Check is "К5" or "К3") && f.Key.Contains($":план.md:{i + 1}:", StringComparison.Ordinal)).ToList();
+            Assert.Equal(1, here.Count, $"строка {i + 1} «{lines[i]}» — ровно одна находка: {string.Join(" | ", here.Select(f => f.Key))}");
+            Assert.True(here[0].Check == "К5" || here[0].Text.Contains("анахронизм — ", StringComparison.Ordinal),
+                $"строка {i + 1}: место у К3 «вместо» — и в её тексте сказано, почему это анахронизм: {here[0].Text}");
+        }
+        int k5 = K5(r).Count;
+        Assert.Equal($"документов 4, слов {live.Count}, мест {k5}", K5Summary(r), "в «мест» — находки К5");
+    }
+
+    [Probe("К5")]
+    [Test("проверка 30.11: слово и в «вместо», и в анахронизмах — одна находка: строже, при равных — К3 «вместо»")]
+    public static void Anachronism_and_instead_of_share_a_place()
+    {
+        var both = All(Term("t", "детинец-проба", "решён", ["кремль-проба"]), Anachron("кремль-проба"));
+        string[] plan = ["- Кремль-проба стоит."];
+        static List<Finding> At(Layer0Result r) => r.Findings.Where(f => f.Key.Contains(":план.md:1:", StringComparison.Ordinal)).ToList();
+        string K3Summary(Layer0Result r) => r.Findings.Single(f => f.Key == "К3").Text;
+
+        var tie = Docs(plan, both, c => { c["levels"]!["К5"] = "на грани"; c["levels"]!["К3"] = "на грани"; });
+        Assert.Equal("К3:вместо:план.md:1:кремль-проба", string.Join(", ", At(tie).Select(f => f.Key)), "равные уровни — место у К3 «вместо»: она говорит, чем заменить");
+        Assert.Contains("анахронизм — не было: в эпоху не было — проба", At(tie)[0].Text, "почему анахронизм — в её тексте");
+        Assert.Contains("мест 1, подсказок 0", K3Summary(tie), "К3 считает своё место");
+        Assert.Contains("мест 0", K5Summary(tie), "К5 его не считает");
+
+        var k5 = Docs(plan, both, c => { c["levels"]!["К5"] = "мимо"; c["levels"]!["К3"] = "на грани"; });
+        Assert.Equal("К5:план.md:1:кремль-проба", string.Join(", ", At(k5).Select(f => f.Key)), "К5 строже — место у неё, «мимо» не теряется");
+        Assert.Equal(Verdict.Miss, At(k5)[0].Verdict, "уровень К5");
+        Assert.Contains("словарь велит: детинец-проба (решён)", At(k5)[0].Text, "совет словаря — в её тексте");
+        Assert.Contains("«вместо» — слов 1, мест 0", K3Summary(k5), "К3 своё место отдала");
+        Assert.Contains("мест 1", K5Summary(k5), "К5 его считает");
+
+        var k3 = Docs(plan, both, c => { c["levels"]!["К5"] = "на грани"; c["levels"]!["К3"] = "мимо"; });
+        Assert.Equal(Verdict.Miss, At(k3).Single().Verdict, "К3 строже — место у неё");
+
+        var hint = Docs(plan, All(Term("t", "детинец-проба", "предложен", ["кремль-проба"]), Anachron("кремль-проба")), c => c["levels"]!["К5"] = "на грани");
+        Assert.Equal("К5:план.md:1:кремль-проба", string.Join(", ", At(hint).Select(f => f.Key)), "подсказка «справочно» слабее К5");
+        Assert.Contains("словарь советует: детинец-проба (предложен)", At(hint)[0].Text, "совет — в тексте");
+        Assert.Contains("подсказок 0", K3Summary(hint), "подсказку К3 не считает");
+
+        var apart = Docs(["- Кремль-проба, а за рекой детинец-кривой."], All(Term("t", "детинец-проба", "решён", ["детинец-кривой"]), Anachron("кремль-проба")),
+            c => c["levels"]!["К5"] = "на грани");
+        Assert.Equal("К3:вместо:план.md:1:детинец-кривой, К5:план.md:1:кремль-проба", string.Join(", ", At(apart).Select(f => f.Key).Order(StringComparer.Ordinal)),
+            "разные места одной строки — две находки");
+
+        var near = DocsIn(new() { ["план.md"] = ["- Детинец-кривой стоит.", "- Кремль-проба стоит."], ["механика ядра.md"] = ["- Кремль-проба стоит."] },
+            All(Term("t", "детинец-проба", "решён", ["детинец-кривой"]), Anachron("кремль-проба")), c => c["levels"]!["К5"] = "на грани");
+        Assert.Equal(Keys(["К3:вместо:план.md:1:детинец-кривой", "К5:план.md:2:кремль-проба", "К5:механика ядра.md:1:кремль-проба"]),
+            Keys(near.Findings.Where(f => f.Key.StartsWith("К3:вместо:", StringComparison.Ordinal) || (f.Check == "К5" && f.Key != "К5"))),
+            "то же место в другой строке или в другом документе — не то же место");
     }
 }
