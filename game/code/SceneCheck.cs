@@ -316,6 +316,17 @@ public static class SceneCheck
         var (crossing, depth, touches, bodies, under, underAge, inGround) = smoke.RoofCheck();
         GD.Print(string.Create(CultureInfo.InvariantCulture,
             $"дым и постройки: тел {bodies}, касаний за прогрев {touches}, комков в постройках {crossing} из {count} (глубже всего {depth:0.###} м), в земле {inGround}, под кровлей {under}, дольше всех там {underAge:0.#} с"));
+        var audit = smoke.AuditReport();
+        GD.Print(string.Create(CultureInfo.InvariantCulture,
+            $"дым по ходу прогрева: рождений в срубе {audit.BornInWall}, шагов сквозь доску {audit.Crossed}, в постройках и земле {audit.WarmInside} за {audit.Samples} замеров (глубже всего {audit.WarmDepth:0.###} м), источников без тела {audit.Bodiless}"));
+        if (audit.Bodiless > 0)
+            bad.Add($"у дыма нет тела постройки: источников {audit.Bodiless} из {smoke.Sources}");
+        if (audit.BornInWall > 0)
+            bad.Add(string.Create(CultureInfo.InvariantCulture, $"дым рождается в стене: {audit.BornInWall} комков, глубже всего {audit.BornDepth:0.##} м"));
+        if (audit.Crossed > 0)
+            bad.Add($"дым сквозь доску за шаг: {audit.Crossed} шагов");
+        if (audit.WarmInside > 0)
+            bad.Add(string.Create(CultureInfo.InvariantCulture, $"дым в постройках по ходу прогрева: {audit.WarmInside} замеров, глубже всего {audit.WarmDepth:0.##} м"));
         if (bodies == 0)
             bad.Add("дым сквозь постройки не проверить: тел построек нет, а дым есть");
         else if (crossing > 0)

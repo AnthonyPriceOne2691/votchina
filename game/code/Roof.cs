@@ -32,7 +32,10 @@ public sealed class RoofBody
 
     readonly List<Box> boxes = [];
     readonly List<Plane> house = [];
-    readonly List<(Aabb Bounds, Vector3[] Tris)> shell = [];
+    readonly List<(Aabb Bounds, Vector3[] Tris, bool Wall)> shell = [];
+
+    /// <summary>Подсадка pushup: из-под ската шар выходит вверх — сквозь доску; охрана «сквозь доску за шаг» обязана поймать.</summary>
+    public static bool FaultPushUp { get; set; }
     Vector2 footLo, footHi;
     float baseY;
 
@@ -164,7 +167,7 @@ public sealed class RoofBody
     {
         foreach (var (n, piece) in pieces.OrderBy(kv => kv.Key))
             if (partOf(n) != Part.Mark && piece.Tris.Count > 0)
-                shell.Add((AabbOf(piece.Tris), piece.Tris.ToArray()));
+                shell.Add((AabbOf(piece.Tris), piece.Tris.ToArray(), partOf(n) is Part.Wall or Part.Gable));
     }
 
     /// <summary>Скат: ось вдоль конька, вдоль ската (вниз наружу) и нормаль (вверх наружу) — уклон по тёсу наименьшими квадратами.</summary>
@@ -516,7 +519,7 @@ public sealed class RoofBody
         if (ny < 0.2f)
             return false;
         float lift;
-        if (q.Z < 0f)
+        if (q.Z < 0f && !FaultPushUp)
         {
             if (q.Z <= -b.Half.Z - r)
                 return false;
@@ -534,18 +537,53 @@ public sealed class RoofBody
         return true;
     }
 
-    /// <summary>Насколько шар заходит в треугольники постройки (0 — не задевает).</summary>
-    public float Depth(Vector3 c, float r)
+    /// <summary>Насколько шар заходит в треугольники постройки (0 — не задевает); wallOnly — только брёвна сруба и фронтона.</summary>
+    public float Depth(Vector3 c, float r, bool wallOnly = false)
     {
         float worst = 0f;
-        foreach (var (bounds, tris) in shell)
+        foreach (var (bounds, tris, wall) in shell)
         {
-            if (!bounds.Grow(r).HasPoint(c))
+            if ((wallOnly && !wall) || !bounds.Grow(r).HasPoint(c))
                 continue;
             for (int k = 0; k < tris.Length; k += 3)
                 worst = MathF.Max(worst, r - c.DistanceTo(Closest(c, tris[k], tris[k + 1], tris[k + 2])));
         }
         return worst;
+    }
+
+    /// <summary>Отрезок a→b проходит сквозь треугольник постройки (середина комка за шаг проскочила доску).</summary>
+    public bool Crosses(Vector3 a, Vector3 b)
+    {
+        var span = new Aabb(a, Vector3.Zero).Expand(b);
+        foreach (var (bounds, tris, _) in shell)
+        {
+            if (!bounds.Grow(0.01f).Intersects(span))
+                continue;
+            for (int k = 0; k < tris.Length; k += 3)
+                if (Through(a, b - a, tris[k], tris[k + 1], tris[k + 2]))
+                    return true;
+        }
+        return false;
+    }
+
+    /// <summary>Отрезок o + t·d, t в [0, 1], и треугольник (Мёллер — Трумбор).</summary>
+    static bool Through(Vector3 o, Vector3 d, Vector3 a, Vector3 b, Vector3 c)
+    {
+        Vector3 e1 = b - a, e2 = c - a, p = d.Cross(e2);
+        float det = e1.Dot(p);
+        if (MathF.Abs(det) < 1e-9f)
+            return false;
+        float inv = 1f / det;
+        var s = o - a;
+        float u = s.Dot(p) * inv;
+        if (u < 0f || u > 1f)
+            return false;
+        var q = s.Cross(e1);
+        float v = d.Dot(q) * inv;
+        if (v < 0f || u + v > 1f)
+            return false;
+        float t = e2.Dot(q) * inv;
+        return t >= 0f && t <= 1f;
     }
 
     /// <summary>Ближняя к p точка треугольника abc (Эриксон, «Real-Time Collision Detection», 5.1.5).</summary>
@@ -656,15 +694,40 @@ public sealed class Roofs
         return gap;
     }
 
-    /// <summary>Для охраны: насколько шар заходит в треугольники ближних построек (0 — не задевает).</summary>
-    public float Depth(Vector3 at, float r)
+    /// <summary>Для охраны: насколько шар заходит в треугольники ближних построек (0 — не задевает); wallOnly — в срубы.</summary>
+    public float Depth(Vector3 at, float r, bool wallOnly = false)
     {
         if (!grid.TryGetValue((Cell(at.X), Cell(at.Z)), out var cell))
             return 0f;
         float worst = 0f;
         foreach (int k in cell)
             if (places[k].World.Grow(r).HasPoint(at))
-                worst = MathF.Max(worst, places[k].Body.Depth(places[k].Inv * at, r));
+                worst = MathF.Max(worst, places[k].Body.Depth(places[k].Inv * at, r, wallOnly));
         return worst;
+    }
+
+    /// <summary>Для охраны: середина комка за шаг (a→b) прошла сквозь треугольник ближней постройки.</summary>
+    public bool Crosses(Vector3 a, Vector3 b)
+    {
+        foreach (var at in (Vector3[])[a, b])
+            if (grid.TryGetValue((Cell(at.X), Cell(at.Z)), out var cell))
+                foreach (int k in cell)
+                {
+                    var span = new Aabb(a, Vector3.Zero).Expand(b);
+                    if (places[k].World.Intersects(span) && places[k].Body.Crosses(places[k].Inv * a, places[k].Inv * b))
+                        return true;
+                }
+        return false;
+    }
+
+    /// <summary>У точки (источника дыма) есть тело постройки: она в рамке тела, раздутой на метр.</summary>
+    public bool Covers(Vector3 at)
+    {
+        if (!grid.TryGetValue((Cell(at.X), Cell(at.Z)), out var cell))
+            return false;
+        foreach (int k in cell)
+            if (places[k].World.Grow(1f).HasPoint(at))
+                return true;
+        return false;
     }
 }
