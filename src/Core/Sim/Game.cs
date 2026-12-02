@@ -41,16 +41,25 @@ public sealed partial class Game
             throw new DishonestMapException(report,
                 $"карта {s.Size} по зерну {s.Seed}, край «{s.Region}», нечестна и после {report.Attempts} попыток (механика 3.5) — "
                 + "партию на ней не начинаем, нужно другое зерно: " + string.Join("; ", report.Repairs));
-        return New(b, s, map);
+        return On(b, s, map); // карта генератора — только этой партии, копия не нужна
     }
 
     /// <summary>
-    /// Новая партия на готовой карте: её зовёт <see cref="New(BalanceData, Settings)"/> с картой генератора, уже проверенной
-    /// на честность, и тесты с картой, собранной руками. Сохранения сюда не идут — их грузит <see cref="Load"/> (SaveLoad).
-    /// Честность карты (3.5) здесь не проверяется — за неё отвечает тот, кто дал карту. Обычная партия —
-    /// <see cref="New(BalanceData, Settings)"/>: карта из генератора по зерну, нечестную он не пускает.
+    /// Новая партия на готовой карте — для тестов и стенда с картой, собранной руками. Партия берёт карту копией: правила
+    /// меняют её слои (натоптанность, покрытие, рыба), и две партии на одной карте мешали бы друг другу — так тест поля
+    /// к амбару мерил 1019 тиков против 781 (находка геймдизайнера 02.12). Карта того, кто позвал, остаётся как была; правки
+    /// после старта — через <c>g.W.Map</c>. Сохранения сюда не идут — их грузит <see cref="Load"/> (SaveLoad). Честность карты
+    /// (3.5) здесь не проверяется — за неё отвечает тот, кто дал карту. Обычная партия — <see cref="New(BalanceData, Settings)"/>:
+    /// карта из генератора по зерну, нечестную он не пускает.
     /// </summary>
     public static Game New(BalanceData b, Settings s, MapData map)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        return On(b, s, map.Clone());
+    }
+
+    /// <summary>Партия на карте, которая принадлежит только ей.</summary>
+    static Game On(BalanceData b, Settings s, MapData map)
     {
         b.RegionOrThrow(s.Region);
         if (map.Size != s.Size) throw new ArgumentException($"карта {map.Size}, а в настройках {s.Size}", nameof(map));

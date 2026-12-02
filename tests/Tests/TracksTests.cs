@@ -352,16 +352,23 @@ public static class TracksTests
     [Test("14.6")]
     public static void Without_tracks_the_start_lays_no_trails()
     {
-        // раздела tracks в таблицах ещё нет — старт прежний: ни натоптанности, ни троп (хэши старта до и после правки сверены)
+        // без раздела tracks старт прежний: ни натоптанности, ни троп (хэши старта до и после правки сверены). С разделом из
+        // таблиц (числа геймдизайнера 02.12) от изб к амбару ложатся тропы — переключатель работает в обе стороны
+        var none = TestWorld.Patched("map", root => root.AsObject().Remove("tracks"));
+        Assert.True(TestWorld.B.Map.Tracks is not null && none.Map.Tracks is null, "в таблицах раздел tracks есть, в копии без него — нет");
+        int seen = 0;
         foreach (ulong seed in new ulong[] { 1, 2 })
         {
-            Game g;
-            try { g = Game.New(TestWorld.B, new Settings(seed, 64, Season.Summer)); }
+            Game g, t;
+            try { (g, t) = (Game.New(none, new Settings(seed, 64, Season.Summer)), Game.New(TestWorld.B, new Settings(seed, 64, Season.Summer))); }
             catch (DishonestMapException) { continue; }
+            seen++;
             Assert.True(g.W.Map.Wear.All(w => w == 0), $"зерно {seed}: натоптанности нет");
             Assert.True(g.W.Map.SurfaceLayer.All(s => s == (byte)Surface.Grass), $"зерно {seed}: троп нет");
             Assert.Equal(0, g.W.Map.SurfaceVersion, $"зерно {seed}: покрытие не менялось");
+            Assert.True(t.W.Map.Wear.Any(w => w > 0) && t.W.Map.SurfaceLayer.Any(s => s == (byte)Surface.Path), $"зерно {seed}: с тропами из таблиц старт кладёт тропы");
         }
+        Assert.True(seen > 0, "хоть одна карта честная");
     }
 
     [Test("13.10")]

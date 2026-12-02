@@ -15,12 +15,21 @@ public static class PathTests
 {
     internal static readonly BalanceData T = Tables();
 
-    static BalanceData Tables()
+    /// <summary>Те же таблицы без раздела tracks: старт не кладёт троп к постройкам, луг остаётся ровным.</summary>
+    static readonly BalanceData NoTracks = Tables(tracks: false);
+
+    static BalanceData Tables(bool tracks = true)
     {
         static JsonObject Param(string name, double v) => new() { ["name"] = name, ["v"] = v, ["unit"] = "×", ["st"] = "прикидка" };
         var r = BalanceLoader.Load(n =>
         {
             string text = Repo.ReadBalance(n);
+            if (n == "map" && !tracks)
+            {
+                var map = JsonNode.Parse(text)!;
+                map.AsObject().Remove("tracks");
+                return map.ToJsonString();
+            }
             if (n != "time") return text;
             var root = JsonNode.Parse(text)!;
             root["walk"]!["path_mult"] = Param("по тропе", 1.2);
@@ -462,14 +471,18 @@ public static class PathTests
     public static void Search_spends_few_nodes_on_a_straight_way()
     {
         // оценка — по самому быстрому шагу на этой карте (на лугу без троп — трава, с ×4 у обычного жителя): точная, и при
-        // равной цене впереди — узел с большей пройденной; так прямая в 20 клеток — 21 узел (было 201, без оценки — круг из тысяч)
+        // равной цене впереди — узел с большей пройденной; так прямая в 20 клеток — 21 узел (было 201, без оценки — круг из тысяч).
+        // Луг — без троп старта (таблицы без раздела tracks): с тропой где-то на карте оценка берёт её шаг и уже не точна
+        // на траве — это мерит стенд скорости, а не этот тест
+        static Game Bare() => Game.New(NoTracks, new Settings(1, 32, Season.Summer), Meadow());
         foreach (bool free in new[] { true, false })
         {
-            var g = New(Meadow());
+            var g = Bare();
+            Assert.True(g.W.Map.SurfaceLayer.All(c => c == (byte)Surface.Grass), "луг без троп");
             Walk(g, (2, 5), (22, 5), free);
             Assert.True(g.PathNodesLastTick is >= 20 and <= 30, $"прямая в 20 клеток, free={free}: узлов {g.PathNodesLastTick}");
             // наискосок (20 по x, 7 по y) лучших путей много, все одной цены: без ничьи по пройденной — обход их всех
-            var k = New(Meadow());
+            var k = Bare();
             Walk(k, (2, 5), (22, 12), free);
             Assert.True(k.PathNodesLastTick is >= 20 and <= 40, $"наискосок, free={free}: узлов {k.PathNodesLastTick}");
         }
