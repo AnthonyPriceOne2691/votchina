@@ -256,14 +256,14 @@ def main():
             y = (y1 - 0.9) if side == "south" else (y0 + 0.9)
             for _ in range(trng.randint(2, 3)):
                 trees.append(("bush", x + trng.uniform(-0.8, 0.8), y + trng.uniform(-0.6, 0.6), trng.uniform(1.2, 2.2)))
-    tree_mat = g.make_material("mat_vcol_tree", rough=0.95)
-    tree_mat.use_backface_culling = False        # розетки, пряди и лапы — листы: изнанку видно, как в игре (cull_disabled)
+    tree_mat = vtrees.leaf_material("mat_vcol_tree")   # лист игры: кора, листва, карточки с вырезом по альфе;
+    #                                                     изнанку видно, как в игре (cull_disabled), тень пятнистая
     tree_sets = {}
     for season in ("summer", "winter"):
         objs = []
         for ti, (kind, x, y, H) in enumerate(trees):
             mb = vtrees.build(kind, x, y, H, A.seed * 1000 + ti, season=season)
-            objs.append(g.make_object("tree_%s_%03d" % (season, ti), mb, tree_mat))
+            objs.append(vtrees.make_preview("tree_%s_%03d" % (season, ti), mb, tree_mat))   # цвет ÷ MEAN, развёртка, нормали карточек
         tree_sets[season] = objs
     counts = {}
     for kind, _, _, H in trees:

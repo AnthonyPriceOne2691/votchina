@@ -10,8 +10,18 @@ extends SceneTree
 # Для файлов в res:// — ещё и сцена после импорта, как её берёт окно: CUSTOM0 пережил сжатие (столько же весов),
 # материал — ShaderMaterial на шейдере ветра (tree_wind у tree_*, grass_wind у grass_*): забытая строка материала
 # в .import — дерево стоит столбом.
-# Сама проверка сперва пробует сломанные веса (sway наоборот — 1 у земли; CUSTOM0 нет) и обязана сказать «мимо»:
-# не сказала — проверка ослепла, код 1.
+# Листовые карточки (с 02.12): CUSTOM0.w — метка карточки (0 или 1), шейдер режет по альфе листа только их.
+# У каждой сетки дерева: метка только 0 или 1; вершины карточек лежат в блоке карточек листа (строки с CARD_ROW0),
+# остальные — там, где альфа листа 255 (кора без дыр, нет «карточки без метки» — сплошной плиты); у лиственных летом
+# карточек не меньше 10 % вершин, у сосны и ели их нет. У листа bark_col.png есть альфа, у полос над блоком она
+# 255, в блоке есть просветы. Материал дерева — с поправкой alpha_mip_k от 0 до 1.
+# Вырез — только там, где есть карточки (техарт, 02.12): у сетки с карточками шейдер режет (ALPHA, порог, alpha to
+# coverage или discard в коде, который остался после #include и #ifdef) и читает метку CUSTOM0.w — иначе карточки
+# стоят сплошными плитами; у сетки без карточек шейдер не режет — на Apple GPU вырез выключает отсев невидимого (HSR),
+# и хвойные платили бы за то, чего у них нет. Варианты — tree_wind.gdshader (с вырезом) и tree_wind_solid.gdshader.
+# Сама проверка сперва пробует сломанное и обязана сказать «мимо» (иначе ослепла, код 1): sway наоборот — 1 у
+# земли; CUSTOM0 нет; метка карточки сорвана (вершины в блоке карточек без метки); метка 0,5; лист без альфы;
+# хвойное на шейдере с вырезом; карточки на шейдере без выреза (шейдеры — настоящие, из res://art/shaders).
 # Запуск: game/godot.sh tool res://art/tools/check_wind.gd [файлы .glb]
 #   без файлов — все tree_*.glb и grass_*.glb из res://art/models; путь вне res:// — как есть (проба из Blender).
 # Печатает CHECK_WIND {…}; ошибка — код 1.
@@ -20,6 +30,12 @@ const LOW_FRAC := 0.03
 const LOW_SWAY_MAX := 0.05
 const LEAF_MIN := 0.15
 const TRUNK_TREE_M := 3.0
+const SHEET := "res://art/models/tex/bark_col.png"
+const CARD_ROW0 := 1536              # первая строка блока карточек (art/blender/vbark.py CARD_ROW0)
+const CARD_SHARE := 0.1              # у лиственных летом вершин карточек не меньше
+const ShaderPre := preload("res://art/tools/shader_pre.gd")
+const CUT_SHADER := "res://art/shaders/tree_wind.gdshader"          # с вырезом карточек
+const SOLID_SHADER := "res://art/shaders/tree_wind_solid.gdshader"  # без выреза — хвойные
 
 
 func _glbs(args: PackedStringArray) -> PackedStringArray:
@@ -111,6 +127,117 @@ func _judge(fmt: int, arrays: Array, leafy: bool) -> Array:
 	return bad
 
 
+# Метки карточек и альфа листа: что не так (пусто — в порядке). expect: 1 — карточки нужны, 0 — их быть не должно,
+# -1 — как есть (зимой). row0 — первая строка блока карточек в img.
+func _cards(arrays: Array, img: Image, expect: int, row0: int) -> Array:
+	var bad := []
+	if img == null or not img.detect_alpha() or img.get_format() != Image.FORMAT_RGBA8:
+		return ["у листа нет альфы — карточки не режутся"]
+	var custom = arrays[Mesh.ARRAY_CUSTOM0]
+	var uv = arrays[Mesh.ARRAY_TEX_UV]
+	if custom == null or uv == null:
+		return ["нет весов или развёртки"]
+	var w: PackedFloat32Array = custom
+	var uvs: PackedVector2Array = uv
+	var n_card := 0
+	var odd := 0
+	var hole := 0
+	var stray := 0
+	var iw := img.get_width()
+	var ih := img.get_height()
+	for i in uvs.size():
+		var c := w[i * 4 + 3]
+		var x := int(fposmod(uvs[i].x, 1.0) * iw) % iw
+		var y := int(fposmod(uvs[i].y, 1.0) * ih) % ih
+		if absf(c - 1.0) < 1e-3:
+			n_card += 1
+			if y < row0:
+				stray += 1
+		elif absf(c) < 1e-3:
+			if y >= row0 or img.get_pixel(x, y).a < 0.999:
+				hole += 1
+		else:
+			odd += 1
+	if odd > 0:
+		bad.append("метка карточки не 0 и не 1: %d вершин" % odd)
+	if hole > 0:
+		bad.append("вершин без метки там, где у листа просветы: %d (дыры в коре или карточка без метки)" % hole)
+	if stray > 0:
+		bad.append("вершин карточек вне блока карточек: %d" % stray)
+	if expect == 1 and n_card < CARD_SHARE * uvs.size():
+		bad.append("карточек %d из %d вершин — у лиственного летом мало" % [n_card, uvs.size()])
+	if expect == 0 and n_card > 0:
+		bad.append("у хвойного %d вершин карточек" % n_card)
+	return bad
+
+
+# Есть ли у сетки карточки: метка CUSTOM0.w больше 0,5 хоть у одной вершины.
+func _has_cards(custom) -> bool:
+	if custom == null:
+		return false
+	var w: PackedFloat32Array = custom
+	for i in range(3, w.size(), 4):
+		if w[i] > 0.5:
+			return true
+	return false
+
+
+# Вырез — только там, где карточки. code — исходник шейдера, как в файле: #include и #ifdef раскрываем, как Godot.
+func _judge_cut(name: String, cards: bool, code: String) -> Array:
+	var bad := []
+	var sc := ShaderPre.scan(code)
+	for d in sc["unknown"]:
+		bad.append("%s: директиву «%s» разбор не знает" % [name, d])
+	var act: String = sc["active"]
+	act = RegEx.create_from_string("(?s)/\\*.*?\\*/").sub(act, "", true)
+	act = RegEx.create_from_string("//[^\\n]*").sub(act, "", true)
+	var cuts := RegEx.create_from_string("\\b(ALPHA|ALPHA_SCISSOR_THRESHOLD|ALPHA_HASH_SCALE|ALPHA_ANTIALIASING_EDGE"
+			+ "|discard|alpha_to_coverage|alpha_to_coverage_and_one)\\b").search(act) != null
+	if cards and not cuts:
+		bad.append("%s: карточки есть, а шейдер не режет — плиты вместо листьев" % name)
+	elif cards and not RegEx.create_from_string("\\bv_card\\s*=\\s*w\\.w\\b").search(act):
+		bad.append("%s: шейдер режет не по метке карточки (CUSTOM0.w)" % name)
+	elif not cards and cuts:
+		bad.append("%s: карточек нет, а шейдер режет — на Apple GPU вырез выключает отсев невидимого" % name)
+	return bad
+
+
+# Лист: альфа есть, над блоком карточек она 255 (через 4 точки), в блоке есть просветы.
+func _sheet(img: Image, row0: int) -> Array:
+	if img == null or not img.detect_alpha() or img.get_format() != Image.FORMAT_RGBA8:
+		return ["у листа нет альфы"]
+	var bad := []
+	var low := 0
+	for y in range(0, row0, 4):
+		for x in range(0, img.get_width(), 4):
+			if img.get_pixel(x, y).a < 0.999:
+				low += 1
+	if low > 0:
+		bad.append("над блоком карточек альфа меньше 1 в %d точках (через 4)" % low)
+	var clear := 0
+	for y in range(row0, img.get_height(), 2):
+		for x in range(0, img.get_width(), 2):
+			if img.get_pixel(x, y).a < 0.5:
+				clear += 1
+	if clear == 0:
+		bad.append("в блоке карточек нет просветов")
+	return bad
+
+
+# Сетка для подсадок: 4 вершины коры (верх листа) и остальные в блоке карточек (низ), метки flags.
+func _card_arrays(flags: Array) -> Array:
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	var w := PackedFloat32Array()
+	var uv := PackedVector2Array()
+	for i in flags.size():
+		w.append_array(PackedFloat32Array([0.1, 0.0, 0.0, flags[i]]))
+		uv.append(Vector2(0.3, 0.25) if i < 4 else Vector2(0.3, 0.8))
+	arr[Mesh.ARRAY_CUSTOM0] = w
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	return arr
+
+
 # Подсадки: сломанные веса — проверка обязана сказать «мимо».
 func _self_test() -> Array:
 	var v := PackedVector3Array([Vector3(0, 0, 0), Vector3(0, 1, 0), Vector3(0, 2, 0), Vector3(0, 3, 0)])
@@ -131,6 +258,37 @@ func _self_test() -> Array:
 	arr[Mesh.ARRAY_CUSTOM0] = null
 	if _judge(Mesh.ARRAY_FORMAT_VERTEX, arr, false).is_empty():
 		blind.append("пропавший CUSTOM0 не пойман")
+	# лист 8×8: верх — кора (альфа 1), низ с 4-й строки — блок карточек (альфа 0)
+	var img := Image.create(8, 8, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.8, 0.8, 0.8, 1.0))
+	img.fill_rect(Rect2i(0, 4, 8, 4), Color(0.8, 0.8, 0.8, 0.0))
+	var cards_ok := _cards(_card_arrays([0, 0, 0, 0, 1, 1, 1]), img, 1, 4)
+	if not cards_ok.is_empty():
+		blind.append("годные карточки названы негодными: " + str(cards_ok))
+	if not _sheet(img, 4).is_empty():
+		blind.append("годный лист назван негодным: " + str(_sheet(img, 4)))
+	if _cards(_card_arrays([0, 0, 0, 0, 0, 0, 0]), img, -1, 4).is_empty():
+		blind.append("сорванная метка карточки не поймана")
+	if _cards(_card_arrays([0, 0, 0, 0, 0.5, 1, 1]), img, -1, 4).is_empty():
+		blind.append("метка 0,5 не поймана")
+	var rgb := img.duplicate() as Image
+	rgb.convert(Image.FORMAT_RGB8)
+	if _cards(_card_arrays([0, 0, 0, 0, 1, 1, 1]), rgb, 1, 4).is_empty() or _sheet(rgb, 4).is_empty():
+		blind.append("лист без альфы не пойман")
+	# вырез и карточки — на настоящих шейдерах
+	var cut := load(CUT_SHADER) as Shader
+	var solid := load(SOLID_SHADER) as Shader
+	if cut == null or solid == null:
+		blind.append("нет шейдеров деревьев: %s, %s" % [CUT_SHADER, SOLID_SHADER])
+		return blind
+	if not _judge_cut("проба", true, cut.code).is_empty():
+		blind.append("годный вырез у карточек назван негодным: " + str(_judge_cut("проба", true, cut.code)))
+	if not _judge_cut("проба", false, solid.code).is_empty():
+		blind.append("хвойное без выреза названо негодным: " + str(_judge_cut("проба", false, solid.code)))
+	if _judge_cut("проба", false, cut.code).is_empty():
+		blind.append("хвойное на шейдере с вырезом не поймано")
+	if _judge_cut("проба", true, solid.code).is_empty():
+		blind.append("карточки на шейдере без выреза не пойманы")
 	return blind
 
 
@@ -140,7 +298,8 @@ func _imported(path: String) -> Array:
 	var scene := load(path) as PackedScene
 	if scene == null:
 		return ["импорт не загрузился"]
-	var want := "grass_wind" if path.get_file().begins_with("grass_") else "tree_wind"
+	var grass := path.get_file().begins_with("grass_")
+	var want := ["res://art/shaders/grass_wind.gdshader"] if grass else [CUT_SHADER, SOLID_SHADER]
 	var root := scene.instantiate()
 	var meshes := []
 	_walk(root, meshes)
@@ -158,8 +317,14 @@ func _imported(path: String) -> Array:
 			if mi.get_surface_override_material(s) != null:
 				mat = mi.get_surface_override_material(s)
 			var sm := mat as ShaderMaterial
-			if sm == null or sm.shader == null or not sm.shader.resource_path.ends_with(want + ".gdshader"):
-				bad.append("%s: материал не на %s (%s)" % [mi.name, want, mat.resource_path if mat else "нет"])
+			if sm == null or sm.shader == null or not sm.shader.resource_path in want:
+				bad.append("%s: материал не на %s (%s)" % [mi.name, " или ".join(want),
+						mat.resource_path if mat else "нет"])
+			elif not grass:
+				var k = sm.get_shader_parameter("alpha_mip_k")
+				if k == null or float(k) < 0.0 or float(k) > 1.0:
+					bad.append("%s: alpha_mip_k %s — нужна поправка от 0 до 1" % [mi.name, str(k)])
+				bad.append_array(_judge_cut(String(mi.name), _has_cards(custom), sm.shader.code))
 	root.free()
 	return bad
 
@@ -180,6 +345,12 @@ func _init() -> void:
 	var files := _glbs(OS.get_cmdline_user_args())
 	var report := {"self_test": "ловит", "files": {}}
 	var failed := false
+	var sheet: Image = null
+	if FileAccess.file_exists(SHEET):
+		sheet = Image.load_from_file(ProjectSettings.globalize_path(SHEET))
+	var sb := _sheet(sheet, CARD_ROW0)
+	report["лист"] = "в порядке" if sb.is_empty() else sb
+	failed = failed or not sb.is_empty()
 	for path in files:
 		var per := []
 		for s in _surfaces(path):
@@ -190,6 +361,14 @@ func _init() -> void:
 			var name: String = s["name"]
 			var leafy := not (name.contains("bare") or name.contains("trunk") or name.contains("winter"))
 			var bad := _judge(s["format"], s["arrays"], leafy and path.get_file().begins_with("tree_"))
+			var fn := path.get_file()
+			if fn.begins_with("tree_"):
+				var expect := -1
+				if fn.begins_with("tree_pine") or fn.begins_with("tree_spruce"):
+					expect = 0
+				elif not fn.contains("winter"):
+					expect = 1
+				bad.append_array(_cards(s["arrays"], sheet, expect, CARD_ROW0))
 			var w: PackedFloat32Array = s["arrays"][Mesh.ARRAY_CUSTOM0] if s["arrays"][Mesh.ARRAY_CUSTOM0] != null else PackedFloat32Array()
 			per.append({"surface": name, "vertices": (s["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).size(),
 				"sway_max": snappedf(_max_of(w, 0), 0.001), "flutter_max": snappedf(_max_of(w, 1), 0.001),

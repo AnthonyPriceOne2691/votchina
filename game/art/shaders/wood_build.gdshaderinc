@@ -67,9 +67,10 @@ void fragment() {
 	bool laid = v_piece < open_n - 0.5;
 	bool falling = abs(v_piece - open_n) < 0.5 && fract(pieces_open) > 0.0;
 	bool stake_gone = v_stake > 0.5 && open_n > stakes_until;
-	// лупа: срез по плоскостям (последнее — проход тени солнца: у него проекция ортогональная)
+	// лупа: срез по плоскостям (последнее — проход тени солнца: у него проекция ортогональная); в тени огня не режем
 	if (!(laid || falling) || stake_gone
-			|| lupa_cut(lupa_p, FRAGCOORD.xy, lupa_open, lupa_plane, lupa_heights, PROJECTION_MATRIX[3][3] > 0.99)) {
+			|| (!lupa_lamp_shadow(CAMERA_POSITION_WORLD, PROJECTION_MATRIX)
+				&& lupa_cut(lupa_p, FRAGCOORD.xy, lupa_open, lupa_plane, lupa_heights, PROJECTION_MATRIX[3][3] > 0.99))) {
 		discard;
 	}
 #endif
