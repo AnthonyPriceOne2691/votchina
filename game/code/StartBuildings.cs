@@ -32,9 +32,25 @@ public static class StartBuildings
 
     /// <summary>
     /// Подсадка для самопроверки «окно = ядро»: angle — знак угла наоборот, transpose — Cx и Cy местами; footing — постройка
-    /// по высоте земли в середине и без площадки, как до правила опоры; level — площадка без предела подсыпки.
+    /// по высоте земли в середине и без площадки, как до правила опоры; level — площадка без предела подсыпки; nodone —
+    /// готовая постройка сеткой стройки, doneall — и стройка готовой сеткой (охрана сеток обязана поймать).
     /// </summary>
     public static string Fault { get; set; } = "";
+
+    /// <summary>
+    /// Что рисовать: готовой постройке — сетку техарта без кусков стройки (bld_X_done.glb, 250d885: без discard и правки
+    /// вершин — уровни детализации, сетка тени и отсев невидимого на Apple GPU; вершины те же, вид тот же); стройке и
+    /// постройке без готовой сетки — сетку по кускам. Json стадий, убранство и тело кровли — по пути стройки (model).
+    /// </summary>
+    public static string Shown(string model, bool built)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        bool done = Fault switch { "nodone" => false, "doneall" => true, _ => built };
+        return done && ResourceLoader.Exists(DonePath(model)) ? DonePath(model) : model;
+    }
+
+    /// <summary>Готовая сетка модели: bld_X.glb → bld_X_done.glb (art/blender/far_lod.py).</summary>
+    public static string DonePath(string model) => model.Replace(".glb", "_done.glb", StringComparison.Ordinal);
 
     /// <summary>Насколько земля под площадкой может отойти от природной (construction.level_max; под подсадкой level — без предела).</summary>
     public static float Level => Fault == "level" ? 1000f : CoreGame.LevelMax();
@@ -75,7 +91,7 @@ public static class StartBuildings
             bool steep = false;
             if (model.Length > 0)
             {
-                node = Res.Load<PackedScene>(model).Instantiate<Node3D>();
+                node = Res.Load<PackedScene>(Shown(model, b.Built)).Instantiate<Node3D>();
                 node.Name = $"{b.Type}_{b.Id}";
                 var stages = Stages(model);
                 // подсадка nobody: у изб s2 будто нет тела — охрана «у дыма нет тела постройки» обязана поймать
@@ -99,7 +115,7 @@ public static class StartBuildings
                     ResourceLoader.Exists(interior) ? interior : "", Json(interior.Replace(".glb", ".json", StringComparison.Ordinal)));
                 smoke.AddRange(SmokeOf(stages, node.Transform, lupa.Box.End.Y, roof));   // конёк — верх рамки модели
                 GD.Print($"постройка {b.Type} {b.Id}: колышки до куска {stakes} (сеток {meshes}), точек дыма {smoke.Count}, " +
-                    $"тело кровли — коробок {roof?.BoxCount ?? 0}, треугольников охраны {roof?.TriangleCount ?? 0}");
+                    $"тело кровли — коробок {roof?.BoxCount ?? 0}, треугольников охраны {roof?.TriangleCount ?? 0}, сетка {node.SceneFilePath.GetFile()}");
             }
             placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes, roof, roof?.Plan, cut, steep));
         }
@@ -141,7 +157,7 @@ public static class StartBuildings
     {
         if (placed.FirstOrDefault(p => p.Type == "house" && p.Node is not null && p.Roof is not null) is not { } first)
             return;
-        var node = Res.Load<PackedScene>(first.Model).Instantiate<Node3D>();
+        var node = Res.Load<PackedScene>(Shown(first.Model, built: true)).Instantiate<Node3D>();
         node.Name = "overlap";
         var place = first.Node!.Transform;
         place.Origin += place.Basis.X * 2f;

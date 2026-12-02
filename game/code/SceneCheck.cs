@@ -158,6 +158,7 @@ public static class SceneCheck
                 bad.Add($"{b.Type} {b.Id}: колышки (stakes_until) не получила ни одна сетка — шейдер стройки их не объявил?");
             if (placed[k].Lupa is { CutMeshCount: 0 })
                 bad.Add($"{b.Type} {b.Id}: вырез лупы не знает ни одна сетка — шейдер стройки без lupa_cut?");
+            Drawn(bad, $"{b.Type} {b.Id}", b.Built, placed[k]);
             // высоту основания решает опора (Footings): середина сверяется в плане
             float apart = new Vector2(placed[k].At.X - b.Cx / 100f, placed[k].At.Z - b.Cy / 100f).Length();
             placeWorst = MathF.Max(placeWorst, apart);
@@ -166,6 +167,22 @@ public static class SceneCheck
         }
         foreach (int angle in Angles.Where(a => !angles.Contains(a)))
             bad.Add($"постройки под {angle}° в окне нет");
+    }
+
+    /// <summary>
+    /// Готовая постройка — готовой сеткой (bld_X_done.glb, техарт 250d885: без discard — уровни детализации, сетка тени,
+    /// отсев невидимого), стройка — сеткой по кускам: у готовой кусков не открыть. Подсадки nodone и doneall.
+    /// </summary>
+    static void Drawn(List<string> bad, string what, bool built, Placed p)
+    {
+        if (p.Node is not { } node || p.Model.Length == 0)
+            return;
+        string done = StartBuildings.DonePath(p.Model);
+        bool asDone = node.SceneFilePath == done;
+        if (built && !asDone && ResourceLoader.Exists(done))
+            bad.Add($"{what}: готовая, а нарисована сеткой стройки ({node.SceneFilePath.GetFile()}) — есть {done.GetFile()}");
+        if (!built && asDone)
+            bad.Add($"{what}: стройка, а нарисована готовой сеткой — кусков стройки не открыть");
     }
 
     /// <summary>Середина — (Cx/100, …, Cy/100), перед модели (+Z) — нормаль ядра (−sin, cos) в осях x — восток, z — юг.</summary>

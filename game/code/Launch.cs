@@ -99,7 +99,7 @@ public sealed class Launch
     public string? CompareB { get; private set; }
 
     static readonly string[] Views = ["mid", "izba", "far", "close", "near", "eave"];
-    static readonly string[] Faults = ["pan", "zoom", "dishonest", "wind", "angle", "transpose", "height", "from", "bspline", "unclamped", "seam", "upwind", "roof", "footing", "sink", "level", "shore", "limits", "pushup", "wallbirth", "nobody", "nostakes", "nocut", "prefix", "lupatwo", "lupaload", "lupastuck", "lupadelay", "lupaparam", "nosite", "lantern", "oldwind", "overlap", "crowded"];
+    static readonly string[] Faults = ["pan", "zoom", "dishonest", "wind", "angle", "transpose", "height", "from", "bspline", "unclamped", "seam", "upwind", "roof", "footing", "sink", "level", "shore", "limits", "pushup", "wallbirth", "nobody", "nostakes", "nocut", "prefix", "lupatwo", "lupaload", "lupastuck", "lupadelay", "lupaparam", "nosite", "lantern", "oldwind", "overlap", "crowded", "nodone", "doneall", "lupadone"];
 
     /// <summary>Ключи со значением и без: таблица, а не ветвление, — разбор не растёт с каждым ключом.</summary>
     static readonly Dictionary<string, Action<Launch, Func<string>>> Keys = new(StringComparer.Ordinal)

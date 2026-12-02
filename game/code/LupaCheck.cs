@@ -34,6 +34,8 @@ public static class LupaCheck
             others = MathF.Max(others, lupa.Cuts.Where(c => c != target).Select(c => c.Openness).DefaultIfEmpty(0f).Max());
             if (target.Openness < 0.99f)
                 bad.Add($"лупа: {Name(target)} не открылась — открыта на {target.Openness:0.##}");
+            else if (!target.CutDrawn)
+                bad.Add($"лупа: {Name(target)} открыта, а вырез не рисуется — у сеток нет материала открытой (wood_izba_lupa)");
             foreach (var other in lupa.Cuts.Where(c => c != target && c.Openness > 0.01f))
                 bad.Add(string.Create(CultureInfo.InvariantCulture, $"лупа: {Name(other)} не закрывается — открыта на {other.Openness:0.##}, наведена {Name(target)}"));
             if (renderer && !Reached(target))

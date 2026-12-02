@@ -21,6 +21,7 @@ public partial class LupaCut : Node3D
     static readonly Color Glow = Color.FromHtml("#FFC870");   // свет лучины в окне (визуальный стиль §4)
     const string WoodPath = "res://art/materials/wood_izba.tres";
     const string WoodLupaPath = "res://art/materials/wood_izba_lupa.tres";     // изнанка среза (cull_disabled) — только у открытой
+    const string WoodDonePath = "res://art/materials/wood_done.tres";          // готовая постройка: выреза не знает — у открытой тот же wood_izba_lupa
     const string GlowCardPath = "res://art/materials/lupa_glow_card.tres";
 
     public bool Hovered { get; set; }
@@ -38,6 +39,12 @@ public partial class LupaCut : Node3D
     /// <summary>Сетки постройки с вырезом — для самопроверки: дошёл ли lupa_open до шейдера.</summary>
     public IReadOnlyList<MeshInstance3D> CutMeshes => shellCut;
 
+    /// <summary>
+    /// Вырез рисуется: у каждой сетки с вырезом — материал открытой (wood_izba_lupa). Готовая постройка (wood_done) свой
+    /// вырез не рисует вовсе, стройка без него — без изнанки среза.
+    /// </summary>
+    public bool CutDrawn => woodLupa is not null && shellCut.Count > 0 && shellCut.All(m => m.MaterialOverride == woodLupa);
+
     /// <summary>Насколько открыта, 0–1 (до сглаживания).</summary>
     public float Openness => open;
 
@@ -46,7 +53,8 @@ public partial class LupaCut : Node3D
 
     /// <summary>
     /// Подсадки самопроверки лупы (SceneParts.Faults): lupastuck — открытая не закрывается; lupaparam — lupa_open не
-    /// уходит в шейдер; lupaload — убранство грузится сразу у всех построек; lantern — прежний фонарь у двери без тени.
+    /// уходит в шейдер; lupaload — убранство грузится сразу у всех построек; lantern — прежний фонарь у двери без тени;
+    /// lupadone — готовой постройке материал открытой не ставится (вырез не рисуется).
     /// </summary>
     public static string Fault { get; set; } = "";
 
@@ -195,14 +203,17 @@ public partial class LupaCut : Node3D
         }
     }
 
-    /// <summary>Изнанка среза — материалом техарта только у открытой постройки; закрылась — снова обычный материал.</summary>
+    /// <summary>
+    /// Изнанка среза — материалом техарта только у открытой постройки; закрылась — снова обычный материал. У готовой
+    /// (wood_done) он же рисует и сам вырез: номера кусков, петля и окошко в её сетке те же (техарт 250d885).
+    /// </summary>
     void Inside(bool on)
     {
         if (on == inside || woodLupa is null)
             return;
         inside = on;
         foreach (var mi in meshes)
-            if (on && Uses(mi, WoodPath))
+            if (on && (Uses(mi, WoodPath) || (Fault != "lupadone" && Uses(mi, WoodDonePath))))
                 mi.MaterialOverride = woodLupa;
             else if (!on && mi.MaterialOverride == woodLupa)
                 mi.MaterialOverride = null;

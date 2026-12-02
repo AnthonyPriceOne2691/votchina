@@ -32,7 +32,7 @@ public static class TestVillage
         ArgumentNullException.ThrowIfNull(roofs);
         ArgumentNullException.ThrowIfNull(pads);
         var models = Models.Where(m => ResourceLoader.Exists(m)).ToList();
-        var scenes = models.Select(m => Res.Load<PackedScene>(m)).ToList();
+        var scenes = models.Select(m => Res.Load<PackedScene>(StartBuildings.Shown(m, built: true))).ToList();   // избы готовые
         if (scenes.Count == 0 || count <= 0)
             return 0;
         int side = (int)Math.Ceiling(Math.Sqrt(count + 1)) + 8;
