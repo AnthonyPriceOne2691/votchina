@@ -21,7 +21,11 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 - кучи не ближе 3 см к стройке (vbase.gap_check) и в своей полосе (сбоку и сзади не дальше половины участка + 1,5 м,
   спереди + 3 м; кучи честные — мест по цене постройки, vpiles.site_cost), проход у штабелей и козел не уже 0,8 м,
   кровли срубов не лежат одна на другой (зазор в плане не меньше 5 см), цепы на току не задевают друг друга, изгородь и
-  клади.
+  клади;
+- у двора с честными штабелями (info["stacks"], плотники 9×9): штабели — vpiles.pile_check с подсадками (на подкладках,
+  в ложбинах, на брусках, ничто не входит в другое); к проходу 0,8 м у каждого штабеля и козел — прямой ход от края
+  участка, пара с бревном заходит гуськом (подсадка — ход заперт с обоих концов); у бревна на козлах по метру с концов
+  свободно (подсадка — вещь у конца).
 """
 import argparse
 import importlib
@@ -573,6 +577,51 @@ def passage(rect, along, pts, lot):
     return round(float(a), 3), round(float(b), 3)
 
 
+def straight_entry(rect, along, pts, lot, ab, w=0.8):
+    """Заход гуськом (решение геймдизайнера 30.11 по плотникам: «пара заходит с бревном вдоль»): вдоль длинной стороны
+    штабеля или козел, где проход не уже w, полоса шириной w тянется от их торца до края участка и в полосу зазора без
+    препятствий ниже 1,8 м — пара с бревном 6 м входит прямо, не поворачивая его. Возвращает открытые ходы
+    («сторона прохода + конец»); пусто — хода нет."""
+    x0, x1, y0, y1 = rect
+    W, D = lot
+    P = pts[pts[:, 2] < 1.8] if len(pts) else np.zeros((0, 3))
+    if along == "x":
+        sides = (("-y", 1, (y0 - w, y0), ab[0]), ("+y", 1, (y1, y1 + w), ab[1]))
+        ends = (("-x", 0, (-W / 2 - GAP_SIDE, x0)), ("+x", 0, (x1, W / 2 + GAP_SIDE)))
+    else:
+        sides = (("-x", 0, (x0 - w, x0), ab[0]), ("+x", 0, (x1, x1 + w), ab[1]))
+        ends = (("-y", 1, (-D / 2 - GAP_FRONT, y0)), ("+y", 1, (y1, D / 2 + GAP_SIDE)))
+    out = []
+    for sname, si, (lo, hi), width in sides:
+        if width < w:
+            continue
+        band = P[(P[:, si] > lo) & (P[:, si] < hi)]
+        for ename, ei, (a, b) in ends:
+            if not ((band[:, ei] > a) & (band[:, ei] < b)).any():
+                out.append(sname + ename)
+    return out
+
+
+def entry_plant(rect, along, lot):
+    """Подсадка для straight_entry: вещи в 0,3 м за обоими концами по обе стороны — хода нет."""
+    x0, x1, y0, y1 = rect
+    if along == "x":
+        return np.array([(x, y, 0.5) for x in (x0 - 0.3, x1 + 0.3) for y in (y0 - 0.4, y1 + 0.4)])
+    return np.array([(x, y, 0.5) for x in (x0 - 0.4, x1 + 0.4) for y in (y0 - 0.3, y1 + 0.3)])
+
+
+def end_zones(rect, along, ends, pts, margin=0.02):
+    """Сколько точек препятствий ниже 1,8 м в метре у каждого конца бревна на козлах (рамка козел — с этими концами)."""
+    x0, x1, y0, y1 = rect
+    P = pts[pts[:, 2] < 1.8]
+    a, b = (0, 1) if along == "x" else (1, 0)
+    lo, hi = (x0, x1) if along == "x" else (y0, y1)
+    clo, chi = (y0, y1) if along == "x" else (x0, x1)
+    m = ((P[:, b] > clo) & (P[:, b] < chi) & (((P[:, a] > lo) & (P[:, a] < lo + ends - margin)) |
+                                              ((P[:, a] < hi) & (P[:, a] > hi - ends + margin))))
+    return int(m.sum())
+
+
 def flails_ok(fl, obstacles):
     """Цепы на току: размах reach от каждого молотильщика — не задевает соседа, изгородь и клади. Возвращает список
     «мимо». obstacles — точки (x, y) брёвен изгороди и клети ниже 2 м."""
@@ -1001,7 +1050,7 @@ def make_one(bid, seed, out, ao_samples):
         if straight_entry(y["rect"], y["along"], entry_plant(y["rect"], y["along"], mod.LOT), mod.LOT, (a, b)):
             bad.append("подсадка «проход заперт с обоих концов» не поймана")
         if y.get("ends"):
-            busy = end_zones(y["rect"], y["along"], y["ends"], obst[m])
+            busy = end_zones(y["rect"], y["along"], y["ends"], obst)
             yard_doc[-1]["ends_m"] = y["ends"]
             if busy:
                 bad.append("%s: у конца бревна меньше %.1f м свободно (%d точек)" % (y["kind"], y["ends"], busy))
@@ -1275,6 +1324,7 @@ def make_one(bid, seed, out, ao_samples):
                stage_support=dict(pieces=len(seq), unsupported=len(unsup_st),
                                   first=[(n_, seq[n_]["stage"], round(seq[n_]["z"][0], 3)) for n_ in unsup_st[:6]]),
                lot_over_m=None if lot_over is None else round(lot_over, 3),
+               stacks=stacks_doc,
                worst=[dict(what=w, item=items[k]["kind"], at=[round(float(x), 2) for x in
                                                               (items[k]["lo"] + items[k]["hi"]) / 2],
                            piece=n_, stage=seq[n_]["stage"], m=dv)

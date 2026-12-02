@@ -1,4 +1,5 @@
-"""Плотницкий двор — три варианта по разведке 7 — 01 (§3 «Плотницкий двор», сводка): участок 2×2 клетки, 6×6 м.
+"""Плотницкий двор — три варианта по разведке 7 — 01 (§3 «Плотницкий двор», сводка); с 02.12 участок 9×9 (3×3 клетки),
+выбранный вариант В строится в настоящий размер (решение геймдизайнера 30.11).
 
 Признак с камеры у всех: штабель свежего тёса, светлее брёвен, и бревно, расколотое вдоль, на козлах — «здесь
 делают доски»; стружка и щепа ковром. Пилы нет: из бревна — две доски, кололи и тесали топором (справка §7).
@@ -7,19 +8,25 @@
   пятистенка; 7,5×5,5 м уменьшен до 5,4×4,2 под участок 2×2;
 - Б — большая мастерская в один сруб (из раскопок, но это токарь начала XI века): широкий низкий фронтон к камере,
   ворота 1,8 м, одна створка открыта, стружка ковром; около 7×7 м уменьшен до 5,6×5;
-- В — тесаница у стройки (реконструкция): избы нет, клеть для снасти под дранью, двое козел, тёс и брёвна.
+- В — тесаница у стройки (реконструкция): избы нет, клеть для снасти 2,8×2,6 м под дранью, козлы под бревно 6 м,
+  штабель 20 брёвен и штабель тёса по 6 м — честные (лежат на подкладках, в ложбинах и на брусках; vpiles.pile_check).
 Общие куски (козлы, половина бревна, штабели, створки, щепа) — в bld_woodcutters.py.
 """
 import math
+import os
+import sys
 
-from mathutils import Vector
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # и для запуска листом владельцу (-P, внизу)
 
-import vgeo as g
-import vsrub
-import bld_woodcutters as wc
+from mathutils import Vector  # noqa: E402
+
+import vgeo as g  # noqa: E402
+import vpiles  # noqa: E402
+import vsrub  # noqa: E402
+import bld_woodcutters as wc  # noqa: E402
 
 NAME = "плотницкий двор"
-LOT = (9.0, 6.0)      # 3×2 клетки (механика 12, «Размеры по физике», 30.11): козлы под бревно 6 м и штабели с проходом
+LOT = (9.0, 9.0)      # 3×3 клетки (геймдизайнер 30.11, ночь): клеть 2,8×2,6, козлы под бревно 6 м, штабели 20 брёвен и тёса
 CHOSEN = 3            # выбран владельцем 30.11; по умолчанию для стройки (bld_game.py)
 
 
@@ -137,43 +144,115 @@ def v_masterskaya(rng, wood, props):
     return tot
 
 
+def stock_logs(gw, info, rng, c, n=20, L=6.0, radius=(0.13, 0.15), along=(1.0, 0.0), rs=0.08):
+    """Штабель брёвен двора — честная пирамида «в замок», как куча стройки (vpiles.pyramid_pos): толстые вниз, каждое
+    бревно выше лежит в ложбине двух нижних, нижние — на трёх подкладках поперёк. Кольца сетки — над подкладками.
+    Возвращает (рамка в плане (x0, x1, y0, y1), высота, куски для vpiles.pile_check)."""
+    wc.role(info, "stack")
+    ax = Vector((along[0], along[1], 0.0)).normalized()
+    cr = Vector((-ax.y, ax.x, 0.0))
+    c = Vector((c[0], c[1], 0.0))
+    radii = sorted((rng.uniform(*radius) for _ in range(n)), reverse=True)
+    pos, _ = vpiles.pyramid_pos(radii)
+    hw = max(abs(x) + r for x, _, r in pos[0]) + 0.10          # подкладки на 10 см шире нижнего ряда
+    ts = (-L / 2 + 0.45, 0.0, L / 2 - 0.45)
+    parts, pts = [], []
+    for t in ts:
+        p = c + ax * t + Vector((0.0, 0.0, rs))
+        v0 = len(gw.V)
+        wc.blog(gw, info, rng, p - cr * hw, p + cr * hw, rs, side=g.mixs(wc.GREY, wc.DARK, 0.3), segs=8, wobble=0.0)
+        parts.append(dict(kind="skid", slot=0, v0=v0, v1=len(gw.V)))
+    for x, z, r in (q for row in pos for q in row):
+        j0, j1 = rng.uniform(-0.02, 0.02), rng.uniform(-0.02, 0.02)
+        p0, p1 = c + cr * x + ax * (-L / 2 + j0), c + cr * x + ax * (L / 2 + j1)
+        v0 = len(gw.V)
+        wc.blog(gw, info, rng, (p0.x, p0.y, 2 * rs + z), (p1.x, p1.y, 2 * rs + z), r,
+                side=g.mixs(wc.BARK, wc.DARK, rng.uniform(0.0, 0.35)), segs=10, mids=[tt + L / 2 - j0 for tt in ts],
+                wobble=0.0, lump=0.015)
+        parts.append(dict(kind="log", slot=0, v0=v0, v1=len(gw.V)))
+    P = [v for v in gw.V[parts[0]["v0"]:]]
+    rect = (min(v.x for v in P), max(v.x for v in P), min(v.y for v in P), max(v.y for v in P))
+    return rect, max(v.z for v in P), parts
+
+
+def stock_tes(gw, info, rng, c, nb=4, layers=6, L=6.0, w=0.27, t=0.05, gap=0.02, along=(1.0, 0.0), rs=0.06):
+    """Штабель тёса двора: доски по L м слоями по nb на трёх брусках-прокладках, снизу три подкладки; зазор опоры —
+    как у кучи стройки (vpiles.SITE_GAP), щель между досками gap. Возвращает (рамка, высота, куски для pile_check)."""
+    wc.role(info, "stack")
+    ax = Vector((along[0], along[1], 0.0)).normalized()
+    cr = Vector((-ax.y, ax.x, 0.0))
+    up = Vector((0.0, 0.0, 1.0))
+    c = Vector((c[0], c[1], 0.0))
+    pitch = w + gap
+    half = (nb * pitch - gap) / 2
+    ts = (-L / 2 + 0.35, 0.0, L / 2 - 0.35)
+    parts = []
+    for tt in ts:
+        p = c + ax * tt + Vector((0.0, 0.0, rs))
+        v0 = len(gw.V)
+        wc.blog(gw, info, rng, p - cr * (half + 0.10), p + cr * (half + 0.10), rs, side=g.mixs(wc.GREY, wc.DARK, 0.3),
+                segs=8, wobble=0.0)
+        parts.append(dict(kind="skid", slot=0, v0=v0, v1=len(gw.V)))
+    z = 2 * rs + vpiles.SITE_GAP                                   # низ слоя
+    for k in range(layers):
+        if k:                                                       # бруски-прокладки на слой ниже
+            zt = z + t + vpiles.SITE_GAP
+            for tt in ts:
+                p = c + ax * tt
+                v0 = len(gw.V)
+                wc.bboard(gw, info, (p.x, p.y, zt + 0.02), cr, -ax, up, half + 0.01, 0.02, 0.02,
+                          g.mixs(wc.GREY, wc.DARK, 0.2), c=0.004)
+                parts.append(dict(kind="bat", slot=0, v0=v0, v1=len(gw.V)))
+            z = zt + 0.04 + vpiles.SITE_GAP
+        for i in range(nb):
+            q = c + cr * ((i - (nb - 1) / 2) * pitch) + ax * rng.uniform(-0.03, 0.03)
+            v0 = len(gw.V)
+            wc.bboard(gw, info, (q.x, q.y, z + t / 2), ax, cr, up, L / 2 * rng.uniform(0.99, 1.0), w / 2, t / 2,
+                      g.mixs(wc.FRESH, wc.LIGHT, rng.uniform(0.0, 0.45)), c=0.01)
+            parts.append(dict(kind="board", slot=0, v0=v0, v1=len(gw.V)))
+    P = [v for v in gw.V[parts[0]["v0"]:]]
+    rect = (min(v.x for v in P), max(v.x for v in P), min(v.y for v in P), max(v.y for v in P))
+    return rect, z + t, parts
+
+
 def v_tesanitsa(rng, wood, props):
-    # участок 9×6 (механика 12, «Размеры по физике», 30.11): спереди — двое козел под половиной бревна 6 м и по метру
-    # с концов; за проходом 0,8 м — штабель брёвен по 6 м, за ним штабель тёса; клеть для снасти сзади справа. На 9×6
-    # с проходами клеть 2,8×2,6 м не ложится рядом со штабелем 6 м — клеть 2,4×2,2 м (размер и так допущение).
-    ox, oy = 2.82, 1.47                                         # концы брёвен клети — в участке (строго)
-    info = vsrub.srub(rng, wood, 2.4, 2.2, height=1.9, courses=9, pitch=36.0, eave=0.45, gable_over=0.35,
+    # участок 9×9 (геймдизайнер 30.11, ночь): слева вдоль участка — козлы под бревно 6 м и по метру с концов; справа
+    # спереди назад — штабель 20 брёвен по 6 м, проход, штабель тёса по 6 м (24 доски), проход, клеть для снасти
+    # 2,8×2,6 м в правом заднем углу, дверью к проходу. Проходы между штабелями — вдоль брёвен и открыты к правому краю
+    # участка: пара с бревном заходит гуськом, не поворачивая его; к козлам — спереди, вдоль бревна.
+    ox, oy = 2.62, 2.75                                         # концы брёвен клети — в участке (строго)
+    info = vsrub.srub(rng, wood, 2.8, 2.6, height=1.9, courses=9, pitch=36.0, eave=0.45, gable_over=0.35,
                       roof_kind="dran", openings=[("y-", 0.0, 0.8, 1, 7)], origin=(ox, oy, 0.0))
     ex = wc.new_info()
     gw = wc.goods(props, wood)                                   # вещи двора: у готовой постройки
-    yk, x0, x1, R = -2.40, -3.4, 2.6, 0.17
-    za = wc.trestles(wood, ex, rng, [(x0 + 0.8, yk), (x1 - 0.8, yk)], R=R)   # козлы — стройка двора
-    wc.half_log(gw, ex, rng, (x0, yk), (x1, yk), R, za, up=True,   # половина бревна плоскостью раскола вверх — в теске;
-                mids=(0.8, x1 - x0 - 0.8))                        # кольца над козлами: лежит на них
+    xk, y0, y1, R = -3.9, -3.0, 3.0, 0.17
+    za = wc.trestles(wood, ex, rng, [(xk, y0 + 0.8), (xk, y1 - 0.8)], along=(0.0, 1.0), R=R)   # козлы — стройка двора
+    wc.half_log(gw, ex, rng, (xk, y0), (xk, y1), R, za, up=True,   # половина бревна плоскостью раскола вверх — в теске;
+                mids=(0.8, y1 - y0 - 0.8))                        # кольца над козлами: лежит на них
     up = Vector((0.0, 0.0, 1.0))
-    head = Vector((0.9, yk + 0.02, za + 0.06))                    # топор в плахе: лезвие в дереве, топорище вверх
-    d = Vector((0.25, -0.45, 0.86)).normalized()
+    head = Vector((xk + 0.02, -0.6, za + 0.06))                    # топор в плахе: лезвие в дереве, топорище вверх
+    d = Vector((0.45, 0.25, 0.86)).normalized()
     hd = Vector((d.x, d.y, 0.0)).normalized()
     wc.bboard(props, wc.new_info(), head, hd, up, hd.cross(up), 0.09, 0.055, 0.016, wc.IRON, c=0.004)
     wc.blog(gw, ex, rng, head + d * 0.03, head + d * 0.6, 0.02, side=g.mixs(wc.LIGHT, wc.END, 0.3), segs=6,
             taper=0.0, lump=0.0, wobble=0.0)
-    ys, L = -0.40, 5.9
-    wc.log_stack(gw, ex, rng, (-1.45, ys), L, along=(1.0, 0.0), rows=(4, 3, 2), r=0.15, jit=0.02)
-    top = wc.tes_stack(gw, ex, rng, (-2.4, 2.15), L=4.0, along=(1.0, 0.0), n=4, layers=4)
-    wc.koloda(gw, props, ex, rng, 0.35, 2.3)
-    wc.patch(props, rng, -0.4, yk + 0.1, 3.4, 0.5, wc.CHIP)          # щепа — в участке
-    wc.chips(gw, ex, rng, -0.4, yk + 0.1, 3.2, 0.45, n=22)
+    xs = 0.85                                                    # середина штабелей по x: слева проход к козлам
+    rl, hl, pl = stock_logs(gw, ex, rng, (xs, -3.3))
+    rt, ht, pt = stock_tes(gw, ex, rng, (xs, rl[3] + 0.85 + 0.68))
+    wc.koloda(gw, props, ex, rng, -1.7, 2.6)
+    wc.patch(props, rng, xk, 0.0, 0.55, 3.2, wc.CHIP)              # щепа ковром под тесаницей — в участке
+    wc.chips(gw, ex, rng, xk + 0.05, 0.0, 0.4, 3.0, n=22)
     tot = wc.merge(wc.new_info(), info, ex)
-    hs = (4 * 2 * 0.15 * 1.04 + 0.3) / 2
-    ht = (4 * (0.27 + 0.025) / 2 + 0.12)
     tot.update(ridge_m=info["ridge_m"], wall_top_m=info["wall_top_m"], geom=info["geom"], srubs=[info["geom"]],
-               yard=[dict(kind="козлы с бревном", rect=(x0 - 1.0, x1 + 1.0, yk - 0.42, yk + 0.42), along="x"),
-                     dict(kind="штабель брёвен", rect=(-1.45 - L / 2, -1.45 + L / 2, ys - hs, ys + hs), along="x"),
-                     dict(kind="штабель тёса", rect=(-4.4, -0.4, 2.15 - ht, 2.15 + ht), along="x")])
-    tot["facts"] = ("клеть для снасти 2,4×2,2 м, тонкий лес — 9 венцов на 1,9 м, конёк %.1f м, дрань; двое козел под "
-                    "половиной бревна 6 м в теске; штабель из 9 брёвен по 6 м, штабель тёса 4 м высотой %.1f м"
-                    % (info["ridge_m"], top))
-    tot["figure"] = (3.6, -1.3, -25.0)
+               yard=[dict(kind="козлы с бревном", rect=(xk - 0.42, xk + 0.42, y0 - 1.0, y1 + 1.0), along="y", ends=1.0),
+                     dict(kind="штабель брёвен", rect=rl, along="x"),
+                     dict(kind="штабель тёса", rect=rt, along="x")],
+               stacks=[dict(kind="штабель брёвен", parts=pl), dict(kind="штабель тёса", parts=pt)])
+    tot["facts"] = ("участок 9×9: клеть для снасти 2,8×2,6 м, тонкий лес — 9 венцов на 1,9 м, конёк %.1f м, дрань; "
+                    "козлы под половиной бревна 6 м в теске, по метру с концов; штабель 20 брёвен по 6 м высотой %.1f м, "
+                    "штабель тёса по 6 м — 24 доски, высотой %.1f м; проходы между ними по 0,8 м и шире"
+                    % (info["ridge_m"], hl, ht))
+    tot["figure"] = (-2.9, -3.9, -25.0)
     return tot
 
 
@@ -188,3 +267,17 @@ VARIANTS = [
          src="реконструкция: плотники работали на месте стройки, тёс кололи и тесали — из бревна две доски "
              "(разведка 7 — 01, НС, Спр §7); клеть для снасти 2,8×2,6 м и площадка — доп.", build=v_tesanitsa),
 ]
+
+
+def sheet(page, out):
+    """Лист владельцу «плотники 9×9»: выбранный вариант камерой игры с 28 и с 14 м, свет «день» — кадры страницы
+    выбора (buildings.py) рядом. Запуск после buildings.py --only carpentry:
+    blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/bld_carpentry.py"""
+    name = "carpentry_v%d" % CHOSEN
+    return g.compose_png([os.path.join(page, name + ".png"), os.path.join(page, name + "_close.png")], 2, out)
+
+
+if __name__ == "__main__":
+    HERE = os.path.dirname(os.path.abspath(__file__))
+    print("SHEET", sheet(os.path.join(HERE, "..", "previews", "buildings"),
+                         os.path.join(HERE, "..", "previews", "carpentry_9x9.png")))
