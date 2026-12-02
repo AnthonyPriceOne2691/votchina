@@ -149,8 +149,17 @@ func _run_light() -> void:
 	izba.set("door_light_off", false)
 	# 3. места-соседи (§16, правило 1): наборы людей пробы не занимают разом мест с пересекающимися объёмами поз
 	var inter = izba.interior
+	# подсадка: пряха и sleep_bench_1 объявлены несовместимыми, как это пишет убранство (places_exclusive), — набор с
+	# ними обязан найтись. Пару подставляем сами (02.12): у убранства по новым позам соседей может не быть вовсе
+	var saved: Dictionary = (inter.exclusive as Dictionary).duplicate(true)
+	var pa := "spin_bench_1"
+	var pb := "sleep_bench_1"
+	inter.exclusive[pa] = (inter.exclusive.get(pa, []) as Array) + [pb]
+	inter.exclusive[pb] = (inter.exclusive.get(pb, []) as Array) + [pa]
+	var probe_hit: Array = inter.clashes([pa, pb])
+	inter.exclusive = saved
 	var places := {"днём": inter.clashes(inter.DAY_PEOPLE), "ночью": inter.clashes(inter.NIGHT_PEOPLE),
-		"подсадка: пряха и sleep_bench_1": inter.clashes(["spin_bench_1", "sleep_bench_1"]),
+		"подсадка: пряха и sleep_bench_1": probe_hit,
 		"пар_в_убранстве": inter.exclusive.size() / 2}
 	var good: bool = (far["с тенью"]["в норме"] and door["щели и свет из-под двери"]["в норме"]
 		and (places["днём"] as Array).is_empty() and (places["ночью"] as Array).is_empty())

@@ -36,12 +36,14 @@ from mathutils import Matrix, Vector  # noqa: E402
 from mathutils.bvhtree import BVHTree  # noqa: E402
 
 import anchors as AN  # noqa: E402
+import meshkit as MK  # noqa: E402
 import body as B  # noqa: E402
 import gait as G  # noqa: E402
 import glbread as R  # noqa: E402
 import lift as L  # noqa: E402
 import poses as PO  # noqa: E402
 import poses_build as PB  # noqa: E402
+import men_check as MC  # noqa: E402
 import skel as S  # noqa: E402
 import vgeo as g  # noqa: E402
 
@@ -58,6 +60,7 @@ FLIP_DEG_S = 1000.0     # ни одна кость не вертится быс�
 BAL_MM = 0.0            # центр масс над опорой с запасом не меньше этого
 WALK_COM_MM = 30.0      # с ношей центр масс над опорой — как без ноши, ± 3 см
 LOOP_SEAM = 1e-5        # петля: последний ключ равен первому (иначе на стыке рывок)
+HGT = 1.70              # рост собранного человека (main ставит из people.json); проверки по GLB меряют в нём
 
 LOOPS = ("field", "road", "log", "sack", "stand")
 LIFTS = {"pickup": "pickup", "putdown": "putdown"}
@@ -75,6 +78,10 @@ def args():
     ap.add_argument("--clips", default="field,road,log,sack,stand,pickup,putdown,sit,eat,spin,sleep,logpair,meet")
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--frames-side", type=int, default=8)
+    ap.add_argument("--man", default="m1",
+                    help="человек из art/people/people.json: zhdan, tretyak, zavid -> chr_man_<id>.glb; m1 — прежний носильщик")
+    ap.add_argument("--season", default="summer", choices=("summer", "autumn", "winter"),
+                    help="лето — рубаха; осень — свита поверх; зима — кожух и шапка -> chr_man_<id>_<сезон>.glb")
     ap.add_argument("--probe", action="store_true",
                     help="подсадка: стопа едет, бедро толще, мешок в спине, ноша мимо земли, переворот кости")
     return ap.parse_args(g.script_args())
@@ -126,7 +133,9 @@ def bake(arm_ob, name, poses, key_db=None, key_val=0.0):
         if key_db.animation_data is None:
             key_db.animation_data_create()
         key_db.animation_data.action = act
-        curve('key_blocks["%s"].value' % PB.KEY_NAME, 0, PB.KEY_NAME, [float(key_val)] * n, owner=key_db)
+        vals = key_val if isinstance(key_val, dict) else {PB.KEY_NAME: key_val}
+        for kn in (PB.KEY_NAME, "skirt_lie"):
+            curve('key_blocks["%s"].value' % kn, 0, kn, [float(vals.get(kn, 0.0))] * n, owner=key_db)
     return act
 
 
@@ -269,12 +278,12 @@ def check_glb(path, clips, props):
     pants = np.where(is_c("pants"))[0]
     # бёдра под подолом (подол — 0,56 м); кольцо у самого паха не берём: в приседе оно между ног под рубахой, сверху не видно
     hp = md["P"][pants]
-    covered = pants[(hp[:, 1] > 0.60 * S.REF_H / 1.70) & ~((hp[:, 1] > 0.795 * S.REF_H / 1.70) & (np.abs(hp[:, 0]) < 0.15))]
+    covered = pants[(hp[:, 1] > 0.60 * HGT / 1.70) & ~((hp[:, 1] > 0.795 * HGT / 1.70) & (np.abs(hp[:, 0]) < 0.15))]
     shirt = is_c("shirt") | is_c("trim")
     rad = md["P"].copy()
     rad[:, 1] = 0.0
     rad /= np.maximum(1e-9, np.linalg.norm(rad, axis=1))[:, None]
-    outer = shirt & (md["P"][:, 1] < 0.93 * S.REF_H / 1.70) & ((md["N"] * rad).sum(1) > 0.25)
+    outer = shirt & (md["P"][:, 1] < 0.93 * HGT / 1.70) & ((md["N"] * rad).sum(1) > 0.25)
     skirt_tri = md["tri"][outer[md["tri"]].all(1)]
     hips_i = names.index("Hips")
     dom = np.array([jn[J0[i, int(np.argmax(Wt0[i]))]] for i in range(len(J0))])
@@ -315,7 +324,7 @@ def check_glb(path, clips, props):
                 if C["holding"][fi]:
                     Mp = W[names.index("Prop")]
                     for hand in prop.grips:
-                        wm = grip_wrist(prop, hand)
+                        wm = grip_wrist(prop, hand, HGT / S.REF_H)
                         want = Mp[:3, :3] @ wm + Mp[:3, 3]
                         hand_err = max(hand_err, float(np.linalg.norm(W[names.index(hand)][:3, 3] - want)))
         track = np.stack(track)                      # (кадры, вершины, 3)
@@ -341,6 +350,8 @@ def check_glb(path, clips, props):
             loop_err = 0.0
             for ch in an.values():
                 for tm, vals, _ in ch.values():
+                    if len(vals) != len(tm):
+                        vals = vals.reshape(len(tm), -1)
                     d = vals[-1] - vals[0]
                     if len(d) == 4 and np.dot(vals[-1], vals[0]) < 0:
                         d = vals[-1] + vals[0]
@@ -525,30 +536,32 @@ def main():
     sc.render.fps = 30
     sc.render.fps_base = 1.0
     t0 = time.perf_counter()
-    arm_ob, rig_err = S.build_armature("chr_rig")
-    parts = B.build(thigh=1.75 if A.probe else 1.0)      # подсадка: толстое бедро обязано проткнуть подол
+    H = B.MEN[A.man]["height"]                       # рост человека (people.json height_m); m1 — 1,70
+    globals()["HGT"] = H
+    arm_ob, rig_err = S.build_armature("chr_rig", H)
+    parts = B.build(H, thigh=1.75 if A.probe else 1.0, man=A.man, probe=A.probe, season=A.season)  # подсадка: бедро толще
     mat = g.make_material("mat_chr_vcol", rough=0.85)
     part_obs = {name: B.make_object(mb, arm_ob, mat) for name, mb in parts.items()}
     objs = list(part_obs.values())
-    props = B.props()
+    props = B.props(season=A.season, height=H)
     sack = props["sack"]
-    sack.carry = ("UpperChest", L.carry_relation(sack, parts["chr_body"]))
+    sack.carry = ("UpperChest", L.carry_relation(sack, parts["chr_body"], H))
     prop_obs = {}
     for key, pr in props.items():
         prop_obs[key] = B.make_object(pr.mb, arm_ob, mat)
         objs.append(prop_obs[key])
     # ручная ноша поз дома — на кости RightHand (anchors.HAND_PROPS); подсадка: веретено мимо кисти на 6 см
-    spoon_mb = PO.spoon_mesh()
-    spindle_mb, grip_rest = PO.spindle_mesh(offset=0.06 if A.probe else 0.0)
+    spoon_mb = PO.spoon_mesh(H)
+    spindle_mb, grip_rest = PO.spindle_mesh(H, offset=0.06 if A.probe else 0.0)
     hand_obs = {"spoon": B.make_object(spoon_mb, arm_ob, mat), "spindle": B.make_object(spindle_mb, arm_ob, mat)}
     objs += list(hand_obs.values())
     # TEXCOORD_0: по ней Godot строит касательные ключа формы. Сетка со своей развёрткой по договору ткани (cloth.py)
     # её сохраняет: add_cyl_uv переписала бы слой UVMap
     uv_split = {o.name: PO.add_cyl_uv(o) for o in objs if not o.data.uv_layers}
     # ключ формы подола сидя: весами между тазом и бедром задняя пола уходит в лавку на 93 мм (poses.skirt_key)
-    seat = PO.Seat()
-    sk = PO.Skinner(parts["chr_body"])
-    cloth = sk.mask("shirt", "trim") & (sk.V[:, 1] < 0.95)
+    seat = PO.Seat(H)
+    sk = PO.Skinner(parts["chr_body"], H)
+    cloth = sk.mask(*B.SKIRT_KEYS) & (sk.V[:, 1] < 0.95 * H / S.REF_H)     # подол рубахи, свиты, кожуха
     bench = [b for b in PO.furniture("sit") if b[0] == "bench"][0]
     delta, moved, worst = PO.skirt_key(sk, seat.reference(), bench[1:], cloth, seat=seat)
     body_ob = part_obs["chr_body"]
@@ -556,6 +569,15 @@ def main():
     kb = body_ob.shape_key_add(name=PB.KEY_NAME, from_mix=False)
     kb.data.foreach_set("co", [x for i, p in enumerate(sk.V) for x in S.to_b(Vector(p + delta[i]))])
     kb.value = 0.0
+    # подол лёжа (ключ skirt_lie) и покрывало спящему — субагент женщин (poses.Sleep.lie_key, poses.blanket_mesh)
+    sleep_obj = PO.Sleep(PO.sleep_params(H), parts)
+    d_lie, moved_lie, worst_lie = sleep_obj.lie_key(keys=B.SKIRT_KEYS, probe=A.probe)
+    kl = body_ob.shape_key_add(name="skirt_lie", from_mix=False)
+    kl.data.foreach_set("co", [x for i, p in enumerate(sk.V) for x in S.to_b(Vector(p + d_lie[i]))])
+    kl.value = 0.0
+    bl_mb, bl_info = PO.blanket_mesh(sleep_obj, probe=A.probe)
+    blanket_ob = MK.make_object_t(bl_mb, arm_ob, mat)
+    objs.append(blanket_ob)
     key_db = body_ob.data.shape_keys
     t1 = time.perf_counter()
     clips, acts, info_out = {}, {}, {}
@@ -566,8 +588,10 @@ def main():
             continue
         if key in HOME:                                       # позы дома (лупа): Root — в точке места, Prop у Root
             pf, cls_ = PO.CLASSES[key]
-            P = pf()
-            obj = cls_(P, parts) if key == "sleep" else cls_(P, seat)
+            P = pf(H)
+            obj = sleep_obj if key == "sleep" else cls_(P, seat)
+            if key == "sleep":
+                P = sleep_obj.P
             N = int(round(P["T"] * PO.FPS))
             poses = [obj.pose(f / N) for f in range(N)]
             poses.append(poses[0])                            # последний кадр — ровно первый: петля без шва
@@ -575,7 +599,7 @@ def main():
                 PB.probe(key, poses, N, obj, P)
             P["frames"], P["fps"] = N, PO.FPS
             name, wkey = P["name"], (0.0 if key == "sleep" else 1.0)
-            acts[name] = bake(arm_ob, name + "-loop", poses, key_db, wkey)
+            acts[name] = bake(arm_ob, name + "-loop", poses, key_db, {PB.KEY_NAME: wkey, "skirt_lie": 1.0 - wkey})
             hp = AN.HAND_PROPS.get(key)
             info_out[name] = dict(
                 events=[], load=None, loop=True, pose=key,
@@ -588,7 +612,7 @@ def main():
             clips[name] = dict(P=P, anim=name + "-loop", loop=True, load=None, home=key)
             continue
         if key in LIFTS:
-            lf = L.Lift(LIFTS[key], sack, parts["chr_body"])
+            lf = L.Lift(LIFTS[key], sack, parts["chr_body"], H)
             lf.setup(sack.carry[1])
             poses, infos = lf.poses()
             if A.probe:
@@ -616,7 +640,7 @@ def main():
             clips[name] = dict(P=P, anim=name, loop=False, load="sack", holding=[lf.holding(f / L.FPS) for f in range(lf.N + 1)],
                                event=ev[0], balance=bal, balance_ok=bal_ok)
             continue
-        P = G.stand_params() if key == "stand" else G.walk_params(key)
+        P = G.stand_params(H) if key == "stand" else G.walk_params(key, H)
         if P.get("load"):
             P["prop"] = props[P["load"]]
         W, poses, infos = loop_poses(P)
@@ -648,8 +672,10 @@ def main():
                    com_ahead_of_support_sack_mm=round(1000 * walk_ref["sack"], 1), diff_mm=round(d, 1))
         clips["anm_walk_sack"].update(balance=bal, balance_ok=abs(d) <= WALK_COM_MM)
     # бревно вдвоём и встречные: свои позы и проверки, бейк — на тот же скелет и с весом ключа подола 0
+    # страж кисти (guard.py) смотрит на тело без подсадки: толстая кисть подсадки обязана войти в тело, а не увести руку
+    guard_body = B.build(H, man=A.man, season=A.season)["chr_body"] if A.probe else parts["chr_body"]
     ctx = dict(arm_ob=arm_ob, key_db=key_db, parts=parts, part_obs=part_obs, props=props, prop_obs=prop_obs,
-               hand_obs=hand_obs, mat=mat, probe=A.probe, bake=bake, fps=30)
+               hand_obs=hand_obs, mat=mat, probe=A.probe, bake=bake, fps=30, guard_body=guard_body)
     extra = {}
     for key, modname, section in EXTRA:
         if key in keys:
@@ -674,7 +700,12 @@ def main():
     for pb in arm_ob.pose.bones:
         pb.rotation_quaternion = (1, 0, 0, 0)
         pb.location = (0, 0, 0)
-    glb = os.path.join(A.out, "chr_man.glb")
+    base = "chr_man" if A.man == "m1" else "chr_man_" + A.man     # у каждого человека свой файл: свой рост, свои клипы
+    if A.season != "summer":
+        base += "_" + A.season
+    glb = os.path.join(A.out, base + ".glb")
+    print("BLANKET", json.dumps(dict(bl_info, lie_moved=int(moved_lie), lie_worst_mm=round(1000 * worst_lie, 1)),
+                                ensure_ascii=False))
     bpy.context.view_layer.update()          # слой узнаёт о новых сетках только после обновления (Blender 5.2)
     keep = {o.name for o in objs} | {arm_ob.name}
     for o in list(bpy.context.view_layer.objects):
@@ -696,6 +727,8 @@ def main():
             kw[kk] = vv
     bpy.ops.export_scene.gltf(**kw)
     t3 = time.perf_counter()
+    if A.man != "m1":                                 # проверки по цвету GLB — палитрой этого человека
+        B.COL.update(B.palette(A.man))
     chk = check_glb(glb, {n: C for n, C in clips.items() if "home" not in C}, props)
     home = {C["home"]: dict(P=C["P"], anim=C["anim"], pose=C["home"]) for C in clips.values() if "home" in C}
     if home:                                          # позы дома — по коже с ключом формы (poses_build.Skin)
@@ -706,13 +739,25 @@ def main():
         chk["morph"] = dict(targets=hk["morph_targets"], names=hk["morph_names"])
     for mod, got, _ in extra.values():
         chk["clips"].update(mod.man_check(glb, got))
+    # слои одежды, борода и волосы в туловище, кисти в своём теле, одна ткань на грань (art/anim/men_check.py)
+    t35 = time.perf_counter()
+    mc, mc_meta = MC.check(glb, parts)
+    for n_, r_ in chk["clips"].items():
+        m_ = mc.get(n_)
+        if m_ is None:
+            continue
+        r_.update({kk: vv for kk, vv in m_.items() if kk != "checks"})
+        r_["checks"].update(m_["checks"])
+        r_["verdict"] = "в норме" if all(r_["checks"].values()) else "мимо"
+    chk["men_check"] = dict(mc_meta, seconds=round(time.perf_counter() - t35, 1),
+                            missing=[n_ for n_ in chk["clips"] if n_ not in mc])
     t4 = time.perf_counter()
     with open(glb, "rb") as fh:
         sha = hashlib.sha256(fh.read()).hexdigest()
     info = g.glb_info(glb)
     tri = {k: mb.tris() for k, mb in parts.items()}
     stats = dict(
-        figure=dict(height_m=S.REF_H, bones=len(S.NAMES), bone_names=S.NAMES, extra_bones=list(S.EXTRA), triangles=tri,
+        figure=dict(height_m=H, season=A.season, bones=len(S.NAMES), bone_names=S.NAMES, extra_bones=list(S.EXTRA), triangles=tri,
                     triangles_total=sum(tri.values()), vertices_total=sum(len(mb.V) for mb in parts.values()),
                     bbox_m=dict(y_max=round(max(p.y for mb in parts.values() for p in mb.V), 3),
                                 x_halfspan_tpose=round(max(abs(p.x) for mb in parts.values() for p in mb.V), 3)),
@@ -762,6 +807,7 @@ def main():
                 ob.hide_render = key != C["load"]
             for key, ob in hand_obs.items():
                 ob.hide_render = C.get("home") != HAND_OF[key]
+            blanket_ob.hide_render = C.get("home") != "sleep"
             if "home" in C:                               # позы дома: мебель коробками, ленты как в poses_build
                 pose = C["home"]
                 lift_y = PO.SEAT_Y if pose == "sleep" else 0.0
@@ -791,9 +837,9 @@ def main():
         stats["seconds"]["render"] = round(time.perf_counter() - t5, 2)
     stats["seconds"]["total_in_blender"] = round(time.perf_counter() - T0, 2)
     secs = stats.pop("seconds")          # время сборки — в отдельный отчёт: файл данных от пересборки к пересборке тот же
-    with open(os.path.join(A.out, "chr_man.json"), "w") as fh:
+    with open(os.path.join(A.out, base + ".json"), "w") as fh:
         json.dump(stats, fh, indent=1, ensure_ascii=False)
-    with open(os.path.join(A.out, "chr_man_build.json"), "w") as fh:
+    with open(os.path.join(A.out, base + "_build.json"), "w") as fh:
         json.dump(dict(seconds=secs, glb_sha256=sha), fh, indent=1, ensure_ascii=False)
     stats["seconds"] = secs
     short = {n: dict(verdict=c["verdict"], bad=[k for k, ok in c["checks"].items() if not ok]) for n, c in chk["clips"].items()}

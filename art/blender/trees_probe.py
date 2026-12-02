@@ -55,7 +55,8 @@ TAU = g.TAU
 SUN = Vector((-0.45, -0.5, 0.75)).normalized()      # на солнце (как в g.render_png)
 RES = tuple(int(x) for x in A.res.split("x"))
 
-from vtrees import KIND  # noqa: E402  болванки деревьев — общий модуль
+from vtrees import KIND  # noqa: E402  болванки деревьев — общий модуль; сборка без листовых карточек (cards=False):
+#                         у пробы материал без листа, карточки были бы сплошными шестиугольниками
 
 
 # ---------------------------------------------------------------- деревня
@@ -120,7 +121,7 @@ def build_trees(lst, seed, tag, mat):
     by_kind = {}
     for i, (kind, x, y, H) in enumerate(lst):
         mb = g.MB()
-        KIND[kind](mb, x, y, H, random.Random(seed * 1000 + i))
+        KIND[kind](mb, x, y, H, random.Random(seed * 1000 + i), cards=False)   # без карточек: материал без листа
         tris += mb.tris()
         by_kind.setdefault(kind, []).append(mb.tris())
         ob = g.make_object("tree_%s_%03d" % (tag, i), mb, mat)

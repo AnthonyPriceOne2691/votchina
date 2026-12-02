@@ -36,7 +36,8 @@ void vertex() {
 }
 
 void fragment() {
-	if (lupa_cut(lupa_p, FRAGCOORD.xy, lupa_open, lupa_plane, lupa_heights, PROJECTION_MATRIX[3][3] > 0.99)) {
+	if (!lupa_lamp_shadow(CAMERA_POSITION_WORLD, PROJECTION_MATRIX)   // в тени огня не режем (lupa_cut.gdshaderinc)
+			&& lupa_cut(lupa_p, FRAGCOORD.xy, lupa_open, lupa_plane, lupa_heights, PROJECTION_MATRIX[3][3] > 0.99)) {
 		discard;
 	}
 	vec3 c = albedo_color.rgb * texture(albedo_tex, UV).rgb;

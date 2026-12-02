@@ -18,7 +18,7 @@
   "pine_old": {"name": "сосна взрослая", "measure": "height", "range": [25.0, 35.0], "st": "прикидка", "src": "разведка 4 — 01: сосна 25–40 м", "model": "art/blender/trees_probe.py:pine"},
   "birch_old": {"name": "берёза взрослая", "measure": "height", "range": [22.0, 30.0], "st": "прикидка", "src": "разведка 4 — 01: берёза 25–30 м; у опушки ниже", "model": "art/blender/trees_probe.py:birch"},
   "birch_young": {"name": "берёза молодая", "measure": "height", "range": [5.0, 8.0], "st": "прикидка", "src": "разведка 4 — 01: берёза первой занимает вырубки — молодой березняк у города исторически верен", "model": null},
-  "oak_old": {"name": "дуб взрослый", "measure": "height", "range": [18.0, 25.0], "st": "прикидка", "src": "ботаника, по памяти", "model": null},
+  "oak_old": {"name": "дуб взрослый", "measure": "height", "range": [18.0, 25.0], "st": "прикидка", "src": "ботаника, по памяти", "model": "game/art/models/tree_oak_1.glb"},
   "rowan": {"name": "рябина у двора", "measure": "height", "range": [4.0, 7.0], "st": "прикидка", "src": "разведка 09: у домов рябина, ель, дуб, кусты роз (НС); высота — своя", "model": null},
   "apple": {"name": "яблоня в саду", "measure": "height", "range": [4.0, 6.0], "st": "прикидка", "src": "разведка 09: сад конца XII в. — четыре яблони и груша (НС); высота — своя", "model": null},
   "bush": {"name": "куст у избы", "measure": "height", "range": [1.2, 2.6], "st": "прикидка", "src": "своё (проба «деревья против камеры»)", "model": "art/blender/trees_probe.py:bush"},

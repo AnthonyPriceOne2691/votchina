@@ -644,12 +644,23 @@ def build_izba(A, seed, mat, name):
     plant_over = pile_over(vbase.footprint(fparts + [pile_part("куча-подсадка", far, pb_l)])["parts"])
     if over > 1e-6 or plant_over <= 0:
         raise SystemExit("мимо: %s — куча за своей полосой на %.3f м, подсадка %.3f" % (name, over, plant_over))
+    # готовая изба за участком (механика §12 «Проходы», геймдизайнер 02.12): сбоку и сзади не дальше 0,7 м, спереди —
+    # 2,2 м, по box_built_m; подсадки — изба сдвинута назад, вперёд и вбок на 0,1 м за предел
+    lot_ = (2 * half, 2 * half)
+    lot_over_m, lbad = vpiles.lot_over(foot["box_built_m"], lot_)
+    lot_plants = vpiles.lot_over_plants(foot["box_built_m"], lot_)
+    if lbad or not all(lot_plants.values()):
+        raise SystemExit("мимо: %s — %s; подсадки %s" % (name, "; ".join(lbad) or "выступ в пределе", lot_plants))
+    foot["lot_over_m"] = lot_over_m
+    foot["rule"] += (" lot_over_m — выступ готовой постройки за участок по сторонам (box_built_m минус половина "
+                     "участка): сбоку и сзади не больше 0,7 м, спереди — 2,2 м (механика §12, проход между соседями 1,6 м).")
     av = [v for k in keys if k != "mark" for v in S[k].mb.V]     # вся постройка на любой высоте: кровля, концы брёвен
     foot["box_any_height_m"] = {"-x": round(-min(v.x for v in av), 3), "+x": round(max(v.x for v in av), 3),
                                 "-z": round(max(v.y for v in av), 3), "+z": round(-min(v.y for v in av), 3)}
     foot["rule"] += (" box_any_height_m — вынос всей постройки на любой высоте (свесы кровли, концы верхних брёвен): "
                      "для зазора между соседними постройками.")
-    stats["footprint"] = dict(box_m=foot["box_m"], box_built_m=foot["box_built_m"], pile_strip_over_m=round(over, 3),
+    stats["footprint"] = dict(box_m=foot["box_m"], box_built_m=foot["box_built_m"], lot_over_m=lot_over_m,
+                              lot_over_plants=lot_plants, pile_strip_over_m=round(over, 3),
                               plant_strip_over_m=round(plant_over, 3),
                               box_any_height_m=foot["box_any_height_m"], pile_gap_m=round(gap, 3),
                               plant_gap_m=round(gap_plant, 3))

@@ -156,4 +156,69 @@ public static partial class GateTests
             finally { held.Kill(entireProcessTree: true); }
         });
     }
+
+    [Test("проверка 30.11 (G5): сирота-сборка окна в папке гейта — гейт ждёт её конца и только потом гонит стенд")]
+    public static void Gate_waits_for_an_orphan_window_build() => InSample(dir =>
+    {
+        Git(dir, "config", "core.hooksPath", Hooks);
+        Git(dir, "add", "need.txt");
+        Commit(dir, true, "", "первый коммит — папка гейта готова", "commit", "-q", "-m", "1");
+        string gate = GateDir(dir), ran = Path.Combine(Path.GetDirectoryName(gate)!, "stand-ran");
+        File.Delete(ran);
+        // прошлая сборка окна в папке гейта ещё идёт: её замок Godot с живым pid
+        string runLock = Path.Combine(gate, "game", ".godot", "run.lock");
+        Directory.CreateDirectory(runLock);
+        using var orphan = Process.Start(Psi(dir, null, "/bin/sleep", "60"))!;
+        File.WriteAllText(Path.Combine(runLock, "pid"), orphan.Id.ToString(CultureInfo.InvariantCulture) + "\n");
+        Background? commit = null;
+        try
+        {
+            Write(dir, "g.txt", "g\n");
+            Git(dir, "add", "g.txt");
+            commit = Start(dir, "commit", "-q", "-m", "2");
+            Assert.True(commit.WaitFor($"ещё идёт прошлый прогон (pid {orphan.Id})", 15_000), "гейт ждёт сироту сборки окна: " + commit.Err);
+            Thread.Sleep(500);
+            Assert.False(commit.P.HasExited, "пока сирота жива, гейт стоит: " + commit.Err);
+            Assert.False(File.Exists(ran), "стенд в папке гейта ещё не запускался");
+            orphan.Kill();
+            Assert.True(commit.P.WaitForExit(60_000), "сирота кончилась — гейт пошёл дальше: " + commit.Err);
+            Assert.Equal(0, commit.P.ExitCode, "и коммит прошёл: " + commit.Err);
+            Assert.True(File.Exists(ran), "стенд в папке гейта прошёл после сироты");
+        }
+        finally
+        {
+            if (!orphan.HasExited) orphan.Kill();
+            commit?.P.Kill(entireProcessTree: true);
+        }
+    });
+
+    [Test("проверка 30.11: проба замка стенда в папке гейта ответила не 0 и не 75 — гейт стоит с причиной, а не ждёт вечно")]
+    public static void Gate_stops_when_the_stand_lock_cannot_be_probed() => InSample(dir =>
+    {
+        Git(dir, "config", "core.hooksPath", Hooks);
+        Git(dir, "add", "need.txt");
+        Commit(dir, true, "", "первый коммит — папка гейта готова", "commit", "-q", "-m", "1");
+        string gate = GateDir(dir), ran = Path.Combine(Path.GetDirectoryName(gate)!, "stand-ran");
+        File.Delete(ran);
+        string standLock = Path.Combine(gate, ".stand.flock");
+        File.WriteAllText(standLock, "");
+        if (OperatingSystem.IsWindows()) return; // проект только под macOS; проверка — для анализатора
+        File.SetUnixFileMode(standLock, UnixFileMode.None); // файл не открыть: lockf отвечает 73, а не «занят»
+        try
+        {
+            Write(dir, "g.txt", "g\n");
+            Git(dir, "add", "g.txt");
+            var sw = Stopwatch.StartNew();
+            var (code, output) = Run(dir, null, "git", "commit", "-q", "-m", "2");
+            Assert.True(code > 0, $"гейт стоит (код {code}), а не ждёт вечно: {output}");
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(30), "и стоит сразу: " + sw.Elapsed);
+            Assert.Contains("замок стенда в папке гейта не проверить (lockf ответил 73)", output, "сказано, что не так");
+            Assert.False(File.Exists(ran), "стенд в папке гейта не запускался");
+            Assert.Equal("1", Git(dir, "log", "-1", "--format=%s").Trim(), "в истории — только первый коммит");
+        }
+        finally
+        {
+            File.SetUnixFileMode(standLock, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    });
 }

@@ -9,10 +9,15 @@
 мест: bld_pile_logs_<мест>.glb, bld_pile_planks_<мест>.glb (site_logs, site_planks; собирает piles.py).
 - Брёвна: место — LOG_SLOT брёвен; пирамида «в замок» на трёх подкладках: нижний ряд — по самым толстым, каждое
   бревно выше лежит в ложбине двух нижних. Ряд начинают, когда нижний полон, — куча устойчива при любом k.
-- Тёс: место — PLANK_SLOT досок, слой — PLANK_LAYER досок на трёх брусках-прокладках, снизу три подкладки.
-- pile_check — физика кучи по самим сеткам: всё лежит (на подкладках, на двух брёвнах ниже, на брусках), ничто не
-  входит в другое, подкладки на земле; опора каждого куска — из мест не позже его (значит, при любом k).
-Старые pile_logs и pile_planks — для запаса амбара (barn.py) и потока случайностей бревна-ноши (piles.py).
+- Тёс: место — PLANK_SLOT досок (ноша тёса — доска), слой — PLANK_LAYER досок на трёх брусках-прокладках, снизу три
+  подкладки. Штабель запаса амбара — та же site_planks: слой из 6 досок, бруски через 5 слоёв, лежит на лагах навеса.
+- Ноша — как в balance/goods.json (log, plank): длина бревна и доски — goods.length, на месте — goods.carry нош
+  (LOG_SLOT, PLANK_SLOT); сечение доски PLANK_W × PLANK_T — не шире бревна (2 · LOG_R).
+- pile_check — физика кучи по самим сеткам: всё лежит (на подкладках, на двух брёвнах ниже, на брусках, доска на
+  доске), ничто не входит в другое, подкладки на земле; опора каждого куска — из мест не позже его (при любом k).
+- load_check — ноша по самим сеткам: длина бревна и доски — goods.length, доска не шире бревна, на месте goods.carry
+  нош; подсадки (load_plants) — доска и бревно 4 м, доска 0,30 м, три доски и два бревна на место.
+Старые pile_logs и pile_planks — для запаса брёвен амбара (barn.py) и потока случайностей бревна-ноши (piles.py).
 Бревно сруба — в настоящую длину 6 м и толщиной 20–25 см (механика 13.6: несут двое в ногу); такое же бревно —
 ноша (log_carry). Коротких брёвен «для носки» нет.
 Оси Blender: z вверх; куча лежит вдоль Y, поперёк — X, низ на z = 0, середина в 0. Бревно-ноша — вдоль Y, ось в 0.
@@ -27,24 +32,37 @@ import numpy as np
 
 import vgeo as g
 
-LOG_L = 6.0                         # длина бревна сруба, м
+BALANCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "balance", "buildings.json")
+GOODS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "balance", "goods.json")
+
+
+def goods(gid):
+    """Товар из balance/goods.json: у бревна (log) и доски тёса (plank) — length, м, и carry — штук в одной ноше."""
+    with open(GOODS, encoding="utf-8") as fh:
+        for x in json.load(fh)["goods"]:
+            if x["id"] == gid:
+                return x
+    raise KeyError("нет товара %s в balance/goods.json" % gid)
+
+
+LOG_L = float(goods("log")["length"])     # длина бревна сруба и ноши, м — из данных (6 м)
 LOG_R = (0.10, 0.125)               # радиус: толщина 20–25 см
 PROFILE = ((0.0, 0.84), (0.07, 1.0))   # скруглённый торец, как у брёвен избы
-PLANK_L, PLANK_W, PLANK_T = 4.0, 0.28, 0.05   # тёс: длина ската кровли, ширина и толщина
-LOGS_PER_ROW, PLANKS_PER_LAYER = 4, 3
-LOGS_WIDTH = LOGS_PER_ROW * 2 * 0.1125 + (LOGS_PER_ROW - 1) * 0.006   # ширина штабеля по середине толщин, м
-PLANKS_WIDTH = PLANKS_PER_LAYER * (PLANK_W + 0.02)                      # ширина стопки тёса, м
+PLANK_L = float(goods("plank")["length"])   # длина доски тёса в ноше, кучах и штабелях, м — из данных (6 м)
+PLANK_W, PLANK_T = 0.22, 0.05       # сечение доски: не шире бревна (из бревна две доски — половина бревна)
+LOGS_PER_ROW = 4
 
 # ---- кучи стройки: одно место — одна ноша (геймдизайнер 30.11, «куча стройки честная»)
-LOG_SLOT = 1          # брёвен на место: бревно 6 м несут двое, по бревну за ходку (механика 13.6)
-PLANK_SLOT = 3        # досок тёса на место — ждём слова геймдизайнера (ношу тёса несёт один); смена — эта строка
+LOG_SLOT = int(goods("log")["carry"])       # брёвен на место — ноша: бревно 6 м несут двое (механика 13.6)
+PLANK_SLOT = int(goods("plank")["carry"])   # досок тёса на место — ноша: одна доска (goods.json, unit «доска»)
 PLANK_LAYER = 3       # досок в слое кучи тёса — ширина кучи
 SITE_LOG_R = (0.10, 0.115)   # толщина брёвен кучи 20–23 см, как у сруба
-SITE_GAP = 0.006      # зазор опоры при сборке: бревно над подкладкой и в ложбине, доска над бруском (шум сетки ±3 мм)
+SITE_GAP = 0.006      # зазор опоры при сборке: бревно над подкладкой и в ложбине, доска над подкладкой (шум сетки ±3 мм)
+BOARD_GAP = 0.002     # доска на доске и на бруске: грани плоские, шума нет
+LEN_TOL = 0.15        # load_check: длина бревна и доски — goods.length ± LEN_TOL, м
 TOUCH, PEN = 0.015, 0.005    # pile_check: «лежит» — зазор до опоры не больше TOUCH; «входит» — глубже PEN
 SITE_IDS = ("house", "barn", "woodcutters", "carpentry", "gumno", "mill", "bakery", "fishery", "hunters", "foragers",
             "garden", "healer")   # постройки с моделью стройки: изба, амбар, первая волна (bld_game.IDS)
-BALANCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "balance", "buildings.json")
 
 
 def _plural(n, one, few, many):
@@ -68,12 +86,10 @@ def site_glb(kind, slots):
 
 
 def per_slot_text(kind):
+    """Что лежит на одном месте кучи: ноша из balance/goods.json."""
     if kind == "logs":
-        return "%d %s по 6 м" % (LOG_SLOT, _plural(LOG_SLOT, "бревно", "бревна", "брёвен"))
-    word = _plural(PLANK_SLOT, "доска", "доски", "досок")
-    if PLANK_SLOT == PLANK_LAYER:
-        return "слой из %d %s тёса по %g м" % (PLANK_SLOT, _plural(PLANK_SLOT, "доски", "досок", "досок"), PLANK_L)
-    return "%d %s тёса по %g м" % (PLANK_SLOT, word, PLANK_L)
+        return "%d %s по %g м" % (LOG_SLOT, _plural(LOG_SLOT, "бревно", "бревна", "брёвен"), LOG_L)
+    return "%d %s тёса по %g м" % (PLANK_SLOT, _plural(PLANK_SLOT, "доска", "доски", "досок"), PLANK_L)
 
 
 def site_doc(kind, slots, pos, yaw):
@@ -107,13 +123,14 @@ def _board(mb, cx, cy, cz, hx, hy, hz, col):
 
 
 def pile_logs(rng, seed, slots=8, per_slot=2, per_row=LOGS_PER_ROW, length=LOG_L, nest=False, skid_over=0.06,
-              radius=LOG_R):
+              radius=LOG_R, parts=None):
     """Штабель брёвен по местам: список сеток MB (место s — сетка s, номер куска s). Брёвна в ряду лежат бок о бок
     по своим толщинам; ряд — по самому толстому бревну в нём. nest=True — «в замок», для запаса (амбар): ряды через
     один на бревно короче, бревно верхнего ряда ложится в ложбину между двумя нижними, без прокладок — штабель ниже
-    и плотнее; skid_over — на сколько подкладки длиннее ширины штабеля с каждой стороны."""
+    и плотнее; skid_over — на сколько подкладки длиннее ширины штабеля с каждой стороны. parts — список, куда
+    дописать куски для pile_check и load_check (только nest; поток случайностей от этого не меняется)."""
     if nest:
-        return _pile_logs_nested(rng, seed, slots, per_slot, per_row, length, skid_over, radius)
+        return _pile_logs_nested(rng, seed, slots, per_slot, per_row, length, skid_over, radius, parts)
     skid_r, sp_r = 0.07, 0.03
     ys = (-2.3, 0.0, 2.3)
     n = slots * per_slot
@@ -160,7 +177,7 @@ def pile_logs(rng, seed, slots=8, per_slot=2, per_row=LOGS_PER_ROW, length=LOG_L
                      length_m=length, height_m=round(rows_top[-1] - 2 * sp_r, 3))
 
 
-def _pile_logs_nested(rng, seed, slots, per_slot, per_row, length, skid_over, radius):
+def _pile_logs_nested(rng, seed, slots, per_slot, per_row, length, skid_over, radius, parts=None):
     """Штабель «в замок»: ряды по per_row и per_row − 1 бревну, верхний сдвинут на полбревна, шаг ряда — √3·r."""
     skid_r = 0.07
     ys = (-2.3, 0.0, 2.3)
@@ -186,9 +203,12 @@ def _pile_logs_nested(rng, seed, slots, per_slot, per_row, length, skid_over, ra
         mb.cur = s
         if s == 0:                                    # подкладки поперёк кучи
             for y in ys:
+                v0 = len(mb.V)
                 _log(mb, (-width / 2 - skid_over, y + rng.uniform(-0.1, 0.1), skid_r),
                      (width / 2 + skid_over, y + rng.uniform(-0.1, 0.1), skid_r), skid_r, rng,
                      rng.uniform(0.35, 0.55), segs=8)
+                if parts is not None:
+                    parts.append(dict(kind="skid", slot=s, v0=v0, v1=len(mb.V)))
         for i in range(s * per_slot, (s + 1) * per_slot):
             x, rw = pos[i]
             r = radii[i]
@@ -198,7 +218,10 @@ def _pile_logs_nested(rng, seed, slots, per_slot, per_row, length, skid_over, ra
             p0, p1 = (x, dy - L / 2, zc), (x, dy + L / 2, zc)
             if rng.random() < 0.5:
                 p0, p1 = p1, p0
+            v0 = len(mb.V)
             _log(mb, p0, p1, r, rng, rng.uniform(0.05, 0.35))
+            if parts is not None:
+                parts.append(dict(kind="log", slot=s, v0=v0, v1=len(mb.V)))
         out.append(mb)
     rows = max(rw for _, rw in pos) + 1
     return out, dict(slots=slots, per_slot=per_slot, logs=n, width_m=round(width, 3), length_m=length, nest=True,
@@ -334,41 +357,54 @@ def site_logs(rng, seed, slots, per_slot=LOG_SLOT, length=LOG_L, radius=SITE_LOG
                      width_m=round(width, 3), length_m=length, height_m=round(top, 3)), parts
 
 
-def site_planks(rng, seed, slots, per_slot=PLANK_SLOT, per_layer=PLANK_LAYER, length=PLANK_L, skid_over=0.02):
-    """Куча тёса стройки на slots мест: место — per_slot досок, слой — per_layer досок; снизу три подкладки (с первой
-    ношей), слой выше — на трёх брусках-прокладках (с первой доской слоя, на полном слое ниже)."""
+def site_planks(rng, seed, slots, per_slot=PLANK_SLOT, per_layer=PLANK_LAYER, length=None, bat_every=1,
+                skid_over=0.02, lags=None):
+    """Куча тёса на slots мест: место — per_slot досок, слой — per_layer досок (у кучи меньше слоя — сколько есть),
+    доска — PLANK_W × PLANK_T и длиной length (по умолчанию из balance/goods.json). Снизу три подкладки поперёк (с
+    первой ношей): 0,7 м от концов и посередине. lags — (места опор по длине, верх) чужих опор, лаг навеса амбара:
+    своих подкладок тогда нет, нижний слой лежит на лагах. Слой выше — на брусках-прокладках над опорами через
+    bat_every слоёв (бруски — с первой доской слоя), между ними доска на доске. Возвращает (сетки, числа, куски)."""
+    length = PLANK_L if length is None else length
+    n = slots * per_slot
+    per_layer = min(per_layer, n)
     light, dark, _ = _wood()
     roof_a, roof_b = g.mixs(dark, light, 0.08), g.mixs(dark, light, 0.28)    # как тёс кровли избы
     pitch = PLANK_W + 0.03
     width = per_layer * pitch
     skid_r, bat = 0.06, 0.02
-    ys = (-1.6, 0.0, 1.6)
-    n = slots * per_slot
+    ys = tuple(lags[0]) if lags else (-(length / 2 - 0.7), 0.0, length / 2 - 0.7)
     mbs = []
     for s in range(slots):
         mb = g.MB(salt=seed * 131 + s)
         mb.cur = s
         mbs.append(mb)
     parts = []
-    for y in ys:
-        v0 = len(mbs[0].V)
-        _log(mbs[0], (-width / 2 - skid_over, y + rng.uniform(-0.08, 0.08), skid_r),
-             (width / 2 + skid_over, y + rng.uniform(-0.08, 0.08), skid_r), skid_r, rng, rng.uniform(0.35, 0.55), segs=8,
-             wobble=0.0)
-        parts.append(dict(kind="skid", slot=0, v0=v0, v1=len(mbs[0].V)))
-    zb = 2 * skid_r + SITE_GAP                        # низ слоя
+    if lags is None:
+        for y in ys:
+            v0 = len(mbs[0].V)
+            _log(mbs[0], (-width / 2 - skid_over, y + rng.uniform(-0.08, 0.08), skid_r),
+                 (width / 2 + skid_over, y + rng.uniform(-0.08, 0.08), skid_r), skid_r, rng, rng.uniform(0.35, 0.55),
+                 segs=8, wobble=0.0)
+            parts.append(dict(kind="skid", slot=0, v0=v0, v1=len(mbs[0].V)))
+        zb = 2 * skid_r + SITE_GAP                    # низ слоя: над подкладками
+    else:
+        zb = lags[1] + SITE_GAP                       # над лагами
+    bats = 0
     for i in range(n):
         layer, col = divmod(i, per_layer)
         s = i // per_slot
         mb = mbs[s]
-        if col == 0 and layer > 0:                    # бруски-прокладки на слой ниже — с первой доской слоя
-            zt = zb + PLANK_T + SITE_GAP              # низ брусков: верх слоя ниже и зазор
-            for y in ys:
-                v0 = len(mb.V)
-                _board(mb, 0.0, y + rng.uniform(-0.1, 0.1), zt + bat, width / 2 + 0.04, bat, bat,
-                       g.mixs(roof_a, dark, 0.2))
-                parts.append(dict(kind="bat", slot=s, v0=v0, v1=len(mb.V)))
-            zb = zt + 2 * bat + SITE_GAP
+        if col == 0 and layer > 0:
+            zt = zb + PLANK_T + BOARD_GAP             # верх слоя ниже и зазор
+            if layer % bat_every == 0:                # бруски-прокладки над опорами — с первой доской слоя
+                for y in ys:
+                    v0 = len(mb.V)
+                    _board(mb, 0.0, y + rng.uniform(-0.1, 0.1), zt + bat, width / 2 + 0.04, bat, bat,
+                           g.mixs(roof_a, dark, 0.2))
+                    parts.append(dict(kind="bat", slot=s, v0=v0, v1=len(mb.V)))
+                zt += 2 * bat + BOARD_GAP
+                bats += 1
+            zb = zt
         x = (col - (per_layer - 1) / 2) * pitch + rng.uniform(-0.005, 0.005)
         hw = PLANK_W / 2 + rng.uniform(-0.015, 0.005)
         L = length + rng.uniform(-0.05, 0.05)
@@ -376,9 +412,10 @@ def site_planks(rng, seed, slots, per_slot=PLANK_SLOT, per_layer=PLANK_LAYER, le
         _board(mb, x, rng.uniform(-0.05, 0.05), zb + PLANK_T / 2, hw, L / 2, PLANK_T / 2,
                g.mixs(roof_a, roof_b, rng.uniform(0.0, 1.0)))
         parts.append(dict(kind="board", slot=s, v0=v0, v1=len(mb.V)))
-    return mbs, dict(slots=slots, per_slot=per_slot, per_layer=per_layer, boards=n,
+    return mbs, dict(slots=slots, per_slot=per_slot, per_layer=per_layer, boards=n, bat_layers=bats,
                      layers=(n + per_layer - 1) // per_layer, width_m=round(width, 3), length_m=length,
-                     height_m=round(zb + PLANK_T, 3)), parts
+                     section_m=[PLANK_W, PLANK_T], supports_m=[round(y, 2) for y in ys],
+                     on_lags=lags is not None, height_m=round(zb + PLANK_T, 3)), parts
 
 
 # ---- физика кучи (правила владельца 30.11: всё на опоре, ничто не проходит сквозь другое)
@@ -420,11 +457,12 @@ def _gap(A, B):
     return float(np.maximum(B["lo"] - A["hi"], A["lo"] - B["hi"]).max())
 
 
-def pile_check(mbs, parts, move=None):
+def pile_check(mbs, parts, move=None, fixed=None):
     """Физика кучи по сеткам: каждый кусок (бревно, доска, брусок) лежит на опоре — на подкладках или на двух брёвнах
-    ниже по обе стороны оси, доска и брусок — на опорах по обе стороны своей середины; опоры — из мест не позже его,
-    значит, при любом числе открытых мест k. Подкладки — на земле. Ничто не входит в другое глубже PEN.
-    move — {номер куска: сдвиг (x, y, z)} для подсадок. Возвращает числа и список «мимо»."""
+    ниже по обе стороны оси, доска и брусок — на опорах по обе стороны своей середины (доска на доске — середина над
+    её гранью); опоры — из мест не позже его, значит, при любом числе открытых мест k. Подкладки — на земле. Ничто не
+    входит в другое глубже PEN. move — {номер куска: сдвиг (x, y, z)} для подсадок; fixed — чужие опоры [(вид,
+    вершины)] в осях кучи (лаги навеса амбара): есть всегда, проверяются наравне. Возвращает числа и список «мимо»."""
     M = []
     for i, p in enumerate(parts):
         P = np.array([tuple(v) for v in mbs[p["slot"]].V[p["v0"]:p["v1"]]])
@@ -432,6 +470,10 @@ def pile_check(mbs, parts, move=None):
             P = P + np.array(move[i])
         m = _model(p["kind"], P)
         m.update(slot=p["slot"], n=i)
+        M.append(m)
+    for j, (kind, P) in enumerate(fixed or ()):
+        m = _model(kind, np.asarray(P, dtype=float))
+        m.update(slot=-1, n=len(parts) + j)
         M.append(m)
     bad, pen, worst_touch = [], [], 0.0
     for i, A in enumerate(M):                         # ничто не входит в другое
@@ -468,7 +510,12 @@ def pile_check(mbs, parts, move=None):
             if abs(float(a @ b)) > 0.7:               # вдоль: опора по длине — отрезок перекрытия, поперёк — смещение
                 tb = float((B["c"] - A["c"]) @ a)
                 along += [max(tb - B["h"], -A["h"]), min(tb + B["h"], A["h"])]
-                across.append(float((B["c"] - A["c"]) @ nrm))
+                off = float((B["c"] - A["c"]) @ nrm)
+                if B["cyl"]:                          # бревно и подкладка держат линией
+                    across.append(off)
+                else:                                 # доска на доске — гранью: опора на всю её ширину
+                    hw = float(np.abs(B["hi"] - B["lo"]) @ np.abs(nrm)) / 2
+                    across += [off - hw, off + hw]
             else:                                     # поперёк: опора — точка по длине, поперёк перекрывает
                 along.append(float((B["c"] - A["c"]) @ a))
                 spans = True
@@ -487,7 +534,7 @@ def pile_check(mbs, parts, move=None):
                                     default=9.9), 4)), bad
 
 
-def pile_plants(mbs, parts):
+def pile_plants(mbs, parts, fixed=None):
     """Подсадки pile_check, обязаны дать «мимо»: верхний кусок поднят на 5 см; нижний (на подкладках) поднят на 5 см;
     верхний опущен на 3 см — входит в опору. Возвращает {подсадка: поймана}."""
     top = max(range(len(parts)), key=lambda i: (parts[i]["slot"], i))
@@ -496,7 +543,119 @@ def pile_plants(mbs, parts):
     for name, mv in (("верхний на 5 см выше", {top: (0.0, 0.0, 0.05)}),
                      ("нижний на 5 см выше", {low: (0.0, 0.0, 0.05)}),
                      ("верхний на 3 см ниже", {top: (0.0, 0.0, -0.03)})):
-        out[name] = bool(pile_check(mbs, parts, mv)[1])
+        out[name] = bool(pile_check(mbs, parts, mv, fixed)[1])
+    return out
+
+
+# ---- ноша по данным (balance/goods.json): длина, сечение, сколько на месте
+LOADS = {"log": "log", "board": "plank"}              # кусок кучи → товар
+WHAT = {"log": "бревно", "board": "доска"}
+
+
+def _dims(P):
+    """Размеры куска по главным осям его вершин: длина, ширина, толщина, м."""
+    c = P.mean(axis=0)
+    ax = np.linalg.svd(P - c, full_matrices=False)[2]
+    t = (P - c) @ ax.T
+    return tuple(float(t[:, k].max() - t[:, k].min()) for k in range(3))
+
+
+def load_check(mbs, parts, slotted=True, edit=None):
+    """Ноша в куче и штабеле — как в balance/goods.json, по самим сеткам: бревно и доска длиной goods.length
+    (± LEN_TOL), доска не шире бревна (2 · LOG_R), на каждом месте (slotted — куча по местам) goods.carry нош.
+    edit — {номер куска: правка вершин} для подсадок. Возвращает (числа, список «мимо»)."""
+    spec = {k: goods(v) for k, v in LOADS.items()}
+    wmax = 2 * LOG_R[1]
+    lens, widths, per = {"log": [], "board": []}, [], {}
+    for i, p in enumerate(parts):
+        if p["kind"] not in LOADS:
+            continue
+        P = np.array([tuple(v) for v in mbs[p["slot"]].V[p["v0"]:p["v1"]]])
+        if edit and i in edit:
+            P = edit[i](P)
+        L, W, _ = _dims(P)
+        lens[p["kind"]].append(L)
+        if p["kind"] == "board":
+            widths.append(W)
+        per.setdefault(p["slot"], []).append(p["kind"])
+    bad = []
+    for k, ls in lens.items():
+        want = float(spec[k]["length"])
+        off = [x for x in ls if abs(x - want) > LEN_TOL]
+        if off:
+            bad.append("%s не %g м: %d шт., %.2f … %.2f м" % (WHAT[k], want, len(off), min(off), max(off)))
+    if widths and max(widths) > wmax + 1e-6:
+        bad.append("доска шире бревна: %.3f м, бревно — до %.3f м" % (max(widths), wmax))
+    wrong = []
+    if slotted:
+        for s in range(len(mbs)):
+            ks = per.get(s, [])
+            if len(set(ks)) != 1 or len(ks) != int(spec[ks[0]]["carry"]):
+                wrong.append((s, len(ks)))
+        if wrong:
+            bad.append("на месте не одна ноша: %d мест (место %d — %d шт.)" % (len(wrong), *wrong[0]))
+    stats = dict(logs=len(lens["log"]), boards=len(lens["board"]), slots_wrong=len(wrong),
+                 goods_length_m={k: float(spec[k]["length"]) for k in lens if lens[k]})
+    for k, ls in lens.items():
+        if ls:
+            stats["%s_length_m" % k] = [round(min(ls), 3), round(max(ls), 3)]
+    if widths:
+        stats["board_width_m"] = [round(min(widths), 3), round(max(widths), 3)]
+        stats["board_width_max_m"] = round(wmax, 3)
+    return stats, bad
+
+
+def _resize(k, size):
+    """Правка вершин для подсадки: размер куска по его k-й главной оси — size, м."""
+    def f(P):
+        c = P.mean(axis=0)
+        ax = np.linalg.svd(P - c, full_matrices=False)[2][k]
+        t = (P - c) @ ax
+        return P + np.outer(t * (size / float(t.max() - t.min()) - 1.0), ax)
+    return f
+
+
+def load_plants(mbs, parts, slotted=True):
+    """Подсадки load_check, обязаны дать «мимо»: доска и бревно 4 м, доска 0,30 м шириной (шире бревна), у кучи по
+    местам — три доски и два бревна на одном месте. Возвращает {подсадка: поймана}."""
+    out = {}
+    for kind in ("board", "log"):
+        idx = [i for i, p in enumerate(parts) if p["kind"] == kind]
+        if not idx:
+            continue
+        i0 = idx[-1]
+        out["%s 4 м" % WHAT[kind]] = bool(load_check(mbs, parts, slotted, {i0: _resize(0, 4.0)})[1])
+        if kind == "board":
+            out["доска 0,30 м шириной"] = bool(load_check(mbs, parts, slotted, {i0: _resize(1, 0.30)})[1])
+        if slotted:
+            name, n = ("три доски на место", 3) if kind == "board" else ("два бревна на место", 2)
+            out[name] = bool(load_check(mbs, parts + [dict(parts[i0]) for _ in range(n - 1)], slotted)[1])
+    return out
+
+
+# ---- участок (механика §12 «Проходы», геймдизайнер 02.12: между стенами соседей проход 1,6 м)
+LOT_OVER = {"-x": 0.7, "+x": 0.7, "-z": 0.7, "+z": 2.2}   # выступ готовой постройки за участок: сбоку, сзади, спереди
+
+
+def lot_over(box, lot):
+    """Выступ готовой постройки за участок по сторонам: box — box_built_m (оси Godot, перед +z), lot — (по x, по z).
+    Возвращает ({сторона: выступ, м}, список «мимо» — где выступ больше LOT_OVER)."""
+    half = {"-x": lot[0] / 2, "+x": lot[0] / 2, "-z": lot[1] / 2, "+z": lot[1] / 2}
+    over = {k: round(float(box[k]) - half[k], 3) for k in LOT_OVER}
+    return over, ["выступ за участок %s %.3f м, предел %.1f" % (k, over[k], LOT_OVER[k]) for k in LOT_OVER
+                  if over[k] > LOT_OVER[k] + 1e-6]
+
+
+def lot_over_plants(box, lot):
+    """Подсадки lot_over, обязаны дать «мимо»: постройка сдвинута назад, вперёд и вбок так, что выступ на 0,1 м за
+    пределом (сзади 0,8 м, спереди 2,3 м, сбоку 0,8 м). Возвращает {подсадка: поймана}."""
+    half = {"-x": lot[0] / 2, "+x": lot[0] / 2, "-z": lot[1] / 2, "+z": lot[1] / 2}
+    out = {}
+    for name, k, opp in (("назад", "-z", "+z"), ("вперёд", "+z", "-z"), ("вбок", "+x", "-x")):
+        d = half[k] + LOT_OVER[k] + 0.1 - float(box[k])
+        moved = dict(box)
+        moved[k], moved[opp] = float(box[k]) + d, float(box[opp]) - d
+        out[name] = bool(lot_over(moved, lot)[1])
     return out
 
 

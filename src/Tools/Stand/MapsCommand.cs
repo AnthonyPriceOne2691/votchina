@@ -29,10 +29,12 @@ public static class MapsCommand
     /// <summary>Сколько строк «мимо» печатать подряд; остальные — числом.</summary>
     const int ShowMisses = 30;
 
-    public static int Run(string root, IReadOnlyList<string> args, TextWriter output, TextWriter error, string? reportDir, Generator? generate = null)
+    /// <summary>promise — сколько зёрен «не проба»: <see cref="Promise"/>, подмена — только в тестах (граница пробы без тысячи карт).</summary>
+    public static int Run(string root, IReadOnlyList<string> args, TextWriter output, TextWriter error, string? reportDir, Generator? generate = null,
+        int promise = Promise)
     {
         generate ??= MapGen.Generate;
-        int seeds = Promise;
+        int seeds = promise;
         if (args.Count > 1 || (args.Count == 1 && (!int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out seeds) || seeds <= 0)))
         {
             error.WriteLine(Usage);
@@ -70,7 +72,7 @@ public static class MapsCommand
         bool honestAll = full && done > 0 && done == regions.Count * CoreArgs.Sizes(b).Count * seeds;
         var v = !honestAll ? Verdict.Miss : retries.Count == 0 ? Verdict.Ok : retryLevel;
         string verdict = v switch { Verdict.Miss => "мимо", Verdict.Edge => "на грани", _ => "в норме" }
-            + (v != Verdict.Miss && seeds < Promise ? $" (проба, не {Promise} зёрен)" : "");
+            + (v != Verdict.Miss && seeds < promise ? $" (проба, не {RuWords.Count(promise, "зерно", "зерна", "зёрен")})" : "");
         sb.Append(CultureInfo.InvariantCulture, $"итог: карт {done}, нечестных {misses.Count}, не с первой {retries.Count} — {verdict}\n");
         output.Write(sb);
         if (reportDir is not null) Runs.Write(reportDir, Runs.Maps, sb.ToString());

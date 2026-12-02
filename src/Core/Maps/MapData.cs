@@ -109,6 +109,26 @@ public sealed class MapData
         Wear = new int[n];
     }
 
+    /// <summary>
+    /// Копия: все слои и водоёмы — свои, с этой картой у неё ничего общего. Её берёт партия (Game.New): две партии на одной
+    /// карте делили бы натоптанность, покрытие и рыбу. Тест сверяет копию отражением — новый слой без копии не пройдёт.
+    /// </summary>
+    public MapData Clone()
+    {
+        var c = new MapData(Size) { StartX = StartX, StartY = StartY, SurfaceVersion = SurfaceVersion };
+        Height.CopyTo(c.Height, 0);
+        LandLayer.CopyTo(c.LandLayer, 0);
+        Fertility.CopyTo(c.Fertility, 0);
+        TreeLayer.CopyTo(c.TreeLayer, 0);
+        Growth.CopyTo(c.Growth, 0);
+        ItemLayer.CopyTo(c.ItemLayer, 0);
+        WaterLayer.CopyTo(c.WaterLayer, 0);
+        SurfaceLayer.CopyTo(c.SurfaceLayer, 0);
+        Wear.CopyTo(c.Wear, 0);
+        foreach (var w in Waters) c.Waters.Add(new WaterBody { Id = w.Id, River = w.River, Cells = w.Cells, Fish = w.Fish });
+        return c;
+    }
+
     public int Cells => Size * Size;
     public bool In(int x, int y) => (uint)x < (uint)Size && (uint)y < (uint)Size;
     public int Index(int x, int y) => In(x, y) ? y * Size + x : throw new ArgumentOutOfRangeException(nameof(x), $"клетка ({x}, {y}) вне карты {Size}×{Size}");

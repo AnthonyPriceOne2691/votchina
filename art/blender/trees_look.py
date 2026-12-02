@@ -11,7 +11,11 @@
   строки 1–3 — лето, осень, зима; столбцы — камера игры с 70 м (весь ряд сверху), с 28 м (большие деревья: с этой
   камеры видна их нижняя часть — так и в игре) и с 14 м (рябина, куст, молодая берёза и фигурка);
   строка 4 — лето, камера игры с 14 м, середина кадра, снятого вчетверо крупнее: точка — около 6,5 мм, как в окне
-  игры (4,5–7 мм) — проверка «без мыла»: кора берёзы, кора сосны, рябина.
+  игры (4,5–7 мм) — проверка «без мыла»: кора берёзы, кора сосны, рябина;
+  строка 5 (с 02.12) — дуб 22 м: лето, осень, зима камерой игры с 28 м (дуб стоит в стороне от ряда, в кадрах
+  строк 1–4 спрятан).
+С 02.12 у берёзы, рябины, куста и дуба листва — карточки с вырезом по альфе (vtrees.card, лист vbark с альфой):
+материал — vtrees.leaf_material (альфа листа, изнанка видна, тень пятнистая), нормали карточек — vtrees.set_normals.
 Свет — vlook: «день» летом и осенью, «зима» зимой; зимой снег на деревьях кладёт vgeo.snow_material, как в диораме.
 Изнанку граней видно, как в игре (tree_wind: cull_disabled): розетки листвы, пряди и лапы — листы.
 Кроны крупно (SPECIES, с 30.11): берёза, сосна, ель с 28 и 14 м той же камерой игры, нацеленной на крону, соседи
@@ -70,6 +74,8 @@ ROW = [
     ("bush", "куст", 11.0, 1.8, 15, 1200),
     ("birch", "молодая берёза", 14.5, 7.0, 16, 2500),
 ]
+OAK = ("oak", "дуб", -40.0, 22.0, 17, 4000)          # в стороне от ряда: свой ряд кадров (строка 5)
+ALL = ROW + [OAK]
 FIGURE_AT = (9.0, 1.3)                               # место вдоль ряда и шаг к камере
 SEASONS = [("summer", "лето", "day", "#759A52"),
            ("autumn", "осень", "day", "#8C9455"),
@@ -91,7 +97,9 @@ CROPS = [("birch", "14 м, кора берёзы, точка как в игре"
 # номер дерева в ROW, сезон, расстояние, высота цели — доля роста дерева
 SPECIES = [(0, "summer", 28.0, 0.66), (0, "summer", 14.0, 0.72), (0, "winter", 28.0, 0.66), (0, "autumn", 28.0, 0.66),
            (1, "summer", 28.0, 0.82), (1, "summer", 14.0, 0.86), (1, "winter", 28.0, 0.82),
-           (2, "summer", 28.0, 0.50), (2, "summer", 14.0, 0.62), (2, "winter", 28.0, 0.50)]
+           (2, "summer", 28.0, 0.50), (2, "summer", 14.0, 0.62), (2, "winter", 28.0, 0.50),
+           (3, "summer", 14.0, 0.55), (6, "summer", 28.0, 0.50), (6, "summer", 14.0, 0.40), (6, "winter", 28.0, 0.50)]
+OAK_VIEWS = [("summer", "дуб, лето, 28 м"), ("autumn", "дуб, осень, 28 м"), ("winter", "дуб, зима, 28 м")]
 SP_RES = (768, 432)
 
 
@@ -99,8 +107,9 @@ def wind_stats(mb):
     w = getattr(mb, "wind", None)
     if w is None:
         return dict(есть=False)
-    ok = len(w) == len(mb.V) and all(len(t) == 3 and all(0.0 <= c <= 1.0 for c in t) for t in w)
-    out = dict(есть=True, по_вершине=len(w) == len(mb.V), в_пределах_0_1=ok)
+    ok = len(w) == len(mb.V) and all(len(t) == 4 and all(0.0 <= c <= 1.0 for c in t) for t in w)
+    out = dict(есть=True, по_вершине=len(w) == len(mb.V), в_пределах_0_1=ok,
+               карточек_вершин=sum(1 for t in w if t[3] > 0.5))
     for k, name in enumerate(("sway", "flutter", "phase")):
         vals = [t[k] for t in w]
         out[name] = dict(min=round(min(vals), 3), max=round(max(vals), 3), mean=round(sum(vals) / len(vals), 3))
@@ -137,8 +146,9 @@ def main():
         sheet = vbark.build_sheet(A.tex)
         num["bark_sheet"] = {k: v for k, v in sheet.items() if k not in ("col", "nrm")}
         num["bark_sheet"]["files"] = [os.path.basename(sheet["col"]), os.path.basename(sheet["nrm"])]
-        mat = g.make_material_tex("mat_tree_bark", sheet["col"], sheet["nrm"], rough=0.92)
+        mat = vtrees.leaf_material("mat_tree_bark", sheet["col"], sheet["nrm"], rough=0.92)
         mean = vbark.MEAN
+        num["bark_sheet"]["support_self_test"] = vtrees.self_test() or "ловит"
     snow = g.snow_material(mat, mat.name + "_snow")
     for m in (mat, snow):                           # как в игре (tree_wind: cull_disabled): листья — листы,
         m.use_backface_culling = False              # их изнанку видно
@@ -146,7 +156,7 @@ def main():
     t_build = 0.0
     for season, s_title, _, _ in SEASONS:
         objs = []
-        for i, (kind, label, s, H, seed, budget) in enumerate(ROW):
+        for i, (kind, label, s, H, seed, budget) in enumerate(ALL):
             x, y, _ = at(s)
             t0 = time.perf_counter()
             mb = vtrees.build(kind, x, y, H, seed, season=season)
@@ -155,20 +165,24 @@ def main():
             tris = mb.tris()
             ok = tris <= budget
             num["budget_ok"] &= ok
+            sup = vtrees.support_problems(mb)
+            num["budget_ok"] &= not sup
             num["trees"].append(dict(kind=kind, label=label, season=season, H=H, seed=seed, triangles=tris,
                                      vertices=len(mb.V), budget=budget, budget_ok=ok, build_ms=round(dt * 1000, 1),
-                                     wind=wind_stats(mb)))
+                                     cards=len(mb.cards), support=sup or "в порядке", wind=wind_stats(mb)))
             print("TREE %-15s %-7s tris=%5d / %d  verts=%5d  %.0f ms" % (label, season, tris, budget, len(mb.V), dt * 1000))
             if mean != 1.0:                         # лист в среднем темнит до MEAN: цвет вершин заранее светлее
                 mb.C = [tuple(c / mean for c in col) for col in mb.C]
-            objs.append(g.make_object("tree_%s_%d" % (season, i), mb, snow if season == "winter" else mat,
-                                      uv=not A.flat))
+            ob = g.make_object("tree_%s_%d" % (season, i), mb, snow if season == "winter" else mat, uv=not A.flat)
+            if not A.flat:
+                vtrees.set_normals(ob, mb)
+            objs.append(ob)
         sets[season] = objs
     num["build_seconds_all"] = round(t_build, 3)
 
     # повтор: то же зерно — та же сетка; осень — та же форма, другой цвет
     rep = []
-    for kind, label, s, H, seed, _ in ROW:
+    for kind, label, s, H, seed, _ in ALL:
         x, y, _ = at(s)
         a = g.geom_hashes([vtrees.build(kind, x, y, H, seed, season="summer")])
         b = g.geom_hashes([vtrees.build(kind, x, y, H, seed, season="summer")])
@@ -190,7 +204,7 @@ def main():
         def show(season, look, gcol):
             for s2, objs in sets.items():
                 for o in objs:
-                    o.hide_render = (s2 != season)
+                    o.hide_render = (s2 != season) or o is objs[-1]          # дуб — только в своём ряду
             gc = g.lin(g.hexs(gcol))
             ground.inputs["Base Color"].default_value = (gc[0], gc[1], gc[2], 1.0)
             vlook.apply(look)
@@ -214,10 +228,19 @@ def main():
                 mm = 1000.0 * 2.0 * vp["dist"] * math.tan(math.radians(15.0)) / big_res[1]
                 num["frames"].append(dict(n=len(paths), season="лето", view=ctitle, mm_per_px=round(mm, 1),
                                           file=os.path.basename(path)))
+        for season, vtitle in OAK_VIEWS:                    # строка 5: дуб
+            show(*[(s2, lk, gc) for s2, _, lk, gc in SEASONS if s2 == season][0])
+            for o in sets[season]:
+                o.hide_render = o is not sets[season][-1]
+            path = os.path.join(A.out, "%s_oak_%s.png" % (A.name, season))
+            g.render_png(path, res=RES, engine="eevee", samples=A.samples,
+                         game=dict(target=at(OAK[2], 0.0, 0.42 * OAK[3]), dist=28.0, yaw=YAW))
+            paths.append(path)
+            num["frames"].append(dict(n=len(paths), season=season, view=vtitle, file=os.path.basename(path)))
         if not A.no_species:
             num["species_frames"] = []
             for idx, season, dist, zf in SPECIES:
-                kind, label, s, H = ROW[idx][:4]
+                kind, label, s, H = ALL[idx][:4]
                 show(*[(s2, lk, gc) for s2, _, lk, gc in SEASONS if s2 == season][0])
                 for o in sets[season]:
                     o.hide_render = o is not sets[season][idx]

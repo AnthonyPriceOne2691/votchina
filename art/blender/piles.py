@@ -10,7 +10,9 @@ bld_pile_logs_<мест>.glb и bld_pile_planks_<мест>.glb. Каждая к�
   брусках по обе стороны середины, брусок — на досках; опоры — из мест не позже его, то есть при любом k;
   подсадки — верхний и нижний кусок подняты на 5 см;
 - ничто не входит в другое глубже 5 мм; подсадка — верхний кусок опущен на 3 см;
-- подкладки на земле; рёбра у двух граней, места с объёмом.
+- подкладки на земле; рёбра у двух граней, места с объёмом;
+- ноша — как в balance/goods.json (vpiles.load_check, load_plants): бревно и доска длиной goods.length, доска не шире
+  бревна, на месте goods.carry нош; подсадки — доска и бревно 4 м, доска 0,30 м, три доски и два бревна на место.
 Запуск из корня проекта (после главной команды избы: нужен общий лист фактуры art/out/tex; для превью — изба и её json):
   blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/piles.py -- --seed 1 --out art/out --previews art/previews
 Выход: art/out/bld_pile_*.glb, bld_log_carry.glb, piles.json; превью art/previews/piles.png:
@@ -104,9 +106,11 @@ def main():
         if parts is not None:
             phys, pbad = vpiles.pile_check(mbs, parts)
             plants = vpiles.pile_plants(mbs, parts)
-            ck.update(physics=phys, physics_bad=pbad, plants=plants)
-            if pbad:
-                bad.append("%s: %s" % (name, "; ".join(pbad)))
+            loads, lbad = vpiles.load_check(mbs, parts)
+            plants.update(vpiles.load_plants(mbs, parts))
+            ck.update(physics=phys, physics_bad=pbad, loads=loads, loads_bad=lbad, plants=plants)
+            if pbad or lbad:
+                bad.append("%s: %s" % (name, "; ".join(pbad + lbad)))
             if not all(plants.values()):
                 bad.append("%s: подсадки не пойманы: %s" % (name, [k for k, v in plants.items() if not v]))
         if ck["manifold_bad_edges"] or ck["min_slot_volume_m3"] <= 0:
@@ -173,6 +177,9 @@ def main():
     for n, m in report["models"].items():
         print("PILE", n, "tris", m["triangles"], "glb", m["glb"]["bytes"], "bbox", m["bbox_m"],
               "phys", m.get("physics"), "plants", m.get("plants"))
+    for n, m in report["models"].items():
+        if "loads" in m:
+            print("LOADS", n, m["loads"])
     print("PILES", report["verdict"], report["seconds"])
     if bad:
         raise SystemExit(1)

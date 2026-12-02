@@ -26,9 +26,10 @@ public static class SpeedCommand
     /// <summary>Замер одного повтора на размере: таблицы, клеток, карт, суток, куда писать нечестные карты.</summary>
     public delegate Sample Measurer(BalanceData b, int cells, int maps, int days, List<string> dishonest);
 
-    /// <summary>reportDir — куда положить speed.txt; null — никуда (тесты). measure — подмена замера в тестах.</summary>
+    /// <summary>reportDir — куда положить speed.txt; null — никуда (тесты). measure — подмена замера в тестах: с ней разгона нет, греть нечего.</summary>
     public static int Run(string root, IReadOnlyList<string> args, TextWriter output, TextWriter error, string? reportDir, Measurer? measure = null)
     {
+        bool real = measure is null;
         measure ??= Measure;
         if (args.Count > 3 || !Positive(args, 0, Maps, out int maps) || !Positive(args, 1, Days, out int days) || !Positive(args, 2, Repeats, out int repeats))
         {
@@ -41,7 +42,7 @@ public static class SpeedCommand
           .Append(CultureInfo.InvariantCulture, $"{RuWords.Count(maps, "карта", "карты", "карт")} × {RuWords.Count(days, "сутки", "суток", "суток")} на размер, одна нить, ")
           .Append(CultureInfo.InvariantCulture, $"лучшее из {RuWords.Count(repeats, "повтора", "повторов", "повторов")}\n")
           .Append("  порог плана: ").Append(PlanLine(root)).Append('\n');
-        Warm(b);
+        if (real) Warm(b);
         var dishonest = new List<string>();
         var totals = new List<string>();
         foreach (var (name, cells) in CoreArgs.Sizes(b))
