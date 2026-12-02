@@ -144,7 +144,7 @@ def v_masterskaya(rng, wood, props):
     return tot
 
 
-def stock_logs(gw, info, rng, c, n=20, L=6.0, radius=(0.13, 0.15), along=(1.0, 0.0), rs=0.08):
+def stock_logs(gw, info, rng, c, n=20, L=vpiles.LOG_L, radius=(0.13, 0.15), along=(1.0, 0.0), rs=0.08):
     """Штабель брёвен двора — честная пирамида «в замок», как куча стройки (vpiles.pyramid_pos): толстые вниз, каждое
     бревно выше лежит в ложбине двух нижних, нижние — на трёх подкладках поперёк. Кольца сетки — над подкладками.
     Возвращает (рамка в плане (x0, x1, y0, y1), высота, куски для vpiles.pile_check)."""
@@ -175,9 +175,11 @@ def stock_logs(gw, info, rng, c, n=20, L=6.0, radius=(0.13, 0.15), along=(1.0, 0
     return rect, max(v.z for v in P), parts
 
 
-def stock_tes(gw, info, rng, c, nb=4, layers=6, L=6.0, w=0.27, t=0.05, gap=0.02, along=(1.0, 0.0), rs=0.06):
-    """Штабель тёса двора: доски по L м слоями по nb на трёх брусках-прокладках, снизу три подкладки; зазор опоры —
-    как у кучи стройки (vpiles.SITE_GAP), щель между досками gap. Возвращает (рамка, высота, куски для pile_check)."""
+def stock_tes(gw, info, rng, c, nb=4, layers=6, L=vpiles.PLANK_L, w=vpiles.PLANK_W, t=vpiles.PLANK_T, gap=0.02,
+              along=(1.0, 0.0), rs=0.06):
+    """Штабель тёса двора: доски — ноша тёса (длина из balance/goods.json, сечение как у куч, vpiles.PLANK_W × PLANK_T)
+    слоями по nb на трёх брусках-прокладках, снизу три подкладки; зазор опоры — как у кучи стройки (vpiles.SITE_GAP),
+    щель между досками gap. Возвращает (рамка, высота, куски для pile_check)."""
     wc.role(info, "stack")
     ax = Vector((along[0], along[1], 0.0)).normalized()
     cr = Vector((-ax.y, ax.x, 0.0))
@@ -238,6 +240,7 @@ def v_tesanitsa(rng, wood, props):
             taper=0.0, lump=0.0, wobble=0.0)
     xs = 0.85                                                    # середина штабелей по x: слева проход к козлам
     rl, hl, pl = stock_logs(gw, ex, rng, (xs, -3.3))
+    # середина штабеля тёса — по раскладке варианта 3 (доски тогда 0,27 м); с досками 0,22 проходы у него шире
     rt, ht, pt = stock_tes(gw, ex, rng, (xs, rl[3] + 0.85 + 0.68))
     wc.koloda(gw, props, ex, rng, -1.7, 2.6)
     wc.patch(props, rng, xk, 0.0, 0.55, 3.2, wc.CHIP)              # щепа ковром под тесаницей — в участке
@@ -248,6 +251,11 @@ def v_tesanitsa(rng, wood, props):
                      dict(kind="штабель брёвен", rect=rl, along="x"),
                      dict(kind="штабель тёса", rect=rt, along="x")],
                stacks=[dict(kind="штабель брёвен", parts=pl), dict(kind="штабель тёса", parts=pt)])
+    # вход во двор (геймдизайнер 02.12): спереди слева, коридор между козлами и штабелем брёвен — от края участка
+    # вглубь до заднего края штабеля; пара с бревном 6 м заходит по нему прямо
+    xa, xb = xk + 0.42, rl[0]
+    tot["yard_entry"] = dict(at=((xa + xb) / 2, -LOT[1] / 2), width=xb - xa, normal=(0.0, -1.0), depth_to=rl[3],
+                             between=("козлами с бревном", "штабелем брёвен"))
     tot["facts"] = ("участок 9×9: клеть для снасти 2,8×2,6 м, тонкий лес — 9 венцов на 1,9 м, конёк %.1f м, дрань; "
                     "козлы под половиной бревна 6 м в теске, по метру с концов; штабель 20 брёвен по 6 м высотой %.1f м, "
                     "штабель тёса по 6 м — 24 доски, высотой %.1f м; проходы между ними по 0,8 м и шире"

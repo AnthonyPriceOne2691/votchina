@@ -622,6 +622,24 @@ def end_zones(rect, along, ends, pts, margin=0.02):
     return int(m.sum())
 
 
+def entry_of(info, gd):
+    """Поле entry json стадий: где входят на постройку. У охотников — вход в сени (дверь избы внутри); у плотников —
+    вход во двор (геймдизайнер 02.12); у остальных нет (None)."""
+    if info.get("smoke_from"):
+        sf = info["smoke_from"]["at"]
+        return dict(at=gd(Vector((sf[0], sf[1], 0.0))), rule="вход в сени: дверь избы — внутри")
+    ye = info.get("yard_entry")
+    if not ye:
+        return None
+    return dict(at=gd(Vector((ye["at"][0], ye["at"][1], 0.0))), width_m=round(ye["width"], 3),
+                normal=gd(Vector((ye["normal"][0], ye["normal"][1], 0.0))), offset_m=round(ye["at"][0], 3), kind="двор",
+                depth_to_z=round(-ye["depth_to"], 3),
+                rule=("вход во двор: at — середина на краю участка в осях Godot, normal — наружу (+z — перед); width_m — "
+                      "ширина коридора между %s и %s; offset_m — сдвиг от середины участка по x; коридор прямой, от "
+                      "края участка вглубь до z = depth_to_z (задний край штабеля брёвен), без препятствий ниже 1,8 м: "
+                      "пара с бревном 6 м заходит гуськом, не поворачивая его" % ye["between"]))
+
+
 def flails_ok(fl, obstacles):
     """Цепы на току: размах reach от каждого молотильщика — не задевает соседа, изгородь и клади. Возвращает список
     «мимо». obstacles — точки (x, y) брёвен изгороди и клети ниже 2 м."""
@@ -1057,16 +1075,36 @@ def make_one(bid, seed, out, ao_samples):
             e0 = (x0 + y["ends"] / 2, (y0 + y1) / 2) if y["along"] == "x" else ((x0 + x1) / 2, y0 + y["ends"] / 2)
             if not end_zones(y["rect"], y["along"], y["ends"], np.array([(e0[0], e0[1], 0.5)])):
                 bad.append("подсадка «вещь у конца бревна на козлах» не поймана")
+    # вход во двор (плотники, геймдизайнер 02.12): коридор от края участка и полосы перед ним вглубь до заднего края
+    # штабеля — без препятствий ниже 1,8 м и не уже 0,8 м (пара с бревном идёт гуськом); подсадка — чурбак в коридоре
+    entry_chk = None
+    ye = info.get("yard_entry")
+    if ye:
+        ex0, ex1 = ye["at"][0] - ye["width"] / 2 + 0.02, ye["at"][0] + ye["width"] / 2 - 0.02
+        ey0, ey1 = -mod.LOT[1] / 2 - GAP_FRONT, ye["depth_to"]
+
+        def in_corridor(P):
+            return int(((P[:, 0] > ex0) & (P[:, 0] < ex1) & (P[:, 1] > ey0) & (P[:, 1] < ey1) & (P[:, 2] < 1.8)).sum())
+        busy = in_corridor(obst)
+        caught = in_corridor(np.array([(ye["at"][0], (ye["at"][1] + ye["depth_to"]) / 2, 0.4)])) > 0
+        entry_chk = dict(width_m=round(ye["width"], 3), depth_to_m=round(ye["depth_to"], 3), busy_points=busy,
+                         plant_caught=caught)
+        if busy or ye["width"] < 0.8:
+            bad.append("вход во двор: коридор %.2f м, препятствий в нём %d" % (ye["width"], busy))
+        if not caught:
+            bad.append("подсадка «чурбак во входе во двор» не поймана")
     # штабели двора честные (как кучи стройки, vpiles.pile_check): бревно на подкладках или на двух брёвнах ниже, доска
     # на подкладках и брусках, ничто не входит в другое; подсадки — кусок выше на 5 см, ниже на 3 см
     stacks_doc = []
     for st in info.get("stacks", []):
         phys, pbad = vpiles.pile_check([props.wood], st["parts"])
         plants = vpiles.pile_plants([props.wood], st["parts"])
+        loads, lbad = vpiles.load_check([props.wood], st["parts"], slotted=False)   # ноша — как в balance/goods.json
+        plants.update(vpiles.load_plants([props.wood], st["parts"], slotted=False))
         stacks_doc.append(dict(kind=st["kind"], pieces=phys["pieces"], unsupported=phys["unsupported"],
                                pairs_pen=phys["pairs_pen"], worst_support_gap_m=phys["worst_support_gap_m"],
-                               plants_caught=sum(plants.values()), plants=len(plants)))
-        bad += ["%s: %s" % (st["kind"], x) for x in pbad]
+                               loads=loads, plants_caught=sum(plants.values()), plants=len(plants)))
+        bad += ["%s: %s" % (st["kind"], x) for x in pbad + lbad]
         if not all(plants.values()):
             bad.append("%s: подсадки не пойманы: %s" % (st["kind"], [k for k, v in plants.items() if not v]))
     # кровли срубов не лежат одна на другой
@@ -1227,6 +1265,16 @@ def make_one(bid, seed, out, ao_samples):
         bad.append("куча за своей полосой на %.3f м" % strip_over)
     if plant_strip <= 0.0:
         bad.append("подсадка «куча за полосой» не поймана (%.3f)" % plant_strip)
+    # готовая постройка за участком (механика §12 «Проходы», геймдизайнер 02.12): сбоку и сзади не дальше 0,7 м,
+    # спереди — 2,2 м, по box_built_m; подсадки — постройка сдвинута назад, вперёд и вбок на 0,1 м за предел
+    lot_over_m, lbad = vpiles.lot_over(foot["box_built_m"], mod.LOT)
+    lot_plants = vpiles.lot_over_plants(foot["box_built_m"], mod.LOT)
+    bad += lbad
+    if not all(lot_plants.values()):
+        bad.append("подсадки «выступ за участок» не пойманы: %s" % [k for k, v in lot_plants.items() if not v])
+    foot["lot_over_m"] = lot_over_m
+    foot["rule"] += (" lot_over_m — выступ готовой постройки за участок по сторонам (box_built_m минус половина "
+                     "участка): сбоку и сзади не больше 0,7 м, спереди — 2,2 м (механика §12, проход между соседями 1,6 м).")
     allv = fin_list + [v for mb in (props, cloth, pwood) for v in mb.V]
     foot["box_any_height_m"] = {"-x": round(-min(v.x for v in allv), 3), "+x": round(max(v.x for v in allv), 3),
                                 "-z": round(max(v.y for v in allv), 3), "+z": round(-min(v.y for v in allv), 3)}
@@ -1289,8 +1337,7 @@ def make_one(bid, seed, out, ao_samples):
     doc = dict(
         model=name, glb=name + ".glb", mesh=name + "_mesh", props_glb=name + "_props.glb", seed=seed,
         variant=dict(n=mod.CHOSEN, title=var["title"], src=var["src"]), lot_m=list(mod.LOT), piles=piles,
-        door=door_doc, doors=doors_doc, entry=(dict(at=gd(Vector((info["smoke_from"]["at"][0], info["smoke_from"]["at"][1], 0.0))),
-                                                    rule="вход в сени: дверь избы — внутри") if info.get("smoke_from") else None),
+        door=door_doc, doors=doors_doc, entry=entry_of(info, gd),
         params=params, smoke=smoke, roof=roof_doc, walls=walls_doc, footprint=foot,
         rule=("Как у избы и амбара: одна сетка, у вершины номер куска во втором UV (u = n, Godot UV2.x), куски по "
               "порядку n. Кусок n открыт, когда сработано не меньше logs_share_after брёвен и boards_share_after тёса; "
@@ -1335,7 +1382,8 @@ def make_one(bid, seed, out, ao_samples):
                piles_gap_m=round(gap, 3), plant_gap_m=round(gap_plant, 3), piles_strip_over_m=round(strip_over, 3),
                plant_strip_over_m=round(plant_strip, 3), yard=yard_doc, roofs=n_roofs, fence=fence_doc,
                roof_gap_m=round(roof_gap, 3) if n_roofs > 1 else None, footprint=dict(
-                   box_m=foot["box_m"], box_built_m=foot["box_built_m"], box_any_height_m=foot["box_any_height_m"]),
+                   box_m=foot["box_m"], box_built_m=foot["box_built_m"], box_any_height_m=foot["box_any_height_m"],
+                   lot_over_m=foot["lot_over_m"], lot_over_plants=lot_plants), yard_entry=entry_chk,
                seconds=dict(geometry=round(t1 - t0, 2), checks=round(t2 - t1, 2), total=round(time.perf_counter() - t0, 2)),
                verdict="в порядке" if not bad else "мимо: " + "; ".join(bad))
     with open(os.path.join(out, name + ".json"), "w", encoding="utf-8") as fh:
