@@ -103,8 +103,33 @@ public static class StartBuildings
             }
             placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes, roof, roof?.Plan, cut, steep));
         }
+        overlapRoofs.Clear();
+        if (Fault == "overlap")
+            Overlap(parent, placed);
         return placed;
     }
+
+    /// <summary>
+    /// Подсадка overlap: копия первой избы на 2 м внутри неё — тела кровли и срубы соседей наложены (как у охотников-1,
+    /// разведка 9-01, п. 22): дым одной выталкивается в другую. Охрана дыма обязана сказать «сквозь постройки».
+    /// </summary>
+    static void Overlap(Node3D parent, List<Placed> placed)
+    {
+        if (placed.FirstOrDefault(p => p.Type == "house" && p.Node is not null && p.Roof is not null) is not { } first)
+            return;
+        var node = Res.Load<PackedScene>(first.Model).Instantiate<Node3D>();
+        node.Name = "overlap";
+        var place = first.Node!.Transform;
+        place.Origin += place.Basis.X * 2f;
+        node.Transform = place;
+        parent.AddChild(node);
+        // копии нет в ядре: в постройки сцены её не берём (сверка «окно = ядро» не про то) — тело и дым идут к первой избе
+        overlapRoofs.Add(new RoofPlace(first.Roof!, place));
+        int index = placed.IndexOf(first);
+        placed[index] = first with { Smoke = first.Smoke.Concat(SmokeOf(Stages(first.Model), place, 5.2f, first.Roof)).ToList() };
+    }
+
+    static readonly List<RoofPlace> overlapRoofs = [];
 
     /// <summary>Точки дыма модели (из её json стадий) для постройки на месте t — и для изб деревни замеров.</summary>
     public static IEnumerable<SmokeSource> SmokeOfModel(string model, Transform3D t, RoofBody? roof) => SmokeOf(Stages(model), t, 5.2f, roof);
@@ -118,7 +143,7 @@ public static class StartBuildings
 
     /// <summary>Тела кровли построек старта на их местах — дыму (столкновение) и охране.</summary>
     public static List<RoofPlace> RoofPlaces(IEnumerable<Placed> placed) =>
-        placed.Where(p => p.Roof is not null && p.Node is not null).Select(p => new RoofPlace(p.Roof!, p.Node!.Transform)).ToList();
+        placed.Where(p => p.Roof is not null && p.Node is not null).Select(p => new RoofPlace(p.Roof!, p.Node!.Transform)).Concat(overlapRoofs).ToList();
 
     /// <summary>Json стадий модели (bld_X.glb → bld_X_stages.json); нет — null.</summary>
     static JsonNode? Stages(string model) => Json(model.Replace(".glb", "_stages.json", StringComparison.Ordinal));

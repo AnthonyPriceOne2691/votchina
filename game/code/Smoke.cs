@@ -103,7 +103,7 @@ public partial class Smoke : Node3D
             float r = Radius(p), d = Roofs.Depth(p.At, r);
             if (Ground is not null)
                 d = MathF.Max(d, Ground(p.At.X, p.At.Z) - (p.At.Y - r));
-            if (d <= WindowLimits.SmokeInside)
+            if (d <= WindowLimits.SmokeInside && !Roofs.Inside(p.At))
                 continue;
             warmInside++;
             warmDepth = MathF.Max(warmDepth, d);
@@ -130,7 +130,7 @@ public partial class Smoke : Node3D
             foreach (var p in puffs)
             {
                 float d = Roofs.Depth(p.At, Radius(p));
-                if (d > WindowLimits.SmokeInside)
+                if (d > WindowLimits.SmokeInside || Roofs.Inside(p.At))   // и шар целиком внутри чужого сруба (наложенные тела)
                     crossing++;
                 worst = MathF.Max(worst, d);
                 if (Ground is not null && p.At.Y - Radius(p) < Ground(p.At.X, p.At.Z) - WindowLimits.SmokeInside)
