@@ -18,6 +18,12 @@ public partial class Lupa : Node
 
     readonly List<LupaCut> cuts = [];
     Button button = null!;
+    LupaCut? last, prev;
+
+    /// <summary>Подсадки самопроверки: lupatwo — прежняя остаётся наведённой; lupadelay — на переходе ждёт задержку 0,15 с.</summary>
+    public static string Fault { get; set; } = "";
+
+    public IReadOnlyList<LupaCut> Cuts => cuts;
 
     public void Add(LupaCut cut) => cuts.Add(cut);
 
@@ -43,13 +49,25 @@ public partial class Lupa : Node
 
     public override void _Process(double delta)
     {
+        Assign(Pinned ?? (Active ? Under() : null));
+    }
+
+    /// <summary>
+    /// Наведена одна постройка (или ни одной). Навели на другую — прежняя отпускается сразу, без задержки 0,15 с: на
+    /// переходе больше наполовину открыта одна.
+    /// </summary>
+    public void Assign(LupaCut? best)
+    {
         bool night = Clock.Hour < 5f || Clock.Hour >= 21f;
-        var best = Pinned ?? (Active ? Under() : null);
+        if (best is not null && last is not null && last != best && Fault != "lupadelay")
+            last.Release();
         foreach (var cut in cuts)
         {
             cut.Night = night;
-            cut.Hovered = cut == best;
+            cut.Hovered = cut == best || (Fault == "lupatwo" && cut == prev && best is not null);
         }
+        if (best is not null && best != last)
+            (prev, last) = (last, best);
     }
 
     /// <summary>Ближайшая постройка под курсором.</summary>
