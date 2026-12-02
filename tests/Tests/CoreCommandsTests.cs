@@ -292,6 +292,27 @@ public static class CoreCommandsTests
             "итог — время лучшего повтора по размерам и нечестные карты: строка для шапки сводки (проверка 30.11)");
     }
 
+    [Test("проверка 30.11: speed — «проба», когда меньше пробы плана хоть одно: карт, суток или повторов; ровно план и больше — не проба")]
+    public static void Speed_probe_is_any_count_below_the_plan()
+    {
+        static string Total(params string[] args)
+        {
+            using var o = new StringWriter();
+            int code = SpeedCommand.Run(Repo.Root, args, o, TextWriter.Null, null,
+                (b, cells, maps, days, _) => new SpeedCommand.Sample(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 10));
+            Assert.Equal(0, code, string.Join(' ', args) + ": " + o);
+            return o.ToString().Split('\n').Single(l => l.StartsWith("итог: ", StringComparison.Ordinal));
+        }
+        const int M = SpeedCommand.Maps, D = SpeedCommand.Days, R = SpeedCommand.Repeats;
+        foreach (string[] below in new[] { new[] { $"{M - 1}", $"{D}", $"{R}" }, [$"{M}", $"{D - 1}", $"{R}"], [$"{M}", $"{D}", $"{R - 1}"] })
+            Assert.Contains($" — проба, не {M} × {D} × {R};", Total(below), "меньше плана хоть одно — проба: " + string.Join(' ', below));
+        foreach (string[] full in new[] { Array.Empty<string>(), [$"{M}", $"{D}", $"{R}"], [$"{M + 1}", $"{D + 1}", $"{R + 1}"] })
+        {
+            string t = Total(full);
+            Assert.False(t.Contains("проба", StringComparison.Ordinal), $"по умолчанию, ровно план и больше — не проба ({string.Join(' ', full)}): {t}");
+        }
+    }
+
     [Test("проверка 30.11: speed — порог из строки плана: столбцы этапов и порога не путаются")]
     public static void Speed_plan_line_columns() => InRoot(
         root => File.WriteAllText(Path.Combine(root, "docs", "план.md"), "| Проба | Этапы | Порог |\n|---|---|---|\n| Скорость ядра | ЭТАП | ПОРОГ |\n"),

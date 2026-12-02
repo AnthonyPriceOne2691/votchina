@@ -25,15 +25,22 @@ public static class Runs
     public sealed record RunFile(Kind Kind, string[]? Lines, string? Error);
 
     /// <summary>
-    /// Отпечаток кода — SHA-256 по байтам ядра (Votchina.Core.dll) и стенда (stand.dll), что сейчас работают (проверка 30.11:
-    /// правка генератора или суда при тех же таблицах оставляла «таблицы те же — в норме»). Сборка детерминированная
-    /// (Directory.Build.props): те же исходники — те же байты, а копия сборки, из которой идут maps и speed, — та же сборка.
+    /// Отпечаток кода — SHA-256 по байтам сборок <see cref="CodeFiles"/>, первые 8 знаков (проверка 30.11: правка генератора
+    /// или суда при тех же таблицах оставляла «таблицы те же — в норме»). Сборка детерминированная (Directory.Build.props):
+    /// те же исходники — те же байты, а копия сборки, из которой идут maps и speed, — та же сборка.
     /// </summary>
-    public static string Code() => code ??= Print(typeof(MapGen).Assembly.Location, typeof(Runs).Assembly.Location);
+    public static string Code() => code ??= Print(CodeFiles);
 
     static string? code;
 
-    static string Print(params string[] files)
+    /// <summary>
+    /// Сборки, по которым идут maps и speed, — те, что сейчас работают: ядро (Votchina.Core.dll) и стенд (stand.dll). Всё,
+    /// что стенд берёт не из .NET, — здесь же; новый пакет или проект без строки тут ловит тест (проверка 30.11: отпечаток
+    /// без stand.dll не видел правки суда).
+    /// </summary>
+    public static IReadOnlyList<string> CodeFiles { get; } = [typeof(MapGen).Assembly.Location, typeof(Runs).Assembly.Location];
+
+    static string Print(IEnumerable<string> files)
     {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (string f in files) sha.AppendData(File.ReadAllBytes(f));
