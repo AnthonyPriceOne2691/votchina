@@ -80,6 +80,27 @@ internal static class LoadChecks
         }
         Walk(data.Time.Walk, errors);
         if (data.Map.Tracks is { } t) Tracks(t, errors);
+        if (data.Map.Meet is { } m) Meet(m, data, errors);
+    }
+
+    /// <summary>
+    /// Числа встречных (13.5) — при загрузке, как у троп (проверка core/physics 30.11: yield_ticks −1 грузился, и свежее
+    /// сохранение потом не грузилось). Без раздела tracks нет ширины троп — «узко» было бы везде, и класть уступке некуда.
+    /// abreast_from больше нуля; уступка — от 1 тика и не дольше игрового часа; лишняя натоптанность — от нуля.
+    /// </summary>
+    static void Meet(MeetSection m, BalanceData data, List<LoadError> errors)
+    {
+        var bad = new List<(string Name, string Text)>();
+        if (data.Map.Tracks is null) bad.Add(("", "встречным нужен раздел tracks: узко или плечом — по ширине тропы, а её даёт он"));
+        if (m.AbreastFrom.V is { } wide && wide.Raw <= 0) bad.Add((".abreast_from", $"{wide} м: плечом — от ширины больше нуля, иначе узко не бывает"));
+        if (m.YieldTicks.V is { } ticks)
+        {
+            if (ticks.Raw < Fx.Scale) bad.Add((".yield_ticks", $"{ticks}: уступка — от 1 тика; меньше — не уступка, и сохранение с ней не грузится"));
+            else if (data.Time.Clock.HourTicks.V is { } hour && ticks > hour)
+                bad.Add((".yield_ticks", $"{ticks}: уступка — не дольше игрового часа, {hour} тиков: это шаг в обочину, а не стоянка"));
+        }
+        if (m.YieldWear.V is { } wear && wear.Raw < 0) bad.Add((".yield_wear", $"{wear}: лишняя натоптанность шага в обочину — от нуля"));
+        foreach (var (name, text) in bad) errors.Add(new("map.json", "map.meet" + name, null, text));
     }
 
     /// <summary>

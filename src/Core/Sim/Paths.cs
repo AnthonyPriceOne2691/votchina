@@ -122,6 +122,9 @@ public sealed partial class Game
             budget -= q.Building != 0 ? FieldPath(r, q.Building) : Finder.Find(this, r.Y * W.Map.Size + r.X, q.To, q.Free, r.Path);
             r.PathAt = 0;
             r.Progress = 0;
+            // уступка — часть хода по прежнему пути: новый путь, даже пустой, — новый ход. Иначе пустой путь с уступкой не
+            // грузился из сохранения (проверка core/physics 30.11); встречный на новом пути — новая встреча
+            r.Hold = 0;
         }
         PathNodesLastTick = PathNodesPerTick - budget;
     }

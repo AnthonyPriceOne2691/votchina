@@ -9,9 +9,10 @@ namespace Votchina.Tests;
 /// <summary>
 /// Встречные на тропе (механика 13.5, заявка «ширина и встречные»). Разделов tracks и meet в таблицах ещё нет — числа
 /// внесёт геймдизайнер, — поэтому таблицы здесь с патчем: тропы как в <see cref="TracksTests"/>, abreast_from 1,2 м,
-/// yield_ticks 15, yield_wear 1 проход; двери посередине. Карта — луг 32×32, тропа по ряду 10.
+/// yield_ticks 15, yield_wear 1 проход; двери посередине. Карта — луг 32×32, тропа по ряду 10. Циклы тиков — с пределом:
+/// зависший житель должен ронять тест, а не вешать гейт. Правки по проверке core/physics 30.11 — в MeetPhysicsTests.cs.
 /// </summary>
-public static class MeetTests
+public static partial class MeetTests
 {
     const int Row = 10, Yield = 15;
 
@@ -53,15 +54,19 @@ public static class MeetTests
         return r.Data ?? throw new InvalidOperationException("таблицы со встречами не загрузились: " + string.Join("; ", r.Errors.Select(e => $"{e.Path}: {e.Text}")));
     }
 
-    /// <summary>Луг с тропой по ряду 10 (x 1–22) в passes проходов; water — ряд воды под или над тропой (0 — нет).</summary>
-    static Game Trail(int passes, int water = 0)
+    /// <summary>
+    /// Луг с тропой по ряду 10 (x 1–toX) в passes проходов; water — ряд воды под или над тропой (0 — нет); edit — правка
+    /// карты до начала партии (покрытие, деревья, вода), season — время года.
+    /// </summary>
+    static Game Trail(int passes, int water = 0, Action<MapData>? edit = null, Season season = Season.Summer, int toX = 22)
     {
         var m = new MapData(32) { StartX = 24, StartY = 24 };
         Array.Fill(m.Height, (short)100);
         if (water != 0)
             for (int x = 0; x < 32; x++) m.LandLayer[m.Index(x, Row + water)] = (byte)Land.Water;
-        var g = Game.New(T, new Settings(1, 32, Season.Summer), m);
-        for (int x = 1; x <= 22; x++) g.W.Map.Wear[g.W.Map.Index(x, Row)] = passes * 1000;
+        edit?.Invoke(m);
+        var g = Game.New(T, new Settings(1, 32, season), m);
+        for (int x = 1; x <= toX; x++) g.W.Map.Wear[g.W.Map.Index(x, Row)] = passes * 1000;
         g.Advance(g.Clock.HourTicks + 1); // ступени по натоптанности
         g.DrainEvents();
         return g;
@@ -154,18 +159,22 @@ public static class MeetTests
         Assert.True(false, "уступки не было");
     }
 
+    /// <summary>Тропа шире 1,2 м, но ещё не дорога: 200 проходов — около 1,4 м (ступень «тропа» — до 300).</summary>
+    const int WideTrail = 200;
+
     [Probe("встречные: плечом")]
     [Test("13.5")]
     public static void Wide_trail_nobody_waits()
     {
-        var alone = Trail(400);
+        var alone = Trail(WideTrail);
         var (a0, b0) = Pair(alone, 2, 19);
         int soloA = Go(alone, a0, 19, b0, -1).ArriveA;
-        var alone2 = Trail(400);
+        var alone2 = Trail(WideTrail);
         var (a1, b1) = Pair(alone2, 2, 19);
         int soloB = Go(alone2, a1, -1, b1, 2).ArriveB;
-        var g = Trail(400);
-        Assert.True(g.TrackWidthCm(10, Row) >= 120, $"дорога шире 1,2 м: {g.TrackWidthCm(10, Row)} см");
+        var g = Trail(WideTrail);
+        Assert.True(g.TrackWidthCm(10, Row) >= 120, $"тропа шире 1,2 м: {g.TrackWidthCm(10, Row)} см");
+        Assert.Equal(Surface.Path, (Surface)g.W.Map.SurfaceLayer[g.W.Map.Index(10, Row)], "и это тропа, не дорога");
         var (a, b) = Pair(g, 2, 19);
         var run = Go(g, a, 19, b, 2);
         Assert.Equal((soloA, soloB), (run.ArriveA, run.ArriveB), "никто не ждёт");
@@ -182,7 +191,7 @@ public static class MeetTests
         // прежде «встреча плечом» терялась, если к шагу первым подходил больший номер
         foreach (var (delayA, delayB) in new[] { (0, 6), (6, 0) })
         {
-            var g = Trail(400);
+            var g = Trail(WideTrail);
             var (a, b) = Pair(g, 2, 19);
             var events = new List<GameEvent>();
             for (int t = 1; t <= 1000; t++)
@@ -410,8 +419,9 @@ public static class MeetTests
         var lb = loaded.FindResident(b.Id)!;
         Assert.Equal(b.Hold, lb.Hold, "уступка — в сохранении");
         var la = loaded.FindResident(a.Id)!;
-        while ((la.X, la.Y) != (19, Row) || (lb.X, lb.Y) != (2, Row)) loaded.Tick();
-        while ((wa.X, wa.Y) != (19, Row) || (wb.X, wb.Y) != (2, Row)) whole.Tick();
+        for (int k = 0; k < 3000 && ((la.X, la.Y) != (19, Row) || (lb.X, lb.Y) != (2, Row)); k++) loaded.Tick();
+        for (int k = 0; k < 3000 && ((wa.X, wa.Y) != (19, Row) || (wb.X, wb.Y) != (2, Row)); k++) whole.Tick();
+        Assert.True((la.X, la.Y, lb.X, lb.Y) == (19, Row, 2, Row), "после загрузки оба дошли");
         Assert.Equal(whole.W.Tick, loaded.W.Tick, "пришли в тот же тик");
         Assert.Equal(whole.Hash(), loaded.Hash(), "и та же игра");
         Assert.True(all.ArriveB > 0, "без сохранения тоже пришли");
