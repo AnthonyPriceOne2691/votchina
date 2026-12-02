@@ -98,14 +98,17 @@ internal static class Sites
         {
             int x = i % map.Size, y = i / map.Size;
             var land = map.LandAt(x, y);
-            if (!map.BuildableLand(x, y)) return Outcome.No(LandCode(land), $"клетка ({x}, {y}): {LandRu(land)} — здесь не строят");
+            if (!BuildGround.Buildable(land)) return Outcome.No(LandCode(land), $"клетка ({x}, {y}): {LandRu(land)} — здесь не строят");
+            if (!map.BuildableLand(x, y)) return Outcome.No("rock", $"клетка ({x}, {y}): скала — здесь не строят, её ломают камнетёсы с соседней клетки");
             if (map.HasTree(x, y)) return Outcome.No("tree", $"клетка ({x}, {y}): дерево — место сначала расчистят лесорубы (14.1)");
         }
         foreach (int i in nb.Front)
         {
             int x = i % map.Size, y = i / map.Size;
             var land = map.LandAt(x, y);
-            if (!map.Walkable(x, y)) return Outcome.No(LandCode(land), $"клетка ({x}, {y}) перед постройкой: {LandRu(land)} — крыльцу и ступеням нужна суша");
+            if (!map.Walkable(x, y))
+                return land is Land.Water or Land.Bog ? Outcome.No(LandCode(land), $"клетка ({x}, {y}) перед постройкой: {LandRu(land)} — крыльцу и ступеням нужна суша")
+                    : Outcome.No("rock", $"клетка ({x}, {y}) перед постройкой: скала — крыльцу и ступеням нужно место");
         }
         foreach (int i in nb.Cells)
             foreach (var o in g.W.Buildings)

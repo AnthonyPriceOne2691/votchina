@@ -164,10 +164,16 @@ public sealed class MapData
     public static int Dist2(int x1, int y1, int x2, int y2) => (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2);
 
     /// <summary>По суше можно пройти: не вода и не болото (заявка «край и карта», 29.11).</summary>
-    public bool Walkable(int x, int y) => LandAt(x, y) is not (Land.Water or Land.Bog);
+    public bool Walkable(int x, int y) => WalkableAt(Index(x, y));
+
+    /// <summary>
+    /// По клетке можно пройти: не вода, не болото и не скала. Камень для ломки — скала во всю клетку: клетка закрыта, камнетёс
+    /// бьёт её с соседней, как в «Войне и мире» (решение геймдизайнера 02.12); для достижимости по суше (3.5) это препятствие.
+    /// </summary>
+    public bool WalkableAt(int i) => LandLayer[i] is not ((byte)Land.Water or (byte)Land.Bog) && ItemLayer[i] != (byte)Item.StoneDeposit;
 
     /// <summary>Под постройку годится по виду земли (<see cref="BuildGround.Buildable"/>).</summary>
-    public bool BuildableLand(int x, int y) => BuildGround.Buildable(LandAt(x, y));
+    public bool BuildableLand(int x, int y) => BuildGround.Buildable(this, Index(x, y));
 
     /// <summary>
     /// Высота суши в клетке, см: у воды — средняя соседней суши (как у окна, NearLand), нет соседней суши — своя. По ней кольцо
@@ -198,6 +204,13 @@ public static class BuildGround
 {
     /// <summary>Под постройку годится по виду земли: не вода, не болото, не камень (заявка «край и карта», 29.11).</summary>
     public static bool Buildable(Land land) => land is not (Land.Water or Land.Bog or Land.Stone);
+
+    /// <summary>Клетка карты под постройку: земля годится (<see cref="Buildable(Land)"/>) и на ней нет скалы — она во всю клетку.</summary>
+    public static bool Buildable(MapData map, int i)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        return Buildable((Land)map.LandLayer[i]) && map.ItemLayer[i] != (byte)Item.StoneDeposit;
+    }
 
     /// <summary>Перепад высот под постройкой не больше (buildings.json, construction.slope_max), в сантиметрах — порог в одном месте.</summary>
     public static int SlopeCm(BalanceData b)
