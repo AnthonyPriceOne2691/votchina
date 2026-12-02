@@ -91,6 +91,7 @@ public static class SceneCheck
         Bounds(bad, game.W.Map, ground, near);
         bad.AddRange(ground.SeamMismatches().Take(5));
         WindNumbers(bad);
+        DeclareCases(bad);
         return bad;
     }
 
@@ -283,6 +284,25 @@ public static class SceneCheck
             }
         if (broken > 0)
             bad.Add(string.Create(CultureInfo.InvariantCulture, $"узлов сетки вне высот четырёх ближних середин: {broken}, до {worst:0.###} м"));
+    }
+
+    /// <summary>
+    /// Сверка объявлений параметров шейдера стройки (StartBuildings.DeclaredIn): чужое имя с тем же началом и
+    /// закомментированное объявление — не в счёт, честное (и vec4) — в счёт.
+    /// </summary>
+    static void DeclareCases(List<string> bad)
+    {
+        (string Code, bool Want)[] cases =
+        [
+            ("instance uniform float stakes_until = 0.0;", true),
+            ("instance uniform vec4 stakes_until;", true),
+            ("instance uniform float stakes_until2 = 0.0;", false),
+            ("// instance uniform float stakes_until = 0.0;", false),
+            ("/* instance uniform float stakes_until; */", false),
+        ];
+        foreach (var (code, want) in cases)
+            if (StartBuildings.DeclaredIn(code, "stakes_until") != want)
+                bad.Add($"объявление шейдера сверено неверно: «{code}» — {(want ? "не засчитано" : "засчитано за stakes_until")}");
     }
 
     /// <summary>Ветер с запада (270°) — на восток (+X), с севера (0°) — на юг (+Z), с востока — на запад, с юга — на север.</summary>
