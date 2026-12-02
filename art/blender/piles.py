@@ -81,12 +81,14 @@ def main():
     counts = dict(logs=sorted({c[0] for c in costs.values() if c[0]}),
                   planks=sorted({c[1] for c in costs.values() if c[1]}))
     models = []
+    # кучи построек под навесом (амбар) — на двух подкладках ±1,6 м, мимо линий лаг (геймдизайнер 02.12)
+    two = {(k, x) for bid in vpiles.UNDER_CANOPY for k, x in zip(("logs", "planks"), vpiles.site_cost(bid)) if x}
     for kind in ("logs", "planks"):
         for n in counts[kind]:
             # своё зерно у каждой кучи: куча на n мест не зависит от того, какие ещё числа есть в цене
             rng = random.Random(A.seed * 7919 + (1000 if kind == "logs" else 2000) + n)
             make = vpiles.site_logs if kind == "logs" else vpiles.site_planks
-            mbs, info, parts = make(rng, A.seed, n)
+            mbs, info, parts = make(rng, A.seed, n, skid_ys=vpiles.SKIDS_TWO if (kind, n) in two else None)
             models.append((vpiles.site_glb(kind, n)[:-4], mbs, True, info, parts))
     carry, info_c = vpiles.log_carry(carry_rng(A.seed), A.seed)
     models.append(("bld_log_carry", [carry], False, info_c, None))

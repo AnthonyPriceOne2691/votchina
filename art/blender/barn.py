@@ -82,7 +82,10 @@ def build(seed):
     walls = [wood.V[pc["v0"]:pc["v1"]] for pc in wood.rec if pc["role"] == "wall" and pc["kind"] == "log"]
     wall_v = [v for pts in walls for v in pts if v.z < 0.6]
     r3 = random.Random(seed * 7919 + 4243)
-    for x, y, zb, zt in vbase.plinth_specs(vroof.boxes_from_logs(walls), G["r"], G["z0"] - G["r"]):
+    boxes = vroof.boxes_from_logs(walls)
+    wood.ground_ref = dict(boxes=[(b.x0, b.x1, b.y0, b.y1) for b in boxes], r=G["r"], stones=[])   # опора в участке
+    for x, y, zb, zt in vbase.plinth_specs(boxes, G["r"], G["z0"] - G["r"]):
+        wood.ground_ref["stones"].append((x, y))
         near = [v.z for v in wall_v if abs(v.x - x) < 0.25 and abs(v.y - y) < 0.25]
         wood.cur = len(wood.rec)
         n0 = len(wood.V)
@@ -277,8 +280,9 @@ def main():
                   rule="как у избы: height — стена до верха верхнего венца, м; для лупы окна (вырез выше верха стен)")
     # Запас амбара (геймдизайнер 30.11): штабели под навесом по местам, как кучи стройки — тот же шейдер, pieces_open =
     # сколько мест занято; место — одна ноша из balance/goods.json (02.12: ноша тёса — доска). До плеча (1,6 м):
-    # брёвна «в замок» по 7 и 6 — 46 брёвен по 6 м; тёс — 150 досок 6 м × 0,22 × 0,05, 25 слоёв по 6, бруски через
-    # 5 слоёв, лежит на лагах навеса (своих подкладок нет: лаги — те, что в сетке амбара). Видны у готового амбара.
+    # брёвна — 46 по 6 м рядами по 7 и 6 «в замок» на лагах навеса, крайние держат колья (геймдизайнер 02.12); тёс —
+    # 150 досок 6 м × 0,22 × 0,05, 25 слоёв по 6, бруски через 5 слоёв, на лагах. Своих подкладок нет: лаги — те, что
+    # в сетке амбара. Видны у готового амбара.
     t3 = time.perf_counter()
     lag_pts = [np.array([tuple(v) for v in pts]) for pn, pts in by.items()
                if seq[pn]["stage"].split("#")[0] == "canopy" and max(v.z for v in pts) < 0.2]
@@ -290,13 +294,14 @@ def main():
                if y0_ - 0.1 < P[:, 1].mean() < y1_ + 0.1]
         return sorted(round(float(L_[:, 1].mean()), 3) for L_ in loc), max(float(L_[:, 2].max()) for L_ in loc), loc
     rs = random.Random(A.seed * 7919 + 77)
-    parts_l = []
-    stock_l, info_sl = vpiles.pile_logs(rs, A.seed, slots=STOCK_LOGS, per_slot=1, per_row=7, nest=True,
-                                        skid_over=0.02, radius=(0.105, 0.12), parts=parts_l)
+    vpiles.pile_logs(rs, A.seed, slots=STOCK_LOGS, per_slot=1, per_row=7, nest=True, skid_over=0.02,
+                     radius=(0.105, 0.12))                # поток случайностей — как до 02.12: запас тёса прежний
     ys_p, top_p, lag_p = lags_of(yb0, yb1)
-    lag_l = lags_of(ya0, ya1)[2]
+    ys_l, top_l, lag_l = lags_of(ya0, ya1)
     stock_p, info_sp, parts_p = vpiles.site_planks(rs, A.seed, STOCK_PLANKS, per_layer=6, bat_every=5,
                                                    lags=(ys_p, top_p))
+    stock_l, info_sl, parts_l = vpiles.stock_logs(random.Random(A.seed * 7919 + 78), A.seed, STOCK_LOGS,
+                                                  lags=(ys_l, top_l, lag_l))
     # ноша — как в balance/goods.json (vpiles.load_check): длина, доска не шире бревна, на месте одна ноша; тёс на
     # лагах — физика кучи (vpiles.pile_check с лагами как опорами); у каждой проверки подсадки
     stock_chk = {}
@@ -305,15 +310,12 @@ def main():
         loads_, lbad_ = vpiles.load_check(mbs_, prt_)
         phys_, pbad_ = vpiles.pile_check(mbs_, prt_, fixed=fixed_)
         plants_ = vpiles.load_plants(mbs_, prt_)
-        if key == "planks":
-            plants_.update(vpiles.pile_plants(mbs_, prt_, fixed=fixed_))
-            bad.extend("запас тёса: %s" % x for x in pbad_)
-        bad.extend("запас %s: %s" % ({"logs": "брёвен", "planks": "тёса"}[key], x) for x in lbad_)
+        plants_.update(vpiles.pile_plants(mbs_, prt_, fixed=fixed_))
+        bad.extend("запас %s: %s" % ({"logs": "брёвен", "planks": "тёса"}[key], x) for x in pbad_ + lbad_)
         if not all(plants_.values()):
             bad.append("запас %s: подсадки не пойманы: %s" % (key, [k for k, v in plants_.items() if v is False]))
         stock_chk[key] = dict(loads=loads_, physics=phys_, physics_bad=pbad_, plants=plants_)
-    stock_chk["logs"]["physics_note"] = ("штабель брёвен запаса — прежний (в замок 7 и 6 на своих подкладках): физика "
-                                         "замерена, но не в вердикте — до решения по штабелю")
+    stock_chk["logs"]["info"] = info_sl
     stock_glbs, stock_box = {}, {}
     for key, nm, mbs in (("logs", name + "_stock_logs", stock_l), ("planks", name + "_stock_planks", stock_p)):
         if any(g.manifold_errors(m_) for m_ in mbs) or min(g.signed_volume(m_) for m_ in mbs) <= 0:
@@ -354,6 +356,14 @@ def main():
                    True))
     pv = props.V + props.cloth.V + props.wood.V
     fparts += [("кули", [v for v in pv if v.x < 0]), ("кадь", [v for v in pv if v.x > 0])]
+    # всё, что ниже 1,8 м и не вошло в части выше (свесы кровли, концы слег), — стена (механика §12, 02.12); лаги
+    # навеса лежат под штабелями, столбы — свои части
+    used = set(wall_keys) | {"floor", "vymostka", "mark"}
+    fparts += vpiles.low_parts([np.array([tuple(v) for v in pts]) for pn, pts in by.items()
+                                if seq[pn]["stage"].split("#")[0] not in used and not (
+                                    seq[pn]["stage"].split("#")[0] == "canopy" and (
+                                        max(v.z for v in pts) < 0.2 or
+                                        max(v.z for v in pts) - min(v.z for v in pts) > 1.0))])
     sparts = [pile_part("штабель брёвен", [0.0, 0.0, -(ya0 + ya1) / 2], stock_box["logs"], 90.0),
               pile_part("штабель тёса", [0.0, 0.0, -(yb0 + yb1) / 2], stock_box["planks"], 90.0)]
     pparts = [pile_part({"logs": "куча брёвен", "planks": "куча тёса"}[k], piles[k]["pos"], pboxes[k], 90.0)
@@ -398,14 +408,40 @@ def main():
         bad.append("подсадка «куча за полосой» не поймана (%.3f)" % plant_strip)
     # готовая постройка за участком (механика §12 «Проходы», геймдизайнер 02.12): сбоку и сзади не дальше 0,7 м,
     # спереди — 2,2 м, по box_built_m; подсадки — амбар сдвинут назад, вперёд и вбок на 0,1 м за предел
-    lot_over_m, lbad = vpiles.lot_over(foot["box_built_m"], bld_barn.LOT)
-    lot_plants = vpiles.lot_over_plants(foot["box_built_m"], bld_barn.LOT)
+    lot_over_m, lbad = vpiles.lot_over(foot, bld_barn.LOT)
+    lot_plants = vpiles.lot_over_plants(foot, bld_barn.LOT, fparts)
     bad += ["физика: " + x for x in lbad]
     if not all(lot_plants.values()):
         bad.append("подсадки «выступ за участок» не пойманы: %s" % [k for k, v in lot_plants.items() if not v])
     foot["lot_over_m"] = lot_over_m
-    foot["rule"] += (" lot_over_m — выступ готовой постройки за участок по сторонам (box_built_m минус половина "
-                     "участка): сбоку и сзади не больше 0,7 м, спереди — 2,2 м (механика §12, проход между соседями 1,6 м).")
+    vpiles.foot_rule(foot)
+    # опора в участке (механика 14.9, геймдизайнер 02.12) — как bld_game.py; лаги навеса на земле — в счёт, запас — нет
+    gr = wood.ground_ref
+    rr = gr["r"]
+    axes_ = [("клеть %d" % (k + 1), x0 + rr, x1 - rr, y0 + rr, y1 - rr)
+             for k, (x0, x1, y0, y1) in enumerate(gr["boxes"])]
+    stones_ = [("камень", x, y) for x, y in gr["stones"]]
+    gnm = {"stones": "камень", "base": "нижний венец", "canopy": "навес: столб или лага", "floor": "пол сеней",
+           "vymostka": "вымостка", "mark": "колышек разметки"}
+    on_, hang_ = vpiles.ground_parts(
+        [(gnm.get(seq[pn]["stage"].split("#")[0], seq[pn]["stage"]), [tuple(v) for v in pts],
+          seq[pn].get("role") == "wall" and seq[pn].get("kind") == "log")
+         for pn, pts in by.items()] + [("предмет двора", [tuple(v) for v in pv], False)],
+        gr["boxes"])
+    ground_doc, gbad = vpiles.ground_check(bld_barn.LOT, on_, axes_, stones_, hang_)
+    ground_doc["plants"] = vpiles.ground_plants(bld_barn.LOT, on_, axes_, stones_)
+    bad += ["опора: " + x for x in gbad]
+    if not all(ground_doc["plants"].values()):
+        bad.append("подсадки «опора в участке» не пойманы: %s" % [k for k, v in ground_doc["plants"].items() if not v])
+    # куча стройки не входит ни в один кусок постройки (геймдизайнер 02.12): все куски готового амбара, без разбора
+    # стадий; подсадки — куча на стене и подкладка кучи тёса в лаге навеса
+    pmesh = {k: vpiles.pile_mesh(os.path.join(pdir, vpiles.site_glb(k, cost[k])), piles[k]["pos"], 90.0)
+             for k in pboxes}
+    into, ibad = vpiles.into_check(wood.V, wood.F, pmesh)
+    into_plants = vpiles.into_plants(wood.V, wood.F, pmesh, {"подкладка в лаге": ("planks", (1.0, 0.0, 0.0))})
+    bad += ibad
+    if not all(into_plants.values()):
+        bad.append("подсадки «куча в постройке» не пойманы: %s" % [k for k, v in into_plants.items() if not v])
     av = [v for pn, pts in by.items() if seq[pn]["stage"] != "mark" for v in pts]
     foot["box_any_height_m"] = {"-x": round(-min(v.x for v in av), 3), "+x": round(max(v.x for v in av), 3),
                                 "-z": round(max(v.y for v in av), 3), "+z": round(-min(v.y for v in av), 3)}
@@ -462,7 +498,8 @@ def main():
               stock=dict(glb={k: v["bytes"] for k, v in stock_glbs.items()},
                          triangles={k: v["triangles"] for k, v in stock_glbs.items()}, seconds=stock_s,
                          planks=dict(info_sp), checks=stock_chk, height_m=round(stock_h, 3)),
-              lot_over=dict(over_m=lot_over_m, plants=lot_plants),
+              lot_over=dict(over_m=lot_over_m, plants=lot_plants), piles_into=dict(inside=into, plants=into_plants),
+              ground=ground_doc,
               pieces=len(plist), stages=len(st_list), first_board=first_board,
               seconds=dict(geometry=round(t1 - t0, 2), ao=round(t2 - t1, 2), total=round(time.perf_counter() - t0, 2)))
     with open(os.path.join(A.out, name + ".json"), "w", encoding="utf-8") as fh:

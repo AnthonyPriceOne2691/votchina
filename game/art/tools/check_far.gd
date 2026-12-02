@@ -6,7 +6,11 @@ extends SceneTree
 # - есть уровни детализации (meshes/generate_lods), и каждый следующий легче; есть сетка тени для глубины
 #   (meshes/create_shadow_meshes) с теми же уровнями;
 # - шейдер — без discard, без правки вершин, без прозрачности, с отсечением задних граней. Иначе Godot не пустит её
-#   в общий простой материал глубины и теней, и выигрыша нет. Код читается с раскрытыми #include и #ifdef (shader_pre.gd).
+#   в общий простой материал глубины и теней, и выигрыша нет. Код читается с раскрытыми #include и #ifdef (shader_pre.gd);
+# - дверь (куски стадии «door» из json стадий) — свой узел door (клиент и ведущий, 02.12: днём окно открывает её шейдером
+#   стройки, а wood_done вершины не двигает): в корпусе кусков двери нет, в узле — только они, у узла нет своего сдвига
+#   и поворота (вершины в осях модели), материал — wood_izba.tres. Корпус и дверь вместе — все треугольники стройки без
+#   колышков. Как сетка по кускам дверь идёт и в проверку ниже.
 # По каждой сетке по кускам (шейдер wood_build: стройка, кучи, запас амбара, бревно-ноша) — уровней детализации и сетки
 # тени нет: Godot при упрощении склеил бы места и куски (так было у штабелей запаса амбара, найдено 02.12).
 # Оболочка тени <имя>_shadow.glb (пока только пробы, far_lod.py --shadow) — если лежит: материал shadow_only.tres,
@@ -18,6 +22,7 @@ extends SceneTree
 # - шейдер стройки (у него discard и правка вершин);
 # - материал стройки на готовой;
 # - потерянный треугольник;
+# - дверь: кусок двери в корпусе, чужой кусок в узле, узел со сдвигом, материал готовой на двери, узла нет;
 # - у оболочки, если она есть, — снятый треугольник и верх на метр ниже.
 # Запуск: game/godot.sh tool res://art/tools/check_far.gd [--fault]
 # Печатает CHECK_FAR {…}; ошибка — код 1.
@@ -25,6 +30,8 @@ extends SceneTree
 const ShaderPre := preload("res://art/tools/shader_pre.gd")
 const MODELS := "res://art/models"
 const DONE_MAT := "res://art/materials/wood_done.tres"
+const DOOR_MAT := "res://art/materials/wood_izba.tres"
+const DOOR_NODE := "door"
 const SHADOW_MAT := "res://art/materials/shadow_only.tres"
 const PIECE_SHADERS := ["res://art/shaders/wood_build.gdshader", "res://art/shaders/wood_build_lupa.gdshader"]
 const TOP_TOL := 0.05   # м: верх оболочки тени ниже конька готовой не больше чем на столько
@@ -69,6 +76,84 @@ func _one_mesh(path: String, bad: Array) -> Array:
 			bad.append("%s: поверхностей %d — жду одну" % [path, surf.size()])
 		return []
 	return [surf[0][0], surf[0][2]]
+
+
+# Готовая постройка: {"body": [сетка, материал], "door": [сетка, материал, сдвиг узла]}; узла door нет — без "door".
+# Пусто — не загрузилась, корпусов не один или у сетки не одна поверхность (и строка в bad).
+func _done_parts(path: String, bad: Array) -> Dictionary:
+	var scene := load(path) as PackedScene
+	if scene == null:
+		bad.append("%s: не загрузилась" % path)
+		return {}
+	var root := scene.instantiate()
+	var found := []
+	_walk(root, found)
+	var out := {}
+	var bodies := 0
+	for mi: MeshInstance3D in found:
+		if mi.mesh.get_surface_count() != 1:
+			bad.append("%s: у %s поверхностей %d — жду одну" % [path, mi.name, mi.mesh.get_surface_count()])
+			continue
+		var mat: Material = mi.get_surface_override_material(0)
+		if mat == null:
+			mat = mi.mesh.surface_get_material(0)
+		if String(mi.name) == DOOR_NODE:
+			out["door"] = [mi.mesh, mat, mi.transform]
+		else:
+			bodies += 1
+			out["body"] = [mi.mesh, mat]
+	root.free()
+	if bodies != 1:
+		bad.append("%s: корпусов %d — жду один" % [path, bodies])
+		return {}
+	return out
+
+
+# Треугольники по кускам: {номер куска (UV2.x): треугольников}.
+func _piece_tris(mesh: Mesh) -> Dictionary:
+	var arr := mesh.surface_get_arrays(0)
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var uv2: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2]
+	var out := {}
+	for t in idx.size() / 3:
+		var p := roundi(uv2[idx[3 * t]].x)
+		out[p] = out.get(p, 0) + 1
+	return out
+
+
+# Куски двери из json стадий (stages, key «door»): [от, до]; пусто — у постройки двери нет.
+func _door_range(base: String) -> Array:
+	var f := FileAccess.open("%s/%s_stages.json" % [MODELS, base], FileAccess.READ)
+	if f == null:
+		return []
+	var d = JSON.parse_string(f.get_as_text())
+	if d is Dictionary:
+		for s in d.get("stages", []):
+			if s is Dictionary and s.get("key", "") == "door":
+				return [int(s["pieces"][0]), int(s["pieces"][1])]
+	return []
+
+
+# Что не так с дверью готовой: rng — куски двери [от, до] (пусто — двери нет); body, door — треугольники по кускам корпуса
+# и узла door; has_door — узел есть; xform — его сдвиг и поворот; mat — его материал.
+func _judge_door(name: String, rng: Array, body: Dictionary, has_door: bool, door: Dictionary, xform: Transform3D,
+		mat: Material) -> Array:
+	if rng.is_empty():
+		return ["%s: узел %s есть, а двери в json стадий нет" % [name, DOOR_NODE]] if has_door else []
+	var bad := []
+	for p in body:
+		if p >= rng[0] and p <= rng[1]:
+			bad.append("%s: в корпусе кусок двери %d — окно не откроет его с дверью" % [name, p])
+	if not has_door:
+		bad.append("%s: узла %s нет, а двери в json стадий — куски %d–%d" % [name, DOOR_NODE, rng[0], rng[1]])
+		return bad
+	for p in door:
+		if p < rng[0] or p > rng[1]:
+			bad.append("%s: в узле %s кусок %d — не двери (двери %d–%d)" % [name, DOOR_NODE, p, rng[0], rng[1]])
+	if not xform.is_equal_approx(Transform3D.IDENTITY):
+		bad.append("%s: у узла %s свой сдвиг или поворот — вершины должны быть в осях модели" % [name, DOOR_NODE])
+	bad += _judge_mat("%s %s" % [name, DOOR_NODE], mat, DOOR_MAT)
+	return bad
 
 
 # Треугольники сетки стройки без колышков (UV2.y = 0 у колышка — check_import).
@@ -241,21 +326,34 @@ func _init() -> void:
 	for base in bases:
 		var rep := {}
 		var stage := _one_mesh("%s/%s.glb" % [MODELS, base], bad)
-		var done := _one_mesh("%s/%s_done.glb" % [MODELS, base], bad)
-		if stage.is_empty() or done.is_empty():
+		var parts := _done_parts("%s/%s_done.glb" % [MODELS, base], bad)
+		if stage.is_empty() or parts.is_empty():
 			continue
+		var done: Array = parts["body"]
 		var dmesh: ArrayMesh = done[0]
 		var want := _tris_without_stakes(stage[0])
 		var tris := _lod_tris(dmesh)
 		var stris := _lod_tris(dmesh.shadow_mesh) if dmesh.shadow_mesh else []
 		var err := _lod_error(dmesh)
+		var rng := _door_range(base)
+		var has_door := parts.has("door")
+		var body_pieces := _piece_tris(dmesh)
+		var door_pieces := _piece_tris(parts["door"][0]) if has_door else {}
+		var door_xform: Transform3D = parts["door"][2] if has_door else Transform3D.IDENTITY
+		var door_mat: Material = parts["door"][1] if has_door else null
+		var door_tris := 0
+		for p in door_pieces:
+			door_tris += door_pieces[p]
 		rep["triangles_stage_no_stakes"] = want
 		rep["lod_triangles"] = tris
 		rep["shadow_mesh_lod_triangles"] = stris
 		rep["lod_error_m"] = err
 		rep["lod_from_m"] = err.map(func(e): return snappedf(e * FOCUS_PX, 0.1))
-		bad += _judge_count(base + "_done", tris[0], want)
-		var sv := _stake_vertices(dmesh)
+		rep["door"] = {"pieces": rng, "triangles": door_tris, "material": door_mat.resource_path if door_mat else "",
+				"mesh": String(parts["door"][0].resource_name) if has_door else ""}   # по этому имени Godot ищет настройки в .import
+		bad += _judge_count(base + "_done", tris[0] + door_tris, want)
+		bad += _judge_door(base + "_done", rng, body_pieces, has_door, door_pieces, door_xform, door_mat)
+		var sv := _stake_vertices(dmesh) + (_stake_vertices(parts["door"][0]) if has_door else 0)
 		if sv > 0:
 			bad.append("%s_done: вершин колышков %d" % [base, sv])
 		bad += _judge_lods(base + "_done", tris, stris)
@@ -267,7 +365,8 @@ func _init() -> void:
 			shader_seen[sh.resource_path] = true
 			bad += _judge_shader(sh.resource_path.get_file(), sh.code)
 		if probe.is_empty():
-			probe = {"base": base, "dmesh": dmesh, "want": want, "tris": tris}
+			probe = {"base": base, "dmesh": dmesh, "want": want, "tris": tris, "rng": rng, "body_pieces": body_pieces,
+					"door_pieces": door_pieces, "door_mat": door_mat, "door_tris": door_tris}
 		var shadow_path := "%s/%s_shadow.glb" % [MODELS, base]
 		if FileAccess.file_exists(shadow_path):
 			var shadow := _one_mesh(shadow_path, bad)
@@ -300,7 +399,24 @@ func _init() -> void:
 			var stage_sh := load(PIECE_SHADERS[0]) as Shader
 			probes["шейдер стройки"] = _judge_shader(PIECE_SHADERS[0].get_file(), stage_sh.code)
 			probes["материал стройки"] = _judge_mat(b + "_done", load("res://art/materials/wood_izba.tres"), DONE_MAT)
-			probes["потерянный треугольник"] = _judge_count(b + "_done", probe["tris"][0] - 1, probe["want"])
+			probes["потерянный треугольник"] = _judge_count(b + "_done", probe["tris"][0] + probe["door_tris"] - 1,
+					probe["want"])
+			var rng: Array = probe["rng"]
+			if not rng.is_empty():   # дверь — узел door: каждое нарушение по отдельности
+				var bp: Dictionary = probe["body_pieces"]
+				var dp: Dictionary = probe["door_pieces"]
+				var dm: Material = probe["door_mat"]
+				var one := Transform3D.IDENTITY
+				var bp2 := bp.duplicate()
+				bp2[rng[0]] = 1
+				probes["кусок двери в корпусе"] = _judge_door(b + "_done", rng, bp2, true, dp, one, dm)
+				var dp2 := dp.duplicate()
+				dp2[rng[1] + 1] = 1
+				probes["чужой кусок в двери"] = _judge_door(b + "_done", rng, bp, true, dp2, one, dm)
+				probes["дверь со сдвигом"] = _judge_door(b + "_done", rng, bp, true, dp,
+						Transform3D(Basis(), Vector3(0.1, 0.0, 0.0)), dm)
+				probes["материал готовой на двери"] = _judge_door(b + "_done", rng, bp, true, dp, one, load(DONE_MAT))
+				probes["узла двери нет"] = _judge_door(b + "_done", rng, bp, false, {}, one, null)
 			if probe.has("spos"):
 				var sb: String = probe["sbase"]
 				var cut: PackedInt32Array = (probe["sidx"] as PackedInt32Array).slice(3)

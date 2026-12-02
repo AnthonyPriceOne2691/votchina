@@ -15,6 +15,7 @@ import math
 from mathutils import Vector
 
 import vgeo as g
+import vpiles
 import vsrub
 import woodtex as wt
 
@@ -199,7 +200,7 @@ def koloda(wood, props, info, rng, x, y, r=0.24, h=0.55):
          lump=0.0, wobble=0.0)
 
 
-def log_stack(wood, info, rng, c, L, along=(1.0, 0.0), rows=(4, 3, 2), r=0.13, jit=0.12):
+def log_stack(wood, info, rng, c, L, along=(1.0, 0.0), rows=(4, 3, 2), r=0.13, jit=0.12, parts=None):
     """Штабель брёвен на подкладках: брёвна в коре вдоль along длиной L, ряды пирамидой, торцы светлые; jit — разброс
     концов брёвен, м (у штабеля во весь участок — малый: концы не выходят за участок)."""
     role(info, "stack")
@@ -219,8 +220,11 @@ def log_stack(wood, info, rng, c, L, along=(1.0, 0.0), rows=(4, 3, 2), r=0.13, j
             j0, j1 = rng.uniform(-jit, jit), rng.uniform(-jit, jit)
             p0 = c + cr * off + ax * (-L / 2 + j0)
             p1 = c + cr * off + ax * (L / 2 + j1)
+            v0 = len(wood.V)
             blog(wood, info, rng, (p0.x, p0.y, z), (p1.x, p1.y, z), r * rng.uniform(0.9, 1.08),
                  side=g.mixs(BARK, DARK, rng.uniform(0.0, 0.35)), segs=10, mids=[L / 2])
+            if parts is not None:                                     # куски для vpiles.load_check (ноша по данным)
+                parts.append(dict(kind="log", slot=0, v0=v0, v1=len(wood.V)))
     return zs + (len(rows) - 1) * 2 * r * 0.87 + 2 * r
 
 
@@ -474,15 +478,17 @@ def v_izba_s_polennitsey(rng, wood, props):
         volok(wood, props, ex, rng, G, op[0], op[1], op[3], op[2])
     gw = goods(props, wood)                                     # вещи двора: у готовой постройки
     polennitsa(gw, ex, rng, ox - 2.05, ox - 0.95, face_y - 0.58, depth=0.5, h=0.95)   # не в концах брёвен фронтона
-    xs, L = 3.35, 5.9
-    top = log_stack(gw, ex, rng, (xs, 0.0), L, along=(0.0, 1.0), rows=(6, 5, 4, 3, 2), r=0.13, jit=0.02)
+    xs, L = 3.35, vpiles.LOG_L          # бревно — ноша из goods.json (6 м): концы за участком до 7 см (выступ до 0,7)
+    lparts = []
+    top = log_stack(gw, ex, rng, (xs, 0.0), L, along=(0.0, 1.0), rows=(6, 5, 4, 3, 2), r=0.13, jit=0.02, parts=lparts)
     koloda(gw, props, ex, rng, -0.1, face_y - 0.62)
     patch(props, rng, 0.0, face_y - 0.6, 0.72, 0.5, CHIP)
     chips(gw, ex, rng, 0.0, face_y - 0.6, 0.66, 0.45, n=10)
     tot = merge(new_info(), info, ex)
     hw = (6 * 2 * 0.13 * 1.04 + 0.3) / 2
     tot.update(ridge_m=info["ridge_m"], wall_top_m=info["wall_top_m"], porch=info["porch"], geom=G, srubs=[G],
-               yard=[dict(kind="штабель брёвен", rect=(xs - hw, xs + hw, -L / 2, L / 2), along="y")])
+               yard=[dict(kind="штабель брёвен", rect=(xs - hw, xs + hw, -L / 2, L / 2), along="y")],
+               loads=[dict(kind="штабель брёвен", parts=lparts)])
     tot["facts"] = ("изба 5×4,4 м, 9 венцов на 2,3 м, конёк %.1f м, тёс, волоковые окна во фронтоне и на передней "
                     "стене; поленница 1,4 м, штабель из 20 брёвен по 6 м высотой %.1f м, колода с топором"
                     % (info["ridge_m"], top))

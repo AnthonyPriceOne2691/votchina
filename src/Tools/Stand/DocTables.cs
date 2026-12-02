@@ -15,7 +15,7 @@ namespace Votchina.Tools.Stand;
 public static class DocTables
 {
     /// <summary>Имена блоков. Новая таблица — имя сюда, ветка в Build и в Unshown.</summary>
-    public static readonly string[] Names = ["seasons", "start-stock", "buildings", "trade-levels", "food"];
+    public static readonly string[] Names = ["seasons", "start-stock", "buildings", "trade-levels", "food", "tracks", "meet"];
 
     static readonly Season[] Year = [Season.Spring, Season.Summer, Season.Autumn, Season.Winter];
 
@@ -31,6 +31,8 @@ public static class DocTables
         "buildings" => Buildings(b),
         "trade-levels" => TradeLevels(b),
         "food" => Food(b),
+        "tracks" => Numbers(b, b.Map.Tracks, TracksPath),
+        "meet" => Numbers(b, b.Map.Meet, MeetPath),
         _ => null,
     };
 
@@ -49,6 +51,8 @@ public static class DocTables
         // таблица сытности: вид товара у еды всегда «еда»; ноша и единица — логистика, им место в своей таблице;
         // признак голодной еды показывает столбец «вид еды»
         [typeof(Good)] = (["Name", "Nutrition", "FoodKind", "Stage", "St", "Note"], ["Id", "Kind", "Unit", "Carry", "Length", "Equipment", "Famine", "Ref"]),
+        // число раздела (тропы, встречные): строка — одно число; свой этап и ссылка — в заметке, если они не как у раздела
+        [typeof(P)] = (["Name", "V", "Unit", "St", "Note", "Stage", "Ref"], []),
     };
 
     /// <summary>Что есть в данных таблицы, а таблица не показывает: путь и вид. Пусто — показано всё.</summary>
@@ -62,6 +66,8 @@ public static class DocTables
             .Concat(x.Workers.SelectMany(w => Unshown(w, $"buildings.{x.Id}.workers.{w.Role}")))).ToList(),
         "trade-levels" => b.Trade.Levels.SelectMany(l => Unshown(l, $"trade.levels.{l.Building}")).ToList(),
         "food" => b.AllGoods.Where(g => g.Nutrition is not null).SelectMany(g => Unshown(g, $"goods.{g.Id}")).ToList(),
+        "tracks" => NumbersUnshown(b, TracksPath),
+        "meet" => NumbersUnshown(b, MeetPath),
         _ => [],
     };
 
@@ -225,6 +231,43 @@ public static class DocTables
             rows.Add(Row([Cap(g.Name), Num(g.Nutrition!.Value), g.FoodKind ?? "—", g.Stage, g.St.Ru(), g.Note ?? ""]));
         return rows;
     }
+
+    // ---------- механика 13.10 и 13.5: тропы и встречные (map.json, разделы tracks и meet; заявка ведущего 02.12) ----------
+
+    const string TracksPath = "map.tracks";
+    const string MeetPath = "map.meet";
+
+    /// <summary>Записи раздела таблиц по пути — в порядке полей раздела (как их обходит EntryIndex).</summary>
+    static IEnumerable<Entry> SectionEntries(BalanceData b, string path) =>
+        b.Entries.Where(e => e.Path.StartsWith(path + ".", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Числа раздела: строка — одно число (название, число, единица, пометка, заметка), порядок — как поля раздела.
+    /// Шапка, порядок и место блоков — уговор с геймдизайнером 02.12. Нет раздела — одна шапка.
+    /// </summary>
+    static List<string> Numbers(BalanceData b, Section? section, string path)
+    {
+        var rows = new List<string> { "| | Число | Ед. | Пометка | Заметка |", "|---|---|---|---|---|" };
+        foreach (var p in SectionEntries(b, path).OfType<P>())
+            rows.Add(Row([Cap(p.Title), p.V is { } v ? Num(v) : Open, p.Unit, p.St.Ru(), NumberNote(p, section)]));
+        return rows;
+    }
+
+    /// <summary>Заметка числа; свой этап и ссылка — в скобках, если они не как у раздела: «… (с этапа 2; механика 14.6)».</summary>
+    static string NumberNote(P p, Section? section)
+    {
+        var tags = new List<string>();
+        if (p.Stage is { } stage && stage != section?.Stage) tags.Add("с этапа " + stage);
+        if (p.Ref is { } r && r != section?.Ref) tags.Add(r);
+        string note = p.Note ?? "";
+        if (tags.Count == 0) return note;
+        string t = "(" + string.Join("; ", tags) + ")";
+        return note.Length == 0 ? t : note + " " + t;
+    }
+
+    /// <summary>Чего таблица чисел не показывает: запись раздела не одним числом (вид — в скобках) и поле числа вне Fields.</summary>
+    static List<string> NumbersUnshown(BalanceData b, string path) =>
+        [.. SectionEntries(b, path).SelectMany(e => e is P p ? Unshown(p, p.Path) : [$"{e.Path} ({e.GetType().Name})"])];
 
     // ---------- механика §15.1: ступени торга (trade.json, levels; изб — из buildings.json) ----------
 

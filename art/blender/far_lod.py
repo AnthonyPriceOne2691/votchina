@@ -11,6 +11,10 @@ wood_done.tres, уровни детализации и сетка тени; у �
   тело wood_build.gdshaderinc без кусков стройки, выреза лупы и discard, поэтому глубина и тени дешевле. Уровни
   детализации и сетку тени для глубины строит Godot при импорте (meshes/generate_lods, create_shadow_meshes): у
   готовой постройки кусков нет, вершины можно сливать. У сетки стройки это выключено: там куски.
+  Дверь (куски стадии «door» из json стадий) — свой узел door рядом с корпусом, в осях модели, без своего сдвига (клиент
+  и ведущий, 02.12): днём окно открывает её шейдером стройки (lupa_door_open, петля — door.center минус половина
+  width_m), а wood_done вершины не двигает. Материал двери — wood_izba.tres; у её сетки в .import нет уровней
+  детализации и сетки тени, как у всех сеток по кускам. Окошко со свечением остаётся в корпусе.
 - <model>_shadow.glb — простая тень вдали, только с ключом --shadow, в игру пока не идёт (02.12). Оболочки сруба, кровли
   и крыльца, каждая выпуклая и замкнутая, около 600 треугольников. Тень на земле — та же: покрытие 100 %, шире не
   больше чем на 10 %, заход за настоящую до 0,44 м (числа — far_lod.json, shadow). Но оболочка больше самой избы: выпуски
@@ -21,7 +25,7 @@ wood_done.tres, уровни детализации и сетка тени; у �
   Godot строит для неё свою сетку тени (create_shadow_meshes) и рисует простым материалом.
 Проверки с подсадками (провал — код 1, «мимо»):
 - в _done нет колышков, и ни один треугольник без колышка не пропал (сверка по кускам; подсадка — потерянный
-  треугольник окошка);
+  треугольник окошка); в корпусе нет кусков двери, в узле door — только они (подсадка — кусок двери в корпусе);
 - оболочка тени замкнута: по каждому ребру треугольников в одну сторону столько же, сколько в другую (правило
   владельца «свет не идёт сквозь закрытое»; подсадка — снятая грань);
 - тень оболочки — та же, что у постройки: силуэт вдоль солнца (8 сторон × высоты 15°, 35°, 55°, клетка 4 см)
@@ -58,6 +62,9 @@ PORCH = ("porch",)
 YARD = ("floor", "vymostka", "fence", "veshala", "frames", "poles", "kozly", "yama", "beds")   # мелкое и сквозное
 ROOF = ("roof", "ridge", "gable", "slegi", "barge")   # кровля с фронтонами — своя оболочка: общая со срубом заливала
                                                       # клин под свесом, и тень выходила шире на 10 % (02.12)
+DONE_MAT = "res://art/materials/wood_done.tres"
+DOOR_NODE = "door"    # дверь готовой — свой узел: днём окно открывает её шейдером стройки (lupa_door_open), а wood_done
+DOOR_MAT = "res://art/materials/wood_izba.tres"   # вершины не двигает (клиент и ведущий, 02.12); материал — стройки
 TILE = 16             # клеток в плитке растра
 COVER_MIN = 0.98      # доля силуэта постройки, которую закрывает оболочка
 EXCESS_MAX = 0.12     # насколько силуэт оболочки шире, доля силуэта постройки
@@ -164,47 +171,122 @@ def check_done(src_piece_counts, done_piece_counts, done_stakes):
     return bad
 
 
-def write_done(name, doc, pr, att, idx, path):
-    keep, _ = done_tris(att, idx)
-    used = np.unique(keep)
-    remap = -np.ones(len(att["POSITION"]), np.int64)
-    remap[used] = np.arange(len(used))
-    tris = remap[keep]
+def door_range(st):
+    """Куски двери из json стадий (stages, key «door»): (от, до) или None — у постройки без двери."""
+    for s in st.get("stages", []):
+        if s["key"] == "door":
+            return int(s["pieces"][0]), int(s["pieces"][1])
+    return None
+
+
+def door_mat_name(name):
+    """Имя материала двери в GLB: имя материала стройки и «_door»; подсказка -vcol остаётся в конце."""
+    for nm in ("-vcol", "_vcol"):
+        if name.endswith(nm):
+            return name[:-len(nm)] + "_door" + nm
+    return name + "_door"
+
+
+def check_door(body_counts, door_counts, door):
+    """Дверь — свой узел: в корпусе кусков двери нет, в двери — только они. Что все куски на месте целиком, сверяет
+    check_done по сумме корпуса и двери."""
+    if door is None:
+        return []
+    a, b = door
+    bad = ["в корпусе кусок двери %d" % p for p in sorted(body_counts) if a <= p <= b]
+    bad += ["в узле %s кусок %d — не двери (двери %d–%d)" % (DOOR_NODE, p, a, b)
+            for p in sorted(door_counts) if not a <= p <= b]
+    if not door_counts:
+        bad.append("узла %s нет" % DOOR_NODE)
+    return bad
+
+
+def write_done(name, doc, pr, att, idx, path, door):
+    """Готовая сетка: корпус (всё без колышков и двери) и, если у постройки есть дверь, узел door с её кусками — в осях
+    модели, без своего сдвига. Вершины обеих — байт в байт из сетки стройки, у каждой свои (куски вершин не делят)."""
+    keep, kpiece = done_tris(att, idx)
+    is_door = (kpiece >= door[0]) & (kpiece <= door[1]) if door else np.zeros(len(kpiece), bool)
     order = list(pr["attributes"].keys())
     norm = {k: bool(doc["accessors"][pr["attributes"][k]].get("normalized")) for k in order}
     types = {k: doc["accessors"][pr["attributes"][k]]["type"] for k in order}
-    pos = att["POSITION"][used]
-    accs, chunks, attrs = [], [], {}
-    for k in order:
-        a = {}
-        if k == "POSITION":
-            a.update(min=[float(x) for x in pos.min(0)], max=[float(x) for x in pos.max(0)])
-        attrs[k] = len(accs)
-        accs.append(a)
-        chunks.append((att[k][used], types[k], 34962, norm[k]))
-    it = np.uint16 if len(used) < 65536 else np.uint32
-    ind = len(accs)
-    accs.append({})
-    chunks.append((tris.astype(it).ravel(), "SCALAR", 34963, False))
+    accs, chunks = [], []
+
+    def prim(sel, material):
+        used = np.unique(sel)
+        remap = -np.ones(len(att["POSITION"]), np.int64)
+        remap[used] = np.arange(len(used))
+        tris = remap[sel]
+        pos = att["POSITION"][used]
+        attrs = {}
+        for k in order:
+            a = {}
+            if k == "POSITION":
+                a.update(min=[float(x) for x in pos.min(0)], max=[float(x) for x in pos.max(0)])
+            attrs[k] = len(accs)
+            accs.append(a)
+            chunks.append((att[k][used], types[k], 34962, norm[k]))
+        it = np.uint16 if len(used) < 65536 else np.uint32
+        accs.append({})
+        chunks.append((tris.astype(it).ravel(), "SCALAR", 34963, False))
+        return dict(attributes=attrs, indices=len(accs) - 1, material=material, mode=4), len(tris), len(used)
+
+    body, nt, nv = prim(keep[~is_door], 0)
+    mat = doc["materials"][pr["material"]]
+    nodes = [dict(mesh=0, name=name + "_done_mesh")]
+    meshes = [dict(name=name + "_done_mesh", primitives=[body])]
+    mats = [mat]
+    info = dict(triangles=nt, vertices=nv)
+    if is_door.any():
+        dprim, dt, dv = prim(keep[is_door], 1)
+        nodes.append(dict(mesh=1, name=DOOR_NODE))
+        meshes.append(dict(name=DOOR_NODE, primitives=[dprim]))
+        mats.append(dict(mat, name=door_mat_name(mat["name"])))
+        # Godot называет сетку «<имя файла>_<имя сетки>» и по этому имени ищет её настройки в .import (02.12: с именем
+        # из GLB настройки не легли, check_far показал уровни у двери; имя сетки он пишет в отчёт)
+        info.update(door_node=DOOR_NODE, door_mesh=os.path.splitext(os.path.basename(path))[0] + "_" + DOOR_NODE,
+                    door_pieces=list(door), door_triangles=dt, door_vertices=dv)
+    nodes.append(dict(children=list(range(len(nodes))), name=name + "_done"))
     out = dict(asset=dict(version="2.0", generator="Вотчина far_lod.py"), scene=0,
-               scenes=[dict(name="Scene", nodes=[1])],
-               nodes=[dict(mesh=0, name=name + "_done_mesh"), dict(children=[0], name=name + "_done")],
-               meshes=[dict(name=name + "_done_mesh", primitives=[dict(attributes=attrs, indices=ind,
-                                                                         material=0, mode=4)])],
-               materials=[doc["materials"][pr["material"]]], accessors=accs)
+               scenes=[dict(name="Scene", nodes=[len(nodes) - 1])], nodes=nodes, meshes=meshes, materials=mats,
+               accessors=accs)
     for key in ("textures", "images", "samplers", "extensionsUsed"):
         if key in doc:
             out[key] = doc[key]
-    nb = write_glb(path, out, chunks)
-    return dict(triangles=int(len(tris)), vertices=int(len(used)), bytes=nb)
+    info["bytes"] = write_glb(path, out, chunks)
+    return info
 
 
-def write_import(glb_path, stage_name, mat_key, mat_res, lods, tangents):
-    """.import нового GLB по образцу .import стройки (те же настройки импорта, кроме своих): материал mat_key → mat_res,
-    уровни детализации и сетка тени — lods, касательные — tangents. Уже есть — не трогаем: там uid, который дал Godot."""
+def import_sub(mats, no_lods=()):
+    """Строка _subresources для .import: материалы mats [(имя, ресурс)] — внешние; у сеток no_lods (имена сеток, как их
+    зовёт Godot) нет уровней детализации и сетки тени (generate/lods и generate/shadow_meshes = 2, «Disable»), остальные —
+    как в [params]. Текст — ровно как его сохраняет Godot 4.7 (с его полями по умолчанию): иначе импорт переписывает
+    файл, а следующий прогон — обратно."""
+    m = ",\n".join('"%s": {\n"use_external/enabled": true,\n"use_external/fallback_path": "%s",\n'
+                   '"use_external/path": "%s"\n}' % (k, r, r) for k, r in mats)
+    s = '_subresources={\n"materials": {\n%s\n}' % m
+    if no_lods:
+        s += ',\n"meshes": {\n%s\n}' % ",\n".join(
+            '"%s": {\n"generate/lightmap_uv": 0,\n"generate/lods": 2,\n"generate/shadow_meshes": 2,\n'
+            '"lods/normal_merge_angle": 20.0,\n"save_to_file/enabled": false,\n"save_to_file/fallback_path": "",\n'
+            '"save_to_file/path": ""\n}' % k for k in no_lods)
+    return s + "\n}\n"
+
+
+def write_import(glb_path, stage_name, mats, lods, tangents, no_lods=()):
+    """.import GLB по образцу .import стройки (те же настройки импорта, кроме своих): материалы mats [(имя, ресурс)],
+    уровни детализации и сетка тени — lods (у сеток no_lods их нет), касательные — tangents. Уже есть — меняем только
+    _subresources, если они другие: остальное и uid дал Godot. Возвращает «новый», «поправлен» или None."""
     path = glb_path + ".import"
+    sub = import_sub(mats, no_lods)
     if os.path.exists(path):
-        return False
+        with open(path, encoding="utf-8") as fh:
+            src = fh.read()
+        a, b = src.index("_subresources="), src.index("gltf/naming_version")
+        if src[a:b] == sub:
+            return None
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(src[:a] + sub + src[b:])
+        return "поправлен"
     with open(os.path.join(GAME, stage_name + ".glb.import"), encoding="utf-8") as fh:
         src = fh.read()
     params = src[src.index("[params]"):]
@@ -214,15 +296,13 @@ def write_import(glb_path, stage_name, mat_key, mat_res, lods, tangents):
                      ("meshes/ensure_tangents", "true" if tangents else "false")):
         a = params.index(key + "=")
         params = params[:a] + key + "=" + val + params[params.index("\n", a):]
-    sub = ('_subresources={\n"materials": {\n"%s": {\n"use_external/enabled": true,\n'
-           '"use_external/fallback_path": "%s",\n"use_external/path": "%s"\n}\n}\n}\n') % (mat_key, mat_res, mat_res)
     params = params.replace("gltf/naming_version", sub + "gltf/naming_version", 1)
     res = "res://" + os.path.relpath(glb_path, os.path.join(ROOT, "game")).replace(os.sep, "/")
     out = ('[remap]\n\nimporter="scene"\nimporter_version=1\ntype="PackedScene"\n\n[deps]\n\nsource_file="%s"\n\n'
            % res) + params
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(out)
-    return True
+    return "новый"
 
 
 # --- оболочка тени ---
@@ -398,14 +478,22 @@ def model(name, probes, shadow):
     piece, stake = tri_pieces(att, idx)
     src_counts = {int(p): int(n) for p, n in zip(*np.unique(piece[~stake], return_counts=True))}
     done_tmp = os.path.join(OUT, name + "_done.glb")   # пишем рядом, в игру — в конце, после своего .import
-    info = write_done(name, doc, pr, att, idx, done_tmp)
+    door = door_range(st)
+    info = write_done(name, doc, pr, att, idx, done_tmp, door)
     dd, db = read_glb(done_tmp)                     # сверка — по записанному файлу, как его возьмёт Godot
-    dpr = dd["meshes"][0]["primitives"][0]
-    datt = {k: accessor(dd, db, v) for k, v in dpr["attributes"].items()}
-    didx = accessor(dd, db, dpr["indices"]).astype(np.int64).reshape(-1, 3)
-    dpiece, dstake = tri_pieces(datt, didx)
-    done_counts = {int(p): int(n) for p, n in zip(*np.unique(dpiece, return_counts=True))}
-    bad = check_done(src_counts, done_counts, int(dstake.sum()))
+    counts, stakes_left = [], 0                     # по сеткам: корпус, дверь
+    for m in dd["meshes"]:
+        dpr = m["primitives"][0]
+        datt = {k: accessor(dd, db, v) for k, v in dpr["attributes"].items()}
+        didx = accessor(dd, db, dpr["indices"]).astype(np.int64).reshape(-1, 3)
+        dpiece, dstake = tri_pieces(datt, didx)
+        counts.append({int(p): int(n) for p, n in zip(*np.unique(dpiece, return_counts=True))})
+        stakes_left += int(dstake.sum())
+    body_counts, door_counts = counts[0], (counts[1] if len(counts) > 1 else {})
+    done_counts = dict(body_counts)
+    for p, n in door_counts.items():
+        done_counts[p] = done_counts.get(p, 0) + n
+    bad = check_done(src_counts, done_counts, stakes_left) + check_door(body_counts, door_counts, door)
     stages = {p["stage"] for p in st["pieces"]}
     body_st = stages - set(NO_SHADOW) - set(PORCH) - set(YARD)
     roof_st = {x for x in body_st if x.startswith(ROOF)}
@@ -427,12 +515,14 @@ def model(name, probes, shadow):
     shadow_path = os.path.join(DST, name + "_shadow.glb") if shadow else shadow_tmp
     new_imports = []
     # сначала .import, потом GLB одним переименованием: чужой импорт не схватит GLB без своего .import
-    moves = [(done_tmp, done_path, mat_key, "res://art/materials/wood_done.tres", True)]
+    done_mats = [(mat_key, DONE_MAT)] + ([(door_mat_name(mat_key), DOOR_MAT)] if door_counts else [])
+    moves = [(done_tmp, done_path, done_mats, True, [info["door_mesh"]] if door_counts else [])]
     if shadow:   # пробы: материала shadow_only в игре пока нет, см. шапку
-        moves.append((shadow_tmp, shadow_path, "mat_shadow", "res://art/materials/shadow_only.tres", False))
-    for tmp, path, key, res, lods in moves:
-        if write_import(path, name, key, res, lods, lods):
-            new_imports.append(os.path.basename(path) + ".import")
+        moves.append((shadow_tmp, shadow_path, [("mat_shadow", "res://art/materials/shadow_only.tres")], False, []))
+    for tmp, path, mats, lods, no_lods in moves:
+        how = write_import(path, name, mats, lods, lods, no_lods)
+        if how:
+            new_imports.append("%s: %s" % (os.path.basename(path) + ".import", how))
         os.replace(tmp, path)
     rep = dict(model=name, done=dict(info, path=os.path.relpath(done_path, ROOT),
                                      triangles_stage_mesh=int(len(idx)), stake_triangles=int(stake.sum())),
@@ -448,6 +538,10 @@ def model(name, probes, shadow):
         win = max(p["n"] for p in st["pieces"] if p["stage"] == "window") if "window" in stages else max(lost)
         lost[win] = lost.get(win, 1) - 1
         pr_rep["потерянный треугольник"] = check_done(src_counts, lost, 0) or "НЕ ПОЙМАНО"
+        if door:   # кусок двери остался в корпусе (окно не повернёт его вместе с дверью)
+            body2 = dict(body_counts)
+            body2[door[0]] = door_counts.get(door[0], 1)
+            pr_rep["кусок двери в корпусе"] = check_door(body2, door_counts, door) or "НЕ ПОЙМАНО"
         pr_rep["снятая грань"] = closed_bad(hull_tris[1:]) or "НЕ ПОЙМАНО"
         h2 = np.concatenate([hull(group_points(att, idx, st, g)) for n, g in groups if g and n != "кровля"])
         pr_rep["оболочка без кровли"] = judge_match(shadow_match(true_tris, h2))[:2] or "НЕ ПОЙМАНО"
