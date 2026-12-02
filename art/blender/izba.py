@@ -549,24 +549,24 @@ def build_izba(A, seed, mat, name):
     dside = 1.0 if sum(v.y for v in dv) / len(dv) > 0 else -1.0          # дверь на +y или −y (Blender)
     # С 30.11 (сводка дыр физики: концы брёвен заходили в кучу брёвен на 5 см) — по рамке самой кучи из её GLB:
     # подкладки шире штабеля; зазор до концов брёвен — vbase.PILE_GAP.
+    # С 02.12 кучи честные (геймдизайнер 30.11): мест — по цене избы в balance/buildings.json, GLB на это число мест;
+    # рамка — по GLB своей кучи (только места, что есть у избы); вынос сруба — по своей стороне кучи.
     half = A.cells * A.cell / 2
-    ext = max(abs(v.x) for k in keys if k != "mark" for v in S[k].mb.V if v.z < 1.5)   # свес кровли выше кучи
-    pdir = os.path.join(HERE, "..", "..", "game", "art", "models")
-    pb_l, pb_p = (vbase.pile_box(os.path.join(pdir, f)) for f in ("bld_pile_logs.glb", "bld_pile_planks.glb"))
-    hw_l, hw_p = max(-pb_l[0][0], pb_l[1][0]), max(-pb_p[0][0], pb_p[1][0])
-    x_l = max(half + 0.3 + vpiles.LOGS_WIDTH / 2, ext + vbase.PILE_GAP + hw_l)
-    x_p = max(half + 0.3 + vpiles.PLANKS_WIDTH / 2, ext + vbase.PILE_GAP + hw_p)
-    inner = min(x_l - hw_l, x_p - hw_p)
     left_x = dside                                    # смотрим на дверь снаружи: левая рука — по +x при двери на +y
-    piles = dict(
-        rule=("Две кучи: брёвна и тёс. Видно столько нош, сколько лежит (привезено минус начато), места 0 … k−1, как "
-              "куски избы (тот же шейдер, pieces_open = k); нош больше мест — куча полная. pos — середина низа кучи "
-              "в осях избы Godot, yaw_deg — поворот вокруг вертикали; с поворотом избы поворачиваются вместе."),
-        clear_from_cells_m=[round(inner - half, 3), round(max(x_l + hw_l, x_p + hw_p) - half, 3)],
-        logs=dict(glb="bld_pile_logs.glb", slots=8, per_slot="2 бревна по 6 м",
-                  pos=[round(left_x * x_l, 3), 0.0, 0.0], yaw_deg=0.0),
-        planks=dict(glb="bld_pile_planks.glb", slots=6, per_slot="слой из 3 досок тёса",
-                    pos=[round(-left_x * x_p, 3), 0.0, 0.0], yaw_deg=0.0))
+    low_v = [v.x for k in keys if k != "mark" for v in S[k].mb.V if v.z < 1.5]   # свес кровли выше кучи
+    pdir = os.path.join(HERE, "..", "..", "game", "art", "models")
+    piles, pboxes, spans = dict(rule=vpiles.SITE_RULE), {}, []
+    for kind, slots, side in zip(("logs", "planks"), vpiles.site_cost("house"), (left_x, -left_x)):
+        if not slots:
+            continue
+        pb = vbase.pile_box(os.path.join(pdir, vpiles.site_glb(kind, slots)))
+        hw = max(-pb[0][0], pb[1][0])
+        x = max(half + 0.3 + hw, max(side * v for v in low_v) + vbase.PILE_GAP + hw)
+        piles[kind] = vpiles.site_doc(kind, slots, (side * x, 0.0, 0.0), 0.0)
+        pboxes[kind] = pb
+        spans.append((x - hw - half, x + hw - half))
+    piles["clear_from_cells_m"] = [round(min(a for a, _ in spans), 3), round(max(b for _, b in spans), 3)]
+    pb_l = pboxes["logs"]
     # Дверь — точка входа (геймдизайнер 30.11, механика 14.5): середина двери в осях избы Godot (x, вверх, z; перед —
     # +z) и сдвиг вдоль передней стены, если смотреть на дверь снаружи: плюс — вправо, минус — влево.
     dcx = sum(v.x for v in dv) / len(dv)
@@ -619,7 +619,7 @@ def build_izba(A, seed, mat, name):
                        for v in S[k].mb.V])]
     if "porch" in keys:
         fparts.append(("крыльцо", list(S["porch"].mb.V), True))
-    pparts = [pile_part("куча брёвен", piles["logs"]["pos"], pb_l), pile_part("куча тёса", piles["planks"]["pos"], pb_p)]
+    pparts = [pile_part({"logs": "куча брёвен", "planks": "куча тёса"}[k], piles[k]["pos"], pboxes[k]) for k in pboxes]
     foot = vbase.footprint(fparts + pparts)
     nm = len(foot["parts"]) - len(pparts)
     gap = vbase.gap_check(foot["parts"][:nm], foot["parts"][nm:])

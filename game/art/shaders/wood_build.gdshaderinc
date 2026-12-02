@@ -11,6 +11,11 @@
 //   wood_build.gdshader — обычный, задние грани отсекаются;
 //   wood_build_lupa.gdshader — для открытой лупой постройки: cull_disabled, изнанка среза красится цветом среза.
 // Окно меняет материал постройки на wood_izba_lupa.tres, пока она открыта: держать изнанку у всех построек дорого.
+// С 02.12 — и готовая постройка (wood_done.gdshader: #define WOOD_DONE перед #include; сетка <постройка>_done.glb из
+// art/blender/far_lod.py — без колышков): без кусков стройки, выреза лупы и discard, VERTEX не трогает. Тогда Godot рисует
+// её глубину и тени общим простым материалом по своей сетке тени (create_shadow_meshes), с уровнями детализации, а
+// на Apple GPU без discard работает отсев невидимого (HSR). Свечение окошка остаётся (номер куска в сетке тот же).
+// Параметры («uniform») объявлены вне #ifdef: check_shaders их считает и под условие не пускает.
 #include "res://art/shaders/lupa_cut.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -36,6 +41,7 @@ vec3 srgb_to_linear(vec3 c) {
 
 void vertex() {
 	v_piece = UV2.x;
+#ifndef WOOD_DONE
 	v_stake = 1.0 - UV2.y;                    // glTF переворачивает v: колышек в Blender v = 1, здесь 0
 	float open_n = floor(pieces_open);
 	if (abs(v_piece - open_n) < 0.5) {        // кусок, который кладут сейчас, опускается на место
@@ -51,10 +57,12 @@ void vertex() {
 		BINORMAL = r * BINORMAL;
 	}
 	lupa_p = VERTEX;
+#endif
 	lupa_piece = v_piece;
 }
 
 void fragment() {
+#ifndef WOOD_DONE
 	float open_n = floor(pieces_open);
 	bool laid = v_piece < open_n - 0.5;
 	bool falling = abs(v_piece - open_n) < 0.5 && fract(pieces_open) > 0.0;
@@ -64,6 +72,7 @@ void fragment() {
 			|| lupa_cut(lupa_p, FRAGCOORD.xy, lupa_open, lupa_plane, lupa_heights, PROJECTION_MATRIX[3][3] > 0.99)) {
 		discard;
 	}
+#endif
 	vec4 flow = texture(flow_tex, UV);
 	ALBEDO = srgb_to_linear(COLOR.rgb) * texture(albedo_tex, UV).rgb;
 	NORMAL_MAP = texture(normal_tex, UV).rgb;
@@ -73,9 +82,11 @@ void fragment() {
 	ANISOTROPY = anisotropy_val * flow.a;
 	ANISOTROPY_FLOW = flow.rg * 2.0 - 1.0;
 	EMISSION = lupa_glow_at(lupa_piece, COLOR.rgb, lupa_glow);   // ночью светится проём волокового окошка
+#ifndef WOOD_DONE
 	if (!FRONT_FACING && lupa_open > 0.0) {                       // изнанка бревна на срезе — цвет среза
 		ALBEDO = LUPA_CAP;
 		NORMAL_MAP = vec3(0.5, 0.5, 1.0);
 		ANISOTROPY = 0.0;
 	}
+#endif
 }

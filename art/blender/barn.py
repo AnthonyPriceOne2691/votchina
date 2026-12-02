@@ -257,16 +257,14 @@ def main():
     # кучи почти выбраны. Рамка кучи — по её GLB (подкладки шире штабеля); yaw 90 — куча лежит вдоль x.
     sh = info["shed"]
     (ya0, ya1), (yb0, yb1) = sh["stacks_y"]
+    # С 02.12 кучи честные (геймдизайнер 30.11): мест — по цене амбара (balance/buildings.json), GLB на это число мест.
     pdir = os.path.join(HERE, "..", "..", "game", "art", "models")
-    pb_l, pb_p = (vbase.pile_box(os.path.join(pdir, f)) for f in ("bld_pile_logs.glb", "bld_pile_planks.glb"))
-    piles = dict(
-        rule=("Как у избы: две кучи, видно столько нош, сколько лежит (привезено минус начато), места 0 … k−1; pos — "
-              "середина низа кучи в осях амбара Godot, yaw_deg — поворот вокруг вертикали (+Y, против часовой сверху; "
-              "90 — куча лежит вдоль x). У амбара кучи — под будущим навесом, на местах штабелей запаса."),
-        logs=dict(glb="bld_pile_logs.glb", slots=8, per_slot="2 бревна по 6 м",
-                  pos=[0.0, 0.0, round(-(ya0 + ya1) / 2, 3)], yaw_deg=90.0),
-        planks=dict(glb="bld_pile_planks.glb", slots=6, per_slot="слой из 3 досок тёса",
-                    pos=[0.0, 0.0, round(-(yb0 + yb1) / 2, 3)], yaw_deg=90.0))
+    cost = dict(zip(("logs", "planks"), vpiles.site_cost("barn")))
+    pboxes = {k: vbase.pile_box(os.path.join(pdir, vpiles.site_glb(k, n_))) for k, n_ in cost.items() if n_}
+    stack_z = dict(logs=-(ya0 + ya1) / 2, planks=-(yb0 + yb1) / 2)
+    piles = dict(rule=vpiles.SITE_RULE + " У амбара кучи — под будущим навесом, на местах штабелей запаса.",
+                 **{k: vpiles.site_doc(k, cost[k], (0.0, 0.0, stack_z[k]), 90.0) for k in pboxes})
+    pb_l = pboxes["logs"]
     door = dict(center=[0.0, 0.0, round(hy - oy, 3)], offset_m=0.0, width_m=info["seni_clear_m"],
                 rule="вход — проём сеней посередине передней стены, на земле; оси Godot, перед — +z")
     wall_logs = [pts for pn, pts in by.items() if seq[pn]["kind"] == "log"
@@ -327,8 +325,8 @@ def main():
     fparts += [("кули", [v for v in pv if v.x < 0]), ("кадь", [v for v in pv if v.x > 0])]
     sparts = [pile_part("штабель брёвен", [0.0, 0.0, -(ya0 + ya1) / 2], stock_box["logs"], 90.0),
               pile_part("штабель тёса", [0.0, 0.0, -(yb0 + yb1) / 2], stock_box["planks"], 90.0)]
-    pparts = [pile_part("куча брёвен", piles["logs"]["pos"], pb_l, 90.0),
-              pile_part("куча тёса", piles["planks"]["pos"], pb_p, 90.0)]
+    pparts = [pile_part({"logs": "куча брёвен", "planks": "куча тёса"}[k], piles[k]["pos"], pboxes[k], 90.0)
+              for k in pboxes]
     foot = vbase.footprint(fparts + sparts + pparts)
     nb_ = len(foot["parts"]) - len(sparts) - len(pparts)
     solid = [p_ for p_ in foot["parts"][:nb_] if not p_["walk"]]
@@ -348,6 +346,22 @@ def main():
                    "штабель %.2f м (до плеча 1,6)" % (gap_piles, gap_stock, passage, roof_back, lot_y, stock_h))
     if plant_gap >= 0.03 or plant_pass >= 0.8:
         bad.append("подсадки физики не пойманы: куча у столба %.3f, проход %.2f" % (plant_gap, plant_pass))
+    # кучи — в своей полосе (механика 14.9, геймдизайнер 30.11): сбоку и сзади не дальше половины участка + 1,5 м,
+    # спереди (+z) + 3 м; подсадка — куча брёвен, вынесенная вбок на 0,1 м за край полосы
+    lim = {"-x": bld_barn.LOT[0] / 2 + 1.5, "+x": bld_barn.LOT[0] / 2 + 1.5, "-z": lot_y + 1.5, "+z": lot_y + 3.0}
+
+    def pile_over(parts):
+        pts = [q for p_ in parts if p_["kind"].startswith(vbase.SITE_ONLY) for q in p_["poly"]]
+        return max(e - lim[k] for k, e in (("-x", -min(q[0] for q in pts)), ("+x", max(q[0] for q in pts)),
+                                           ("-z", -min(q[1] for q in pts)), ("+z", max(q[1] for q in pts))))
+    strip_over = pile_over(foot["parts"])
+    hx_l = (pb_l[1][2] - pb_l[0][2]) / 2                      # yaw 90: длина кучи — по x
+    plant_strip = pile_over(vbase.footprint([pile_part("куча-подсадка", [lim["+x"] + hx_l + 0.1, 0.0,
+                                                                          piles["logs"]["pos"][2]], pb_l, 90.0)])["parts"])
+    if strip_over > 1e-6:
+        bad.append("физика: куча за своей полосой на %.3f м" % strip_over)
+    if plant_strip <= 0:
+        bad.append("подсадка «куча за полосой» не поймана (%.3f)" % plant_strip)
     av = [v for pn, pts in by.items() if seq[pn]["stage"] != "mark" for v in pts]
     foot["box_any_height_m"] = {"-x": round(-min(v.x for v in av), 3), "+x": round(max(v.x for v in av), 3),
                                 "-z": round(max(v.y for v in av), 3), "+z": round(-min(v.y for v in av), 3)}
@@ -396,8 +410,9 @@ def main():
               footprint=dict(box_m=foot["box_m"], box_built_m=foot["box_built_m"],
                              box_any_height_m=foot["box_any_height_m"], gap_piles_m=round(gap_piles, 3),
                              gap_stock_m=round(gap_stock, 3), passage_m=round(passage, 2),
-                             stock_h_m=round(stock_h, 2),
-                             plants=dict(pile_at_post_m=round(plant_gap, 3), passage_m=round(plant_pass, 2))),
+                             stock_h_m=round(stock_h, 2), pile_strip_over_m=round(strip_over, 3),
+                             plants=dict(pile_at_post_m=round(plant_gap, 3), passage_m=round(plant_pass, 2),
+                                         pile_strip_over_m=round(plant_strip, 3))),
               stock=dict(glb={k: v["bytes"] for k, v in stock_glbs.items()},
                          triangles={k: v["triangles"] for k, v in stock_glbs.items()}, seconds=stock_s),
               pieces=len(plist), stages=len(st_list), first_board=first_board,

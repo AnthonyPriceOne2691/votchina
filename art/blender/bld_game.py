@@ -18,8 +18,10 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 - проходы у дверей (srub_check.door_problems): просвет, ширина, порог и крыльцо или ступени на опоре; перед дверью пусто;
 - предмет сквозь бревно 0, след предмета не ближе 5 см к концам брёвен, опора предметов (луч вниз не длиннее 3 см,
   иначе подвес или прислон);
-- кучи не ближе 3 см к стройке (vbase.gap_check), проход у штабелей и козел не уже 0,8 м, кровли срубов не лежат одна на
-  другой (зазор в плане не меньше 5 см), цепы на току не задевают друг друга, изгородь и клади.
+- кучи не ближе 3 см к стройке (vbase.gap_check) и в своей полосе (сбоку и сзади не дальше половины участка + 1,5 м,
+  спереди + 3 м; кучи честные — мест по цене постройки, vpiles.site_cost), проход у штабелей и козел не уже 0,8 м,
+  кровли срубов не лежат одна на другой (зазор в плане не меньше 5 см), цепы на току не задевают друг друга, изгородь и
+  клади.
 """
 import argparse
 import importlib
@@ -990,6 +992,34 @@ def make_one(bid, seed, out, ao_samples):
                              (x0 - 0.3, (y0 + y1) / 2, 0.5), (x1 + 0.3, (y0 + y1) / 2, 0.5)])
         if max(passage(y["rect"], y["along"], fake_pts, mod.LOT)) >= 0.8:
             bad.append("подсадка «тесный проход» не поймана")
+        if info.get("stacks") is None:               # заход гуськом и концы козел — у дворов с честными штабелями
+            continue
+        ent = straight_entry(y["rect"], y["along"], obst[m], mod.LOT, (a, b))
+        yard_doc[-1]["entry"] = ent
+        if not ent:
+            bad.append("%s: к проходу не зайти с бревном вдоль — нет прямого хода 0,8 м от края участка" % y["kind"])
+        if straight_entry(y["rect"], y["along"], entry_plant(y["rect"], y["along"], mod.LOT), mod.LOT, (a, b)):
+            bad.append("подсадка «проход заперт с обоих концов» не поймана")
+        if y.get("ends"):
+            busy = end_zones(y["rect"], y["along"], y["ends"], obst[m])
+            yard_doc[-1]["ends_m"] = y["ends"]
+            if busy:
+                bad.append("%s: у конца бревна меньше %.1f м свободно (%d точек)" % (y["kind"], y["ends"], busy))
+            e0 = (x0 + y["ends"] / 2, (y0 + y1) / 2) if y["along"] == "x" else ((x0 + x1) / 2, y0 + y["ends"] / 2)
+            if not end_zones(y["rect"], y["along"], y["ends"], np.array([(e0[0], e0[1], 0.5)])):
+                bad.append("подсадка «вещь у конца бревна на козлах» не поймана")
+    # штабели двора честные (как кучи стройки, vpiles.pile_check): бревно на подкладках или на двух брёвнах ниже, доска
+    # на подкладках и брусках, ничто не входит в другое; подсадки — кусок выше на 5 см, ниже на 3 см
+    stacks_doc = []
+    for st in info.get("stacks", []):
+        phys, pbad = vpiles.pile_check([props.wood], st["parts"])
+        plants = vpiles.pile_plants([props.wood], st["parts"])
+        stacks_doc.append(dict(kind=st["kind"], pieces=phys["pieces"], unsupported=phys["unsupported"],
+                               pairs_pen=phys["pairs_pen"], worst_support_gap_m=phys["worst_support_gap_m"],
+                               plants_caught=sum(plants.values()), plants=len(plants)))
+        bad += ["%s: %s" % (st["kind"], x) for x in pbad]
+        if not all(plants.values()):
+            bad.append("%s: подсадки не пойманы: %s" % (st["kind"], [k for k, v in plants.items() if not v]))
     # кровли срубов не лежат одна на другой
     n_roofs, roof_gap = roofs_apart(roof_faces)
     if n_roofs > 1 and roof_gap < 0.05:
@@ -1067,21 +1097,28 @@ def make_one(bid, seed, out, ao_samples):
     fin_list = [Vector(tuple(p)) for p in fin_v]
     roof_doc, walls_doc = vroof.to_json(body, max(v.z for v in fin_list))
     cy = frame_pt(info, G["ox"], G["oy"])[1] if G else 0.0
-    half = mod.LOT[0] / 2
-    ext = max(abs(v.x) for v in fin_list if v.z < 1.5)
-    pb_l, pb_p = (vbase.pile_box(os.path.join(PILES_DIR, f)) for f in ("bld_pile_logs.glb", "bld_pile_planks.glb"))
-    hw_l, hw_p = max(-pb_l[0][0], pb_l[1][0]), max(-pb_p[0][0], pb_p[1][0])
-    x_l = max(half + 0.3 + vpiles.LOGS_WIDTH / 2, ext + vbase.PILE_GAP + hw_l)
-    x_p = max(half + 0.3 + vpiles.PLANKS_WIDTH / 2, ext + vbase.PILE_GAP + hw_p)
-    piles = dict(
-        rule=("Как у избы: две кучи, видно столько нош, сколько лежит (привезено минус начато), места 0 … k−1; pos — "
-              "середина низа кучи в осях постройки Godot, yaw_deg — поворот вокруг вертикали; куча лежит вдоль z. "
-              "Место — по рамке GLB кучи (vbase.pile_box), не ближе 3 см к концам брёвен, крыльцу и изгородям."),
-        clear_from_cells_m=[round(min(x_l - hw_l, x_p - hw_p) - half, 3), round(max(x_l + hw_l, x_p + hw_p) - half, 3)],
-        logs=dict(glb="bld_pile_logs.glb", slots=8, per_slot="2 бревна по 6 м", pos=[round(-x_l, 3), 0.0, round(-cy, 3)],
-                  yaw_deg=0.0),
-        planks=dict(glb="bld_pile_planks.glb", slots=6, per_slot="слой из 3 досок тёса",
-                    pos=[round(x_p, 3), 0.0, round(-cy, 3)], yaw_deg=0.0))
+    # Кучи стройки честные (геймдизайнер 30.11): мест — по цене постройки (balance/buildings.json), GLB на это число
+    # мест, тёса нет в цене — кучи тёса нет. Брёвна — слева (−x), тёс — справа; от края участка 0,3 м, от сруба своей
+    # стороны — vbase.PILE_GAP; вдоль z — у середины сруба, но в своей полосе (механика 14.9): сбоку и сзади не дальше
+    # половины участка + 1,5 м, спереди + 3 м.
+    half, half_z = mod.LOT[0] / 2, mod.LOT[1] / 2
+    lim = {"-x": half + GAP_SIDE, "+x": half + GAP_SIDE, "-z": half_z + GAP_SIDE, "+z": half_z + GAP_FRONT}
+    low_x = [float(v.x) for v in fin_list if v.z < 1.5]
+    piles = dict(rule=vpiles.SITE_RULE + " Место — по рамке GLB кучи (vbase.pile_box), не ближе 3 см к концам брёвен, "
+                                         "крыльцу и изгородям, в своей полосе.")
+    pboxes, spans = {}, []
+    for kind, slots, side in zip(("logs", "planks"), vpiles.site_cost(bid), (-1.0, 1.0)):
+        if not slots:
+            continue
+        pb = vbase.pile_box(os.path.join(PILES_DIR, vpiles.site_glb(kind, slots)))
+        hw = max(-pb[0][0], pb[1][0])
+        x = max(half + 0.3 + hw, max(side * v for v in low_x) + vbase.PILE_GAP + hw)
+        zc = min(max(-cy, -lim["-z"] - pb[0][2]), lim["+z"] - pb[1][2])
+        piles[kind] = vpiles.site_doc(kind, slots, (side * x, 0.0, zc), 0.0)
+        pboxes[kind] = pb
+        spans.append((x - hw - half, x + hw - half))
+    piles["clear_from_cells_m"] = [round(min(a for a, _ in spans), 3), round(max(b for _, b in spans), 3)]
+    pb_l = pboxes["logs"]
 
     def pile_part(kind, pos, pb):
         return (kind, vbase.box_corners(pos[0] + pb[0][0], pos[0] + pb[1][0], -(pos[2] + pb[1][2]),
@@ -1113,7 +1150,7 @@ def make_one(bid, seed, out, ao_samples):
             r_ = cl_par[r_]
         clusters.setdefault(r_, []).append(i)
     iparts = [("предметы двора", [Vector(tuple(p)) for i in ids for p in items[i]["P"]]) for ids in clusters.values()]
-    pparts = [pile_part("куча брёвен", piles["logs"]["pos"], pb_l), pile_part("куча тёса", piles["planks"]["pos"], pb_p)]
+    pparts = [pile_part({"logs": "куча брёвен", "planks": "куча тёса"}[k], piles[k]["pos"], pboxes[k]) for k in pboxes]
     foot = vbase.footprint(fparts + iparts + pparts)
     nb_ = len([p for p in fparts if len([q for q in p[1] if q.z < vbase.FOOT_H]) >= 3])
     nm = len(foot["parts"]) - len(pparts)
@@ -1128,6 +1165,19 @@ def make_one(bid, seed, out, ao_samples):
         bad.append("куча ближе 3 см к стройке: %.3f м" % gap)
     if gap_plant >= 0.03:
         bad.append("подсадка «куча у сруба» не поймана (%.3f)" % gap_plant)
+
+    def pile_over(parts):                            # на сколько кучи выходят за свою полосу (меньше 0 — в полосе)
+        pts = [q for p_ in parts if p_["kind"].startswith(vbase.SITE_ONLY) for q in p_["poly"]]
+        return max(e - lim[k] for k, e in (("-x", -min(q[0] for q in pts)), ("+x", max(q[0] for q in pts)),
+                                           ("-z", -min(q[1] for q in pts)), ("+z", max(q[1] for q in pts))))
+    strip_over = pile_over(foot["parts"])
+    far = list(piles["logs"]["pos"])                 # подсадка: куча брёвен на 0,1 м за краем полосы
+    far[0] = -(lim["-x"] + pb_l[1][0] + 0.1)
+    plant_strip = pile_over(vbase.footprint([pile_part("куча-подсадка", far, pb_l)])["parts"])
+    if strip_over > 1e-6:
+        bad.append("куча за своей полосой на %.3f м" % strip_over)
+    if plant_strip <= 0.0:
+        bad.append("подсадка «куча за полосой» не поймана (%.3f)" % plant_strip)
     allv = fin_list + [v for mb in (props, cloth, pwood) for v in mb.V]
     foot["box_any_height_m"] = {"-x": round(-min(v.x for v in allv), 3), "+x": round(max(v.x for v in allv), 3),
                                 "-z": round(max(v.y for v in allv), 3), "+z": round(-min(v.y for v in allv), 3)}
@@ -1232,7 +1282,8 @@ def make_one(bid, seed, out, ao_samples):
                                      ("у торца", sorted(ends, key=lambda x: x[2])[:3])) for k, n_, dv in lst] +
                      [dict(what="без опоры", item=items[k]["kind"], at=[round(float(x), 2) for x in items[k]["lo"]])
                       for k in unsup[:3]],
-               piles_gap_m=round(gap, 3), plant_gap_m=round(gap_plant, 3), yard=yard_doc, roofs=n_roofs, fence=fence_doc,
+               piles_gap_m=round(gap, 3), plant_gap_m=round(gap_plant, 3), piles_strip_over_m=round(strip_over, 3),
+               plant_strip_over_m=round(plant_strip, 3), yard=yard_doc, roofs=n_roofs, fence=fence_doc,
                roof_gap_m=round(roof_gap, 3) if n_roofs > 1 else None, footprint=dict(
                    box_m=foot["box_m"], box_built_m=foot["box_built_m"], box_any_height_m=foot["box_any_height_m"]),
                seconds=dict(geometry=round(t1 - t0, 2), checks=round(t2 - t1, 2), total=round(time.perf_counter() - t0, 2)),
