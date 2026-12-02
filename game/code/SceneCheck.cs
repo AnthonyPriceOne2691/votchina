@@ -22,16 +22,12 @@ namespace Votchina.Game;
 /// - «откуда дует» не по числам; дым после прогрева сносит не по ветру, или дыма нет;
 /// - после прогрева шар хоть одного комка заходит глубже 1 см в треугольники любой постройки (кровля, сруб с выпусками
 ///   на углах, фронтон, крыльцо) или в землю (правило физики 1; прогоны — штиль, 3 и 8,5 м/с, постройки под углами).
-/// Подсадки angle, transpose, height, from, bspline, unclamped, seam, upwind, roof, footing, level, shore, sink — проверка обязана
-/// сказать «мимо».
+/// Пороги — из stand/checks.json, раздел window (WindowLimits); нет ключа — «мимо» с причиной.
+/// Подсадки angle, transpose, height, from, bspline, unclamped, seam, upwind, roof, footing, level, shore, sink, limits —
+/// проверка обязана сказать «мимо».
 /// </summary>
 public static class SceneCheck
 {
-    const float P95Limit = 0.02f;
-    const float MaxLimit = 0.35f;
-    const float NearLimit = 0.4f;
-    const float PadLimit = 0.05f;   // м: земля под контуром основания выше основания — не больше (заявка судье 30.11, window.pad_m)
-    const float GapSlack = 0.01f;   // м: разница сетки (треугольники) и выборки высоты (билинейно) — не зазор (заявка, window.gap_slack_m)
     static readonly int[] Angles = [37, 90, 180, 271];
 
     /// <summary>
@@ -83,6 +79,8 @@ public static class SceneCheck
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(ground);
         ArgumentNullException.ThrowIfNull(placed);
+        if (!WindowLimits.Ready())
+            return [WindowLimits.Error];   // пороги — из stand/checks.json; без них не судим, а говорим «мимо» с причиной
         var bad = new List<string>();
         if (missingAngles > 0)
             bad.Add($"стройкам проверки (под углами и у воды) не нашлось места: {missingAngles} из {Angles.Length + 1}");
@@ -177,9 +175,9 @@ public static class SceneCheck
         float p95 = far.Count > 0 ? far[(int)(0.95 * (far.Count - 1))] : 0f, max = far.Count > 0 ? far[^1] : 0f;
         GD.Print(string.Create(CultureInfo.InvariantCulture,
             $"окно = ядро: высоты вдали от воды p95 {p95:0.###} м, наибольшее {max:0.###} м ({far.Count} клеток); у воды наибольшее {nearMax:0.###} м; не на своей стороне воды {wrongSide}"));
-        if (p95 > P95Limit || max > MaxLimit || nearMax > NearLimit)
+        if (p95 > WindowLimits.P95 || max > WindowLimits.Max || nearMax > WindowLimits.NearWater)
             bad.Add(string.Create(CultureInfo.InvariantCulture,
-                $"высоты отходят от ядра: вдали от воды p95 {p95:0.###} м (порог {P95Limit}), наибольшее {max:0.###} м (порог {MaxLimit}); у воды {nearMax:0.###} м (порог {NearLimit})"));
+                $"высоты отходят от ядра: вдали от воды p95 {p95:0.###} м (порог {WindowLimits.P95}), наибольшее {max:0.###} м (порог {WindowLimits.Max}); у воды {nearMax:0.###} м (порог {WindowLimits.NearWater})"));
         if (wrongSide > 0)
             bad.Add($"клеток, чья середина не на своей стороне воды: {wrongSide}");
     }
@@ -222,10 +220,10 @@ public static class SceneCheck
                 }
             if (p.Steep)
                 steep.Add(string.Create(CultureInfo.InvariantCulture, $"{p.Node.Name} (срезать до {p.Cut:0.##} м)"));
-            if (hang > GapSlack || sink > PadLimit || moved > 1e-3f)
+            if (hang > WindowLimits.GapSlack || sink > WindowLimits.Pad || moved > 1e-3f)
                 bad.Add(string.Create(CultureInfo.InvariantCulture,
                     $"{p.Type} {p.Node.Name} не на опоре: опора над землёй до {MathF.Max(hang, 0f):0.##} м, земля выше основания до {sink:0.##} м " +
-                    $"(допуск {PadLimit}), подсыпано или срезано сверх позволенного на {MathF.Max(moved, 0f):0.##} м (подсыпать можно {level})"));
+                    $"(допуск {WindowLimits.Pad}), подсыпано или срезано сверх позволенного на {MathF.Max(moved, 0f):0.##} м (подсыпать можно {level})"));
         }
         string report = string.Create(CultureInfo.InvariantCulture,
             $"опора: площадки под {count} постройками; подсыпано до {fill:0.##} м, срезано до {cut:0.##} м (можно {level}); от земли до основания у опор до {open:0.##} м");
@@ -304,6 +302,8 @@ public static class SceneCheck
     {
         ArgumentNullException.ThrowIfNull(smoke);
         ArgumentNullException.ThrowIfNull(wind);
+        if (!WindowLimits.Ready())
+            return [WindowLimits.Error];
         var bad = new List<string>();
         if (smoke.Sources == 0)
             return bad;

@@ -17,5 +17,6 @@
       <SetConfiguration Condition="'$(Configuration)' != 'ExportRelease'">Configuration=Debug</SetConfiguration>
     </ProjectReference>
     <EmbeddedResource Include="../balance/*.json" LogicalName="balance/%(Filename)%(Extension)" Visible="false" />
+    <EmbeddedResource Include="../stand/checks.json" LogicalName="stand/checks.json" Visible="false" />
   </ItemGroup>
 </Project>
