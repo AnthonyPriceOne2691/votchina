@@ -1,14 +1,17 @@
 using Votchina.Core.Balance;
+using Votchina.Core.Maps;
 
 namespace Votchina.Core.Sim;
 
 /// <summary>
 /// Встречные на тропе (механика 13.5, заявка «ширина и встречные»). Двое в соседних клетках идут лоб в лоб — следующая
-/// клетка каждого — клетка другого; кто первым дошёл до шага, решает встречу за обоих. Тропа от abreast_from — «встреча
-/// плечом», никто не ждёт. Уже — «уступил»: уступающий (пока нош нет — больший номер жителя) стоит yield_ticks тиков, его
-/// клетке +yield_wear проходов, второй идёт не сбавляя шага. Клетку никто не держит, пробки нет. Встречному до уступающего
-/// бывает и целый шаг (двое вошли в соседние клетки в один тик) — тогда уступающий стоит, пока тот не прошёл: не меньше
-/// yield_ticks и не меньше, чем нужно встречному, иначе он вернулся бы на тропу прямо перед ним.
+/// клетка каждого — клетка другого; кто первым дошёл до шага, решает встречу за обоих. Как расходятся — по самой узкой из
+/// двух клеток: узкая тропа — «уступил»: уступающий (пока нош нет — больший номер жителя) стоит yield_ticks тиков, его
+/// клетке +yield_wear проходов, второй идёт не сбавляя шага; тропа от abreast_from — «встреча плечом», никто не ждёт;
+/// земляная дорога, мостовая, площадь, лёд и всё вне сети — свободно, без события. Клетку никто не держит, пробки нет.
+/// Встречному до уступающего бывает и целый шаг (двое вошли в соседние клетки в один тик) — тогда уступающий стоит, пока
+/// тот не прошёл: не меньше yield_ticks и не меньше, чем нужно встречному, иначе он вернулся бы на тропу прямо перед ним.
+/// Кто сам стоит в обочине, тот не встречный: мимо него проходят, его не ждут.
 /// Сквозь друг друга не проходят (физика, производство §16): занятость клеток живая — шагнул, и сосед видит это в тот же
 /// тик. Иначе двое, что в один тик входят в одну клетку с двух сторон, разошлись бы друг сквозь друга без встречи.
 /// «Встреча скоро» — ровно за ForecastTicks тиков до встречи, с её тиком. Предсказание повторяет шаг тика для двоих; если
@@ -88,58 +91,103 @@ internal sealed class Meetings
             }
     }
 
-    /// <summary>Встречный лоб в лоб: в следующей клетке r стоит идущий, чья следующая клетка — клетка r.</summary>
+    /// <summary>
+    /// Встречный лоб в лоб: в следующей клетке r идёт тот, чья следующая клетка — клетка r, и сам не уступает. Уступивший
+    /// стоит в обочине — он сошёл с хода, мимо него проходят. Прежде его считали встречным: двое уступивших лицом к лицу
+    /// ждали друг друга вечно (проверка core/physics 30.11: в толпе карты 128 так вставала четверть идущих), а первый
+    /// уступивший в списке клетки заслонял идущего за ним — тот проходил сквозь, без встречи.
+    /// </summary>
     Resident? Oncoming(Game g, Resident r)
     {
         int n = g.W.Map.Size, here = r.Y * n + r.X, next = r.Path[r.PathAt];
         for (int k = head[next] - 1; k >= 0; k = nextIn[k] - 1)
-        {
-            var o = g.W.Residents[k];
-            if (o != r && o.PathAt < o.Path.Count && o.Path[o.PathAt] == here) return o;
-        }
+            if (Toward(g.W.Residents[k], r, here)) return g.W.Residents[k];
         return null;
     }
 
-    /// <summary>Уступивший ещё ждёт: встречный (или следующий за ним) всё ещё перед ним, лицом к лицу.</summary>
+    /// <summary>o идёт навстречу r: не r, не уступает, в пути, и его следующая клетка — клетка r (here).</summary>
+    static bool Toward(Resident o, Resident r, int here) => o != r && o.Hold == 0 && o.PathAt < o.Path.Count && o.Path[o.PathAt] == here;
+
+    /// <summary>Уступивший ещё ждёт: встречный (или следующий за ним), что сам не уступает, всё ещё перед ним, лицом к лицу.</summary>
     public bool Waiting(Game g, Resident r) => r.PathAt < r.Path.Count && Oncoming(g, r) is not null;
 
     /// <summary>
     /// Встреча при шаге r (r готов войти в клетку встречного). Возвращает true, если r уступает и стоит. Встречу решает тот,
     /// кто первым по порядку обхода дошёл до шага, — сразу за обоих: второй потом встречного перед собой уже не видит.
+    /// Встречных в клетке бывает и двое (идут в ногу): встреча — с каждым, по порядку в клетке; уступил встречный — следующий.
+    /// Прежде встреча шла только с первым, а сквозь второго r проходил (физика, §16). Цикл конечен: уступивший больше не
+    /// встречный, а уступка — от 1 тика (проверка при загрузке).
     /// </summary>
     public bool Meet(Game g, Resident r)
     {
-        if (g.B.Map.Meet is not { } m || Oncoming(g, r) is not { } o || o.Hold > 0) return false;
+        if (g.B.Map.Meet is not { } m) return false;
         var map = g.W.Map;
-        var (yielder, passer) = r.Id > o.Id ? (r, o) : (o, r);
-        if (Wide(g, m, map.Index(r.X, r.Y), map.Index(o.X, o.Y)))
+        int here = map.Index(r.X, r.Y), next = r.Path[r.PathAt];
+        var pass = PassAt(g, m, here, next);
+        if (pass == Pass.Free) return false;
+        for (int k = head[next] - 1; k >= 0; k = nextIn[k] - 1)
         {
-            g.Emit(new GameEvent("встреча плечом", yielder.Id, r.X, r.Y, "", passer.Id, g.W.Tick));
-            return false;
+            var o = g.W.Residents[k];
+            if (!Toward(o, r, here)) continue;
+            var (yielder, passer) = r.Id > o.Id ? (r, o) : (o, r);
+            if (pass == Pass.Abreast)
+            {
+                g.Emit(new GameEvent("встреча плечом", yielder.Id, r.X, r.Y, "", passer.Id, g.W.Tick));
+                continue;
+            }
+            yielder.Hold = m.YieldTicks.Value.Whole32;
+            Trails.Add(g, map.Index(yielder.X, yielder.Y), m.YieldWear.Value.Raw);
+            g.Emit(new GameEvent("уступил", yielder.Id, yielder.X, yielder.Y, Side(g, yielder), passer.Id, g.W.Tick));
+            if (yielder == r) return true;
         }
-        yielder.Hold = m.YieldTicks.Value.Whole32;
-        int cell = map.Index(yielder.X, yielder.Y);
-        map.Wear[cell] = (int)Math.Min(g.B.Map.Tracks?.Cap.Value.Raw ?? int.MaxValue, map.Wear[cell] + m.YieldWear.Value.Raw);
-        g.Emit(new GameEvent("уступил", yielder.Id, yielder.X, yielder.Y, Side(g, yielder), passer.Id, g.W.Tick));
-        return yielder == r;
+        return false;
     }
 
-    /// <summary>Тропа под обоими не уже abreast_from — расходятся плечом.</summary>
-    static bool Wide(Game g, MeetSection m, int a, int b)
+    /// <summary>Как расходятся двое (13.5): свободно — ни уступки, ни события; плечом — событие, никто не ждёт; узко — уступка.</summary>
+    enum Pass { Free, Abreast, Narrow }
+
+    /// <summary>
+    /// Как расходятся на стыке клеток a и b — по самой узкой из двух: узкая тропа хоть в одной — узко (встретились в её
+    /// устье — тоже на узком); иначе тропа от abreast_from — плечом; земляная дорога, мостовая, площадь, лёд и всё вне сети —
+    /// свободно (механика 13.5, выбор 01.12; проверка core/physics 30.11: мостовая, площадь, лёд и луг были «узкими»).
+    /// </summary>
+    static Pass PassAt(Game g, MeetSection m, int a, int b)
     {
-        int n = g.W.Map.Size;
-        return Math.Min(g.TrackWidthCm(a % n, a / n), g.TrackWidthCm(b % n, b / n)) >= (m.AbreastFrom.Value * 100L).Whole32;
+        int narrowest = Math.Min(TrailCm(g, a), TrailCm(g, b));
+        if (narrowest == int.MaxValue) return Pass.Free;
+        return narrowest >= (m.AbreastFrom.Value * 100L).Whole32 ? Pass.Abreast : Pass.Narrow;
     }
 
-    /// <summary>Сторона уступки: вправо от своего хода, если там можно встать (суша, без постройки и дерева), иначе влево.</summary>
+    /// <summary>
+    /// Ширина тропы в клетке, см; где края нет — земляная дорога, мостовая, площадь, лёд и всё вне сети, — int.MaxValue.
+    /// Тропы на воде не бывает: воду не топчут (13.10).
+    /// </summary>
+    static int TrailCm(Game g, int cell)
+    {
+        var map = g.W.Map;
+        if ((Surface)map.SurfaceLayer[cell] != Surface.Path) return int.MaxValue;
+        return g.TrackWidthCm(cell % map.Size, cell / map.Size);
+    }
+
+    /// <summary>
+    /// Сторона уступки (13.5): вправо от своего хода, если там можно встать (суша, без постройки и дерева); иначе влево, если
+    /// там можно; закрыты обе — «на месте»: встаёт боком в своей клетке, в воду, в стену и в ствол не шагает (проверка
+    /// core/physics 30.11: «влево» шло без проверки левой стороны). Клетка — 3 м: двое расходятся в ней и так.
+    /// </summary>
     static string Side(Game g, Resident r)
     {
-        var map = g.W.Map;
-        int n = map.Size, next = r.Path[r.PathAt];
+        int n = g.W.Map.Size, next = r.Path[r.PathAt];
         int dx = next % n - r.X, dy = next / n - r.Y;
-        int x = r.X - dy, y = r.Y + dx;
-        bool ok = map.In(x, y) && map.Walkable(x, y) && !map.HasTree(x, y) && !g.Finder.Blocked(g, map.Index(x, y));
-        return ok ? "вправо" : "влево";
+        if (Standable(g, r.X - dy, r.Y + dx)) return "вправо";
+        if (Standable(g, r.X + dy, r.Y - dx)) return "влево";
+        return "на месте";
+    }
+
+    /// <summary>В клетке можно встать: суша, без постройки и дерева.</summary>
+    static bool Standable(Game g, int x, int y)
+    {
+        var map = g.W.Map;
+        return map.In(x, y) && map.Walkable(x, y) && !map.HasTree(x, y) && !g.Finder.Blocked(g, map.Index(x, y));
     }
 
     /// <summary>
@@ -167,11 +215,14 @@ internal sealed class Meetings
         }
     }
 
+    /// <summary>Сказать о встрече через ForecastTicks тиков; где расходятся свободно, встречи для окна нет — и сказать нечего.</summary>
     static void Announce(Game g, MeetSection m, Resident a, Resident b, Foresight meet)
     {
+        var pass = PassAt(g, m, meet.CellA, meet.CellB);
+        if (pass == Pass.Free) return;
         int n = g.W.Map.Size;
         var (yielder, passer, at) = a.Id > b.Id ? (a, b, meet.CellA) : (b, a, meet.CellB);
-        string how = Wide(g, m, meet.CellA, meet.CellB) ? "плечом" : "узко";
+        string how = pass == Pass.Abreast ? "плечом" : "узко";
         g.Emit(new GameEvent("встреча скоро", yielder.Id, at % n, at / n, how, passer.Id, g.W.Tick + meet.Tick));
     }
 
@@ -245,9 +296,9 @@ internal sealed class Meetings
         return false;
     }
 
-    /// <summary>В предсказании двое лицом к лицу: другой в следующей клетке первого и идёт в его клетку.</summary>
+    /// <summary>В предсказании двое лицом к лицу: другой в следующей клетке первого, идёт в его клетку и сам не уступает — как <see cref="Waiting"/>.</summary>
     static bool Faces(Resident r, Walk w, Resident other, Walk o) =>
-        w.At < r.Path.Count && r.Path[w.At] == o.Cell && o.At < other.Path.Count && other.Path[o.At] == w.Cell;
+        o.Hold == 0 && w.At < r.Path.Count && r.Path[w.At] == o.Cell && o.At < other.Path.Count && other.Path[o.At] == w.Cell;
 
     /// <summary>Цена шага из клетки from в соседнюю next, тысячные тика: по покрытию, по диагонали — × 1,414 (13.4).</summary>
     public static long StepCost(Game g, int from, int next)

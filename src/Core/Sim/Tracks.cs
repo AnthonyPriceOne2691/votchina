@@ -15,12 +15,18 @@ namespace Votchina.Core.Sim;
 internal static class Trails
 {
     /// <summary>Житель вошёл в клетку: +1 проход, не больше cap. Ступень — не здесь, а в часовом <see cref="Decay"/>.</summary>
-    public static void Tread(Game g, int cell)
+    public static void Tread(Game g, int cell) => Add(g, cell, Fx.Scale);
+
+    /// <summary>
+    /// Клетке +raw тысячных прохода, не больше cap: шаг (<see cref="Tread"/>) или шаг в обочину при уступке (13.5). Мостовую,
+    /// площадь, воду и лёд, болото не топчут — ни шагом, ни уступкой (проверка core/physics 30.11).
+    /// </summary>
+    public static void Add(Game g, int cell, long raw)
     {
         if (g.B.Map.Tracks is not { } t || Bare(g.W.Map, cell)) return;
         var wear = g.W.Map.Wear;
         // натоптанность — в тысячных прохода, как и числа таблиц: 600 проходов — 600 000
-        wear[cell] = (int)Math.Min(t.Cap.Value.Raw, wear[cell] + (long)Fx.Scale);
+        wear[cell] = (int)Math.Min(t.Cap.Value.Raw, wear[cell] + raw);
     }
 
     /// <summary>

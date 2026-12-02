@@ -134,6 +134,46 @@ public static class LoadCheckTests
             Assert.True(Patched("map", Tracks(name, v)).Ok, $"{name} = {v} — можно, на границе");
     }
 
+    /// <summary>Раздел meet с числами механики 13.5 (прикидка) — и с полем name = v вместо своего; tracks — раздел троп рядом.</summary>
+    static Action<JsonNode> Meet(string name, double v, bool tracks = true) => root =>
+    {
+        static JsonObject P(double v, string unit) => new() { ["name"] = "x", ["v"] = v, ["unit"] = unit, ["st"] = "прикидка" };
+        if (tracks) Tracks("", 0)(root);
+        var m = new JsonObject
+        {
+            ["stage"] = "1", ["ref"] = "механика 13.5",
+            ["abreast_from"] = P(1.2, "м"), ["yield_ticks"] = P(15, "тик"), ["yield_wear"] = P(1, "проход"),
+        };
+        if (name != "") m[name]!["v"] = v;
+        root["meet"] = m;
+    };
+
+    [Probe("таблицы: встречные")]
+    [Test("13.5")]
+    public static void Meet_numbers_are_checked_at_load()
+    {
+        // проверка core/physics 30.11: yield_ticks −1 грузился, а свежее сохранение с ним потом не грузилось
+        Assert.True(Patched("map", Meet("", 0)).Ok, "числа механики 13.5 грузятся");
+        var lone = Patched("map", Meet("", 0, tracks: false));
+        string le = Refused(lone, "meet без tracks");
+        Assert.True(lone.Errors.Any(x => x.File == "map.json" && x.Path == "map.meet" && x.Text.Contains("tracks", StringComparison.Ordinal)),
+            "без раздела tracks — ошибка на разделе meet: " + le);
+        int hour = TestWorld.B.Time.Clock.HourTicks.Value.Whole32;
+        foreach (var (name, v, says) in new (string, double, string)[]
+        {
+            ("abreast_from", 0, "больше нуля"), ("abreast_from", -1.2, "больше нуля"), ("yield_ticks", -1, "от 1 тика"),
+            ("yield_ticks", 0, "от 1 тика"), ("yield_ticks", hour + 1, "не дольше игрового часа"), ("yield_wear", -0.001, "от нуля"),
+        })
+        {
+            var r = Patched("map", Meet(name, v));
+            string e = Refused(r, $"{name} = {v}");
+            Assert.True(r.Errors.Any(x => x.File == "map.json" && x.Path == "map.meet." + name && x.Text.Contains(says, StringComparison.Ordinal)),
+                $"{name} = {v}: ошибка на поле — «{says}»: {e}");
+        }
+        foreach (var (name, v) in new (string, double)[] { ("abreast_from", 0.01), ("yield_ticks", 1), ("yield_ticks", hour), ("yield_wear", 0) })
+            Assert.True(Patched("map", Meet(name, v)).Ok, $"{name} = {v} — можно, на границе");
+    }
+
     /// <summary>Поля метров закладки — с пометкой [Whole(100)] в разделе construction, имена как в таблице.</summary>
     static List<string> ConstructionMetres() => typeof(ConstructionSection).GetProperties()
         .Where(p => p.GetCustomAttributes(typeof(WholeAttribute), false) is [WholeAttribute { Scale: 100 }])
