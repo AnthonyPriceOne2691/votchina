@@ -16,11 +16,20 @@ public static class MapTownTests
     const int Size = 64, S = 32, Norm = 450;
     const string Rebuilt = "место под город:";
     /// <summary>
-    /// Порог для тестов, пока поля нет в map.json (механика 3.5). Геймдизайнер ставил 700 по четырём клеткам избы; с кольцом
-    /// 4 × 4 (физика, 14.9, решение ведущего 30.11) мест на 40 % меньше — замер 30.11 на 300 зёрнах: p5 244–322, медиана
-    /// 438–471. 300 — около той же доли карт, что 700 прежде; заглушка до слова геймдизайнера.
+    /// Норма для тестов, пока поля нет в map.json (механика 3.5). Заглушка до заявки «рельеф плавный»
+    /// (2026-11-30-ядро-рельеф-плавный.md); 700 вернуть по её мерке — просторно при 700 не больше 15 % карт (слово
+    /// геймдизайнера 02.12: цель — 700 по кольцу, решение 30.11). Геймдизайнер ставил 700 по четырём клеткам избы; по кольцу
+    /// 4 × 4 (физика, 14.9) мест меньше — замер 02.12 на 200 зёрнах каждого размера (64 / 96 / 128): p5 244 / 307 / 322,
+    /// медиана 432 / 480 / 472; ниже 700 — 197 / 189 / 195 карт из 200, ниже 300 — 29 / 9 / 8.
     /// </summary>
     internal const int DesignerNorm = 300;
+
+    /// <summary>
+    /// Карты, честные только со второй попытки при <see cref="DesignerNorm"/>, — долг починки, кольцо (решение судьи 02.12):
+    /// «просторно» у них не дотягивает места под город (64, 32: 262 из 300), новая попытка — уже другая карта. Снимет заявка
+    /// «рельеф плавный»; любая другая карта не с первой попытки красит тест, снятый долг — тоже: строку здесь убирают руками.
+    /// </summary>
+    const string RingDebt = "(64, 32)";
 
     static readonly Lazy<BalanceData> withTown = new(() =>
         MapHonestyTests.Norms(("build_cells", MapTests.Data.Map.Honest.BuildCells?.Value.Whole32 ?? DesignerNorm)));
@@ -135,13 +144,14 @@ public static class MapTownTests
     }
 
     [Test("3.5")]
-    public static void Maps_are_honest_on_50_seeds_of_each_size_with_the_town_norm_700()
+    public static void Maps_are_honest_on_50_seeds_of_each_size_with_the_town_norm()
     {
-        // порог патчем, пока его нет в map.json. Все карты честны; с первой попытки — почти все: по кольцу (30.11) при 300 одна
-        // карта из 150 (64, зерно 32) честна со второй — и при 280 тоже, дело не в пороге. Прежде, по четырём клеткам, — все
+        // норма патчем, пока её нет в map.json (DesignerNorm — заглушка). Все карты честны и все — с первой попытки, кроме
+        // названного долга (RingDebt): по решению судьи 30.11 «не с первой» — «мимо», доля повторов — только заявкой с прогоном
         var b = MapHonestyTests.Norms(("build_cells", DesignerNorm));
         var misses = new List<string>();
-        int maps = 0, second = 0;
+        var later = new List<string>();
+        int maps = 0;
         foreach (int size in MapTests.Sizes(b))
             for (ulong seed = 1; seed <= 50; seed++)
             {
@@ -150,11 +160,11 @@ public static class MapTownTests
                 maps++;
                 if (!h.Ok || !report.Honest)
                     misses.Add($"карта {size}, зерно {seed}: {h.Misses} (попыток {report.Attempts}, честна по отчёту: {report.Honest})");
-                if (report.Attempts != 1) second++;
+                if (report.Attempts != 1) later.Add($"({size}, {seed})");
             }
         Assert.Equal(150, maps, "карт проверено");
         Assert.True(misses.Count == 0, "нечестные карты: " + string.Join("; ", misses));
-        Assert.True(second * 100 <= maps * 2, $"со второй попытки и дальше — {second} карт из {maps}, можно не больше 2 %");
+        Assert.Equal(RingDebt, string.Join(" ", later), "не с первой попытки — только долг починки (кольцо); новая карта здесь — «мимо», снятый долг — убрать из RingDebt");
     }
 
     [Test("3.5")]
