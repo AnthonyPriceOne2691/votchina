@@ -162,8 +162,10 @@ def probe(key, poses, N, cls, P):
                 for b in up:
                     ps.G[b] = G.Rz(-20.0) @ ps.G[b]
             if 0.02 < u < 0.06:                               # «держит», а рука отведена: пальцы далеко от кудели
-                for b_ in ("LeftUpperArm", "LeftLowerArm", "LeftHand"):     # вся рука в сторону на 80°
-                    ps.G[b_] = G.Rz(-80.0) @ ps.G[b_]
+                # вся рука — в исходную позу (в сторону и вниз), а не поворотом на 80°: поворот уводил кисть вверх к
+                # кудели, и у 1,75 пальцы оставались в 119,9 мм от неё (02.12) — подсадка не ловилась
+                for b_ in ("LeftUpperArm", "LeftLowerArm", "LeftHand"):
+                    ps.G[b_] = S.REST_AXES[b_].copy()
             if 0.75 < u < 0.85:                               # пряха съехала по лавке к прялке: левое бедро в лопасти
                 ps.hips_pos = ps.hips_pos + Vector((AN.DISTAFF["x"] - 0.16, 0, 0))   # от места прялки, а не числом
         elif key == "sleep":
