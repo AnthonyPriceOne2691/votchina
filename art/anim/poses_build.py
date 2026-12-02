@@ -293,8 +293,12 @@ def check_glb(path, clips, meta):
     torso = np.zeros(len(P0), bool)
     for hx in tc:
         torso |= color_is(body.C, hx)
+    if "torso_min_y" in meta:              # ниже этого (доля роста 1,70) ткани туловища нет — там обувь
+        torso &= P0[:, 1] > meta["torso_min_y"] * k
     pants = color_is(body.C, meta.get("pants_col", B.COL["pants"]))
-    shoe = np.where(color_is(body.C, B.COL["shoe"]))[0]
+    # обувь — по цвету человека (meta["shoe_col"]); кто цвет назвал, у того «туфель не нашлось» — мимо, а не «в норме»
+    shoe = np.where(color_is(body.C, meta.get("shoe_col", B.COL["shoe"])))[0]
+    shoe_needed = "shoe_col" in meta
     bl_tri = R.mesh_data(gl, names.index("prop_blanket"))["tri"] if blanket is not None else None
     bed = [b for b in PO.furniture("sleep") if b[0] == "bed"][0]
     skinc = np.zeros(len(P0), bool)
@@ -486,7 +490,7 @@ def check_glb(path, clips, meta):
                                     rule="тело под покрывалом не выше его низа больше 3 мм; все вершины туфель под ним; "
                                          "покрывало не входит в лежанку глубже 2 мм"))
                 ok["cover"] = max(c[0] for c in cv) == 0
-                ok["cover_feet"] = max(c[2] for c in cv) == 0
+                ok["cover_feet"] = max(c[2] for c in cv) == 0 and (len(shoe) > 0 or not shoe_needed)
                 ok["cover_bench"] = max(c[3] for c in cv) * 1000 <= COVER_BENCH_MM
         if key == "eat":
             ys = np.array([a for a, _ in rec["spoon"]])

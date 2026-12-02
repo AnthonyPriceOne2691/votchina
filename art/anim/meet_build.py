@@ -77,7 +77,7 @@ def args():
 
 # ---------------------------------------------------------------- клипы в Blender (как clips.bake, без ключа формы)
 def bake(arm_ob, name, poses, key_db=None, key_val=0.0):
-    RL = S.rest_local()
+    RL = S.rest_local(poses[0].h)                  # исходная поза — тела роста позы (как clips.bake)
     act = bpy.data.actions.new(name)
     act.use_fake_user = True
     if arm_ob.animation_data is None:
@@ -143,12 +143,15 @@ def loop_carrier(P, N):
 
 
 # ---------------------------------------------------------------- мои клипы
-def meet_entries(sack=None, probe_on=False, jitter=False, guard=None):
-    """Позы и данные шести клипов (без ходьбы для сверки — её печёт clips.py или отдельная проба). guard — страж
-    кисти (guard.py): свободная рука отходит от своего тела, пока корпус доворачивается к встречному."""
+def meet_entries(sack=None, probe_on=False, jitter=False, guard=None, height=S.REF_H, over=None):
+    """Позы и данные шести клипов (без ходьбы для сверки — её печёт clips.py или отдельная проба) в росте height;
+    over — числа ходьбы из общей сборки (отвод рук в свите, наклон с мешком): уступка входит в ту же ходьбу.
+    guard — страж кисти (guard.py): свободная рука отходит от своего тела, пока корпус доворачивается к встречному."""
     both = {+1, -1}
     clips = {}
-    Pf = G.walk_params("field")
+    over = over or {}
+    Pf = G.walk_params("field", height)
+    Pf.update(over.get("field", {}))
     Wf = G.Walk(Pf)
     N = Pf["frames"]
     for side, key in ((+1, "r"), (-1, "l")):
@@ -168,7 +171,8 @@ def meet_entries(sack=None, probe_on=False, jitter=False, guard=None):
         if guard is not None:
             clips["anm_walk_field_pass_%s-loop" % key]["guard"] = guard.solve(poses, [both] * len(poses), loop=True)
     if sack is not None and getattr(sack, "carry", None) is not None:
-        Ps = G.walk_params("sack")
+        Ps = G.walk_params("sack", height)
+        Ps.update(over.get("sack", {}))
         Ps["prop"] = sack
         for side, key in ((+1, "r"), (-1, "l")):
             y = M.Yield(Ps, M.SPEC_SACK, side)
@@ -304,12 +308,13 @@ def check_glb(path, clips):
     is_c = lambda h: np.abs(md["C"] - lin(h)).max(1) < 0.01                         # noqa: E731
     pants = np.where(is_c("pants"))[0]
     hp = md["P"][pants]
-    covered = pants[(hp[:, 1] > 0.60 * S.REF_H / 1.70) & ~((hp[:, 1] > 0.795 * S.REF_H / 1.70) & (np.abs(hp[:, 0]) < 0.15))]
+    hgt = next(iter(clips.values()))["P"]["height"]          # рост тела клипов: области полы и штанов — в его масштабе
+    covered = pants[(hp[:, 1] > 0.60 * hgt / 1.70) & ~((hp[:, 1] > 0.795 * hgt / 1.70) & (np.abs(hp[:, 0]) < 0.15))]
     shirt = is_c("shirt") | is_c("trim")
     rad = md["P"].copy()
     rad[:, 1] = 0.0
     rad /= np.maximum(1e-9, np.linalg.norm(rad, axis=1))[:, None]
-    outer = shirt & (md["P"][:, 1] < 0.93 * S.REF_H / 1.70) & ((md["N"] * rad).sum(1) > 0.25)
+    outer = shirt & (md["P"][:, 1] < 0.93 * hgt / 1.70) & ((md["N"] * rad).sum(1) > 0.25)
     skirt_tri = md["tri"][outer[md["tri"]].all(1)]
     skin = gl.js["skins"][gl.js["nodes"][body]["skin"]]
     jn = [names[j] for j in skin["joints"]]
@@ -322,7 +327,7 @@ def check_glb(path, clips):
     shinR = np.where(np.isin(dom, ["RightLowerLeg", "RightFoot", "RightToes"]))[0]
     tri_body = [tuple(int(i) for i in f) for f in md["tri"]]
     walk_f = anims["anm_walk_field-loop"]
-    Tw_f = G.walk_params("field")["T"]
+    Tw_f = G.walk_params("field", hgt)["T"]
     out = {}
     for name, C in clips.items():
         P = C["P"]
@@ -530,7 +535,8 @@ def man_clips(ctx):
     """Позы шести клипов, печать на ctx["arm_ob"] через ctx["bake"] (вес ключа формы 0 — явно в каждом клипе).
     got = dict(clips={имя: dict(act, check, json)}, json=правила для игры)."""
     guard = GD.Guard(ctx.get("guard_body", ctx["parts"]["chr_body"]), ctx.get("height", S.REF_H))     # без подсадки
-    entries = meet_entries(ctx["props"].get("sack"), bool(ctx.get("probe")), bool(ctx.get("jitter")), guard)
+    entries = meet_entries(ctx["props"].get("sack"), bool(ctx.get("probe")), bool(ctx.get("jitter")), guard,
+                           ctx.get("height", S.REF_H), ctx.get("walk_over"))
     out = {}
     for n, C in entries.items():
         act = ctx["bake"](ctx["arm_ob"], n, C["poses"], ctx.get("key_db"), 0.0)
@@ -642,9 +648,11 @@ def man_previews(ctx, got, tmp_dir, previews_dir, frames_side=8):
         if C["kind"] == "yield":
             marks[n] = prints_object("meet_prints_%d" % i, C["events"])
             new_obs.append(marks[n])
-    pob, _ = S.build_armature("meet_passer")       # встречный: ходьба поля навстречу, рядом с уступающим — в t_meet
+    hgt = ctx.get("height", S.REF_H)               # встречный — то же тело в том же росте
+    pob, _ = S.build_armature("meet_passer", hgt)  # встречный: ходьба поля навстречу, рядом с уступающим — в t_meet
     pkids = [B.make_object(mb, pob, ctx["mat"]) for mb in ctx["parts"].values()]
-    Pf = G.walk_params("field")
+    Pf = G.walk_params("field", hgt)
+    Pf.update((ctx.get("walk_over") or {}).get("field", {}))
     Wf = G.Walk(Pf)
     nmax = max(len(C["poses"]) for C in entries.values())
     pact = ctx["bake"](pob, "meet_passer_walk", [Wf.pose(0.25 + f / (FPS * Pf["T"]))[0] for f in range(nmax)])

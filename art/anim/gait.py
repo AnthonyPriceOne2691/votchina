@@ -158,17 +158,17 @@ def walk_params(kind="field", height=S.REF_H):
                         elbow_pole={"LeftHand": (0.35, 0.55, 1.0), "RightHand": (-0.35, 0.55, 1.0)})
     else:
         raise ValueError(kind)
-    if height == S.REF_H:
-        base["arm_abd"] = base["arm_abd"] + ARM_ABD_MAN
+    # женщина — своя фигура (skel.FIGURES, add_figure); мужчина другого роста — мужчина в масштабе: отвод рук и шаг мужские
+    woman = is_woman(height)
+    base["arm_abd"] = base["arm_abd"] + (ARM_ABD_WIDE if woman else ARM_ABD_MAN)   # понёва: руки чуть в стороны
     if height != S.REF_H:
         # другой рост при той же скорости: «отношение ходьбы» шаг/каденция растёт с ростом, тогда каденция ∝ 1/√рост —
         # цикл длиннее в √(рост/1,70) раз (женщина 1,58: поле 32 кадра, дорога 27, с ношей 29); ширина шага — в масштабе
         base["frames"] = int(round(base["frames"] * math.sqrt(height / S.REF_H)))
-        if kind == "road" and height < S.REF_H:     # дорога: шаг — та же доля роста, что у мужчины (короче — подол цел)
+        if woman and kind == "road" and height < S.REF_H:   # дорога: шаг — та же доля роста, что у мужчины (подол цел)
             base["frames"] = int(round(base["frames"] * height / S.REF_H / math.sqrt(height / S.REF_H)))
         base["step_width"] = base["step_width"] * height / S.REF_H
-        base["arm_abd"] = base["arm_abd"] + ARM_ABD_WIDE     # широкая понёва: руки чуть в стороны, кисть мимо бедра
-        if kind == "sack":      # лёгкое тело (54,6 кг) с тем же мешком 64 кг: корпус вперёд ещё на 8° — центр масс над опорой
+        if woman and kind == "sack":    # лёгкое тело (54,6 кг) с тем же мешком 64 кг: корпус вперёд ещё на 8° — центр масс над опорой
             base["lean"] = base["lean"] + 9.0 + max(0.0, 1.58 - height) * 150.0     # ниже ростом — легче: ещё вперёд
             base["pelvis_pitch"] = base["pelvis_pitch"] + 2.0
     base["T"] = base["frames"] / base["fps"]
@@ -525,16 +525,21 @@ ARM_ABD_WIDE = 9.0      # женщина: руки отведены на 9° б�
 ARM_ABD_MAN = 4.5       # мужчина: на 4,5° больше — кисть мимо полы рубахи (проверка hands_body мужчин, 30.11)
 
 
+def is_woman(height):
+    """Тело этого роста — своя фигура женщины (skel.FIGURES: 1,58 и заведённые add_figure)? Мужчина любого роста — нет:
+    он мужчина в масштабе. Рост сам по себе пола не говорит (Третьяк 1,75, Завид 1,65 — мужчины)."""
+    return S.figure_of(height) not in (None, "man")
+
+
 def stand_params(height=S.REF_H):
     """Стоит: петля 6 с — два вдоха, перенос веса с ноги на ногу, взгляд влево и вправо; стопы на месте.
     Тело со своими суставами (женщина 1,58): таз — на столько же ниже своего сустава, как у мужчины (hips_dy)."""
     P = _stand_params(height)
-    if height == S.REF_H:
-        P["arm_abd"] = P["arm_abd"] + ARM_ABD_MAN
-    if height != S.REF_H:
+    woman = is_woman(height)            # мужчина другого роста — мужчина в масштабе: таз на своём месте (hips_dy = 0)
+    P["arm_abd"] = P["arm_abd"] + (ARM_ABD_WIDE if woman else ARM_ABD_MAN)
+    if woman:
         k = height / S.REF_H
         P["hips_dy"] = S.joints(height)["Hips"].y - S.JOINTS_170["Hips"][1] * k
-        P["arm_abd"] = P["arm_abd"] + ARM_ABD_WIDE
     return P
 
 
