@@ -17,14 +17,18 @@ public static class Repo
 
     public static string ReadBalance(string name) => File.ReadAllText(Path.Combine(Balance, name + ".json"));
 
-    static readonly string[] Generated = ["artifacts", ".godot", "bin", "obj"];
+    /// <summary>Папки, которые пишет не автор: сборка (artifacts, bin, obj), Godot (.godot), выход окна и анимации (out), git (.git).</summary>
+    static readonly string[] Written = ["artifacts", ".godot", "bin", "obj", "out", ".git"];
+
+    /// <summary>Путь от корня лежит в папке, которую пишет не автор (<see cref="Written"/>): сборка, Godot, out, git.</summary>
+    public static bool Generated(string relative) => relative.Split('/', '\\').SkipLast(1).Any(Written.Contains);
 
     /// <summary>
     /// Файлы проекта по маске — имя без учёта регистра (NuGet.Config и nuget.config — один файл для NuGet), кроме того,
-    /// что пишет сборка: artifacts, .godot, bin, obj.
+    /// что пишет не автор (<see cref="Generated(string)"/>; досмотр 06.12: тест скриптов читал game/out и art/out).
     /// </summary>
     public static IEnumerable<string> Files(string mask) =>
         Directory.EnumerateFiles(Root, mask, new EnumerationOptions { RecurseSubdirectories = true, MatchCasing = MatchCasing.CaseInsensitive })
-            .Where(f => !Path.GetRelativePath(Root, f).Split(Path.DirectorySeparatorChar).SkipLast(1).Any(Generated.Contains))
+            .Where(f => !Generated(Path.GetRelativePath(Root, f)))
             .Order(StringComparer.Ordinal);
 }
