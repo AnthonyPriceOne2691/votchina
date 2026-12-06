@@ -14,7 +14,9 @@ namespace Votchina.Tests;
 /// </summary>
 public static class EntryLawTests
 {
-    static Game Fresh(MapData map, Season season = Season.Summer) => Game.New(TestWorld.B, new Settings(1, map.Size, season), map);
+    // таблицы без куч стройки (TestWorld.NoPiles): карман — впритык к воде, у избы в (4, 13) куча брёвен легла бы на клетку (3, 12)
+    // кольца воды (14.9); закону кучи не важны — клеток не занимают и ходов не закрывают. Обстрел идёт на настоящих таблицах
+    static Game Fresh(MapData map, Season season = Season.Summer) => Game.New(TestWorld.NoPiles, new Settings(1, map.Size, season), map);
 
     /// <summary>
     /// Карта TestWorld и карман луга x 4–7, y 12–16 в кольце x 3–8, y 11–17 (вода или болото); gap — клетки кольца, оставленные
@@ -567,7 +569,9 @@ public static class EntryLawTests
                     Quiet(g, $"зерно {seed}, {season.Ru()}, {what}");
                 }
                 Snap("старт");
-                for (int k = 0; k < 200; k++) // 150 → 200 (02.12, со стендом): перепад по кольцу вокруг обвода (14.9) срезал закладки
+                // 150 → 200 (02.12, со стендом): перепад по кольцу вокруг обвода (14.9) срезал закладки; 200 → 250 (06.12, со стендом):
+                // кучи стройки на суше и скала под обводом (14.9) срезали закладки ещё — отказов по входу стало меньше
+                for (int k = 0; k < 250; k++)
                 {
                     if (k == 75 && seed % 2 == 0)
                     {
