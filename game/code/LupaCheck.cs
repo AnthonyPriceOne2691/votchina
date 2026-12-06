@@ -26,11 +26,18 @@ public static class LupaCheck
         if (houses.Count < 2)
             return ["лупу не проверить: построек с вырезом меньше двух"];
         int most = 0;
+        float least = 1f, others = 0f;   // запас: наведённая открыта не меньше, прочие — не больше
         foreach (var target in houses)
         {
             most = Math.Max(most, Drive(lupa, target, 0.8f));
+            least = MathF.Min(least, target.Openness);
+            others = MathF.Max(others, lupa.Cuts.Where(c => c != target).Select(c => c.Openness).DefaultIfEmpty(0f).Max());
             if (target.Openness < 0.99f)
                 bad.Add($"лупа: {Name(target)} не открылась — открыта на {target.Openness:0.##}");
+            else if (target.CutBlind is { Count: > 0 } blind)
+                bad.Add($"лупа: {Name(target)} открыта, а сетки {string.Join(", ", blind)} рисуются открытыми и параметров выреза не получают — срез у них не делается");
+            else if (!target.CutDrawn)
+                bad.Add($"лупа: {Name(target)} открыта, а вырез не рисуется — у сеток нет материала открытой (wood_izba_lupa)");
             foreach (var other in lupa.Cuts.Where(c => c != target && c.Openness > 0.01f))
                 bad.Add(string.Create(CultureInfo.InvariantCulture, $"лупа: {Name(other)} не закрывается — открыта на {other.Openness:0.##}, наведена {Name(target)}"));
             if (renderer && !Reached(target))
@@ -41,6 +48,7 @@ public static class LupaCheck
         if (most > 1)
             bad.Add($"лупа: открыты две — больше наполовину открыто {most} построек сразу");
         Drive(lupa, null, 0.8f);
+        float left = lupa.Cuts.Select(c => c.Openness).DefaultIfEmpty(0f).Max();
         foreach (var cut in lupa.Cuts.Where(c => c.Openness > 0.01f))
             bad.Add(string.Create(CultureInfo.InvariantCulture, $"лупа: {Name(cut)} не закрывается — курсор увели, открыта на {cut.Openness:0.##}"));
         // правило физики 5: свет не идёт сквозь закрытое — у каждого огня постройки (дверь, печь, лучина) есть тень
@@ -52,6 +60,8 @@ public static class LupaCheck
             bad.Add($"убранство загружено сразу у всех: у {loaded} построек, наводили на {houses.Count}");
         foreach (var cut in lupa.Cuts)
             cut.Force(0f);
+        GD.Print(string.Create(CultureInfo.InvariantCulture,
+            $"лупа: наведённая открыта не меньше {least:0.###}, прочие не больше {others:0.###}, после ухода курсора не больше {left:0.###} (пороги 0.99, 0.01)"));
         GD.Print($"лупа: проверено {houses.Count} изб, больше наполовину открыто сразу не больше {most}, убранство загружено у {loaded}" +
             (renderer ? ", lupa_open в шейдерах сверен" : ", lupa_open без экрана не сверить"));
         return bad;
@@ -71,9 +81,13 @@ public static class LupaCheck
         return most;
     }
 
-    /// <summary>lupa_open открытой постройки дошёл до каждой её сетки с вырезом (значение — из сервера отрисовки).</summary>
+    /// <summary>
+    /// lupa_open открытой постройки дошёл до каждой её сетки с вырезом и до каждой, что рисуется открытой (значение — из
+    /// сервера отрисовки): сетка с материалом открытой без параметра — тоже «не дошёл».
+    /// </summary>
     static bool Reached(LupaCut cut) =>
-        cut.CutMeshes.All(m => m.GetInstanceShaderParameter("lupa_open") is { VariantType: Variant.Type.Float } v && v.AsSingle() > 0.99f);
+        cut.CutMeshes.Concat(cut.OpenMeshes).Distinct()
+            .All(m => m.GetInstanceShaderParameter("lupa_open") is { VariantType: Variant.Type.Float } v && v.AsSingle() > 0.99f);
 
     static string Name(LupaCut cut) => cut.GetParent()?.Name.ToString() ?? cut.Name.ToString();
 }

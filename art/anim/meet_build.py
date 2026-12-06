@@ -8,8 +8,9 @@
      Ключи: --no-render; --no-repeat (без второй сборки — проверки повтора побайтно); --probe — подсадка: каждая проверка
      обязана сказать «мимо» хотя бы раз (писать во временную папку: --out <папка>).
      Пишет <out>/chr_meet_test.glb (фигурка, мешок, мои клипы и ходьба поля и с мешком для сверки шва) и chr_meet_test.json.
-Клипы: anm_meet_yield_r / _l — уступка на узкой тропе (не петля, на месте, носитель — кривая в JSON), anm_meet_yield_sack_r /
-_l — то же с мешком, anm_walk_field_pass_l-loop / _r-loop — проход плечом (петля, ноги — ровно ходьба).
+Клипы: anm_meet_yield_r / _l — уступка на узкой тропе (не петля, на месте, носитель — кривая в JSON), anm_meet_yield_spot_r /
+_l — «на месте» боком, спиной к стене, anm_meet_yield_sack_r / _l — с мешком (в обочину и «на месте»),
+anm_walk_field_pass_l-loop / _r-loop — проход плечом (петля, ноги — ровно ходьба).
 """
 import argparse
 import hashlib
@@ -48,18 +49,29 @@ SINK_MAX_MM = 1.5         # подошва в земле не глубже
 FLIP_DEG_S = 1000.0       # ни одна кость не вертится быстрее
 SEAM_MM, SEAM_DEG = 3.0, 1.5    # начало и конец уступки против ходьбы той же фазы (ходьба в 0,55 с — между ключами)
 LATERAL_M = (0.40, 0.50)  # таз уходит вбок (заявка: «около 0,4–0,5 м»)
-LOST_S, LOST_TOL = 1.5, 0.1     # уступка стоит 1,5 с против ровной ходьбы (15 тиков ядра)
+LOST_TOL = 0.1            # уступка стоит против ровной ходьбы столько, сколько ядро держит уступающего — числом не из клипа:
+LOST_S = 1.5              # налегке и «на месте» — 15 тиков (механика 13.5; есть map.meet.yield_ticks — берётся оттуда)
+LOST_SACK_S = 2.2         # с мешком перед ношей — 22 тика (выбор геймдизайнера 02.12; поля в map.meet ещё нет). До 06.12
+                          # проверка сверяла с spec["lost"] самого клипа и порчу lost в meet.py не видела (досмотр)
 LEGS_MM, LEGS_DEG = 0.1, 0.05   # проход плечом: ноги и таз — ровно ходьба
 LOOP_SEAM = 1e-5          # петля: последний ключ равен первому (как в clips.py)
 HAND_MM = 5.0
 PROP_PEN_MAX_MM = 15.0
 OFF_PATH_X = 0.15         # стопа сошла с тропы: вся подошва дальше этого от оси тропы, в сторону обочины
 LEGS_GAP_MM = 10.0        # голени и стопы левой и правой не ближе этого (вершина к вершине)
-PASSER_X = (0.10, 0.15, 0.20, 0.25, 0.30)   # встречный: от оси тропы в сторону от уступающего, м; 0,20 — проверка passer
+PASSER_X = (0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40)   # встречный: от оси тропы в сторону от уступающего, м
 PASSER_GAP_MM = 25.0      # совет игре: встречному держаться там, где зазор тел не меньше этого
-# проверка passer (с 30.11, §16): встречный идёт в passer_x клипа от оси (налегке 0,20 м, мимо мешка 0,30 м — договор
-# с ядром и окном, в JSON клипа passer.x_m); тело и ноша уступающего не ближе PASSER_GAP_MM к его телу.
-# Мешок за спиной задевал голову и плечо встречного (разбор кадров ведущего 30.11), а в зазор не входил
+# проверка passer (с 30.11, §16): встречный налегке идёт в passer_x клипа от оси (договор с ядром и окном, в JSON клипа
+# passer.x_m); тело и ноша уступающего не ближе PASSER_GAP_MM к его телу. Мешок за спиной задевал голову и плечо
+# встречного (разбор кадров ведущего 30.11), а в зазор не входил.
+# проверка passer_load (02.12): встречный под мешком (ходьба с мешком, тело и мешок) в passer_load_x клипа (passer.load_x_m).
+# Налегке уступают как раз ноше, а с ношей — только ноше (механика 13.5); до 02.12 встречный в проверке шёл только налегке
+PASSER_LOAD_X = (0.25, 0.30, 0.35, 0.40)
+# «на месте» (механика 13.5 «Куда шагнуть», §12 «Проходы», 02.12): обе стороны закрыты — между стенами не меньше 1,6 м, по
+# 0,8 м уступающему и встречному; у дерева — та же полоса. Проверка wall: тело, волосы и ноша уступающего не дальше
+# WALL_M − PASSER_GAP_MM от оси; passer_wall: встречный тоже — passer_x и passer_load_x плюс его полуширина
+WALL_M = 0.80
+EAVE_X = (0.44, 0.50, 0.60)     # для сведения: выше какой высоты тело дальше этого от оси (низкие свесы кровли, ядро 02.12)
 TURN_PASS, HEAD_PASS = 30.0, 10.0
 
 
@@ -77,7 +89,7 @@ def args():
 
 # ---------------------------------------------------------------- клипы в Blender (как clips.bake, без ключа формы)
 def bake(arm_ob, name, poses, key_db=None, key_val=0.0):
-    RL = S.rest_local()
+    RL = S.rest_local(poses[0].h)                  # исходная поза — тела роста позы (как clips.bake)
     act = bpy.data.actions.new(name)
     act.use_fake_user = True
     if arm_ob.animation_data is None:
@@ -143,22 +155,27 @@ def loop_carrier(P, N):
 
 
 # ---------------------------------------------------------------- мои клипы
-def meet_entries(sack=None, probe_on=False, jitter=False, guard=None):
-    """Позы и данные шести клипов (без ходьбы для сверки — её печёт clips.py или отдельная проба). guard — страж
-    кисти (guard.py): свободная рука отходит от своего тела, пока корпус доворачивается к встречному."""
+def meet_entries(sack=None, probe_on=False, jitter=False, guard=None, height=S.REF_H, over=None):
+    """Позы и данные шести клипов (без ходьбы для сверки — её печёт clips.py или отдельная проба) в росте height;
+    over — числа ходьбы из общей сборки (отвод рук в свите, наклон с мешком): уступка входит в ту же ходьбу.
+    guard — страж кисти (guard.py): свободная рука отходит от своего тела, пока корпус доворачивается к встречному."""
     both = {+1, -1}
     clips = {}
-    Pf = G.walk_params("field")
+    over = over or {}
+    Pf = G.walk_params("field", height)
+    Pf.update(over.get("field", {}))
     Wf = G.Walk(Pf)
     N = Pf["frames"]
-    for side, key in ((+1, "r"), (-1, "l")):
-        y = M.Yield(Pf, M.SPEC_FIELD, side)
-        poses, infos = y.poses()
-        clips["anm_meet_yield_" + key] = dict(P=Pf, poses=poses, infos=infos, loop=False, kind="yield", load=None,
-                                              carrier=y.carrier_table(), events=y.events(), plan=y,
-                                              ref="anm_walk_field-loop", ref_T=Pf["T"], side=side)
-        if guard is not None:
-            clips["anm_meet_yield_" + key]["guard"] = guard.solve(poses, [both] * len(poses), pins=(0, len(poses) - 1))
+    for spec, pre, spot in ((M.SPEC_FIELD, "anm_meet_yield_", False), (M.SPEC_SPOT, "anm_meet_yield_spot_", True)):
+        for side, key in ((+1, "r"), (-1, "l")):        # в обочину и «на месте» боком (spot: стена в WALL_M)
+            y = M.Yield(Pf, spec, side)
+            poses, infos = y.poses()
+            clips[pre + key] = dict(P=Pf, poses=poses, infos=infos, loop=False, kind="yield", load=None,
+                                    carrier=y.carrier_table(), events=y.events(), plan=y, ref="anm_walk_field-loop",
+                                    ref_T=Pf["T"], side=side, spot=spot, passer_x=spec["passer_x"],
+                                    passer_load_x=spec["passer_load_x"])
+            if guard is not None:
+                clips[pre + key]["guard"] = guard.solve(poses, [both] * len(poses), pins=(0, len(poses) - 1))
     for sg, key in ((+1, "l"), (-1, "r")):
         poses = [M.pass_pose(Wf, f / N, sg * TURN_PASS, sg * HEAD_PASS)[0] for f in range(N + 1)]
         poses[N] = poses[0]
@@ -168,7 +185,8 @@ def meet_entries(sack=None, probe_on=False, jitter=False, guard=None):
         if guard is not None:
             clips["anm_walk_field_pass_%s-loop" % key]["guard"] = guard.solve(poses, [both] * len(poses), loop=True)
     if sack is not None and getattr(sack, "carry", None) is not None:
-        Ps = G.walk_params("sack")
+        Ps = G.walk_params("sack", height)
+        Ps.update(over.get("sack", {}))
         Ps["prop"] = sack
         for side, key in ((+1, "r"), (-1, "l")):
             y = M.Yield(Ps, M.SPEC_SACK, side)
@@ -176,7 +194,9 @@ def meet_entries(sack=None, probe_on=False, jitter=False, guard=None):
             clips["anm_meet_yield_sack_" + key] = dict(P=Ps, poses=poses, infos=infos, loop=False, kind="yield",
                                                        load="sack", prop_obj=sack, carrier=y.carrier_table(),
                                                        events=y.events(), plan=y, ref="anm_walk_sack-loop",
-                                                       ref_T=Ps["T"], side=side)
+                                                       ref_T=Ps["T"], side=side, spot=True,     # и «на месте»
+                                                       passer_x=M.SPEC_SACK["passer_x"],
+                                                       passer_load_x=M.SPEC_SACK["passer_load_x"])
     for n, C in clips.items():
         C["anim"] = n
     if jitter:
@@ -211,6 +231,13 @@ def probe(clips):
     end = copy_pose(P[-1])                                        # петля со швом
     end.G["Head"] = end.G["Head"] @ G.Ry(6.0)
     P[-1] = end
+    C = clips["anm_meet_yield_spot_r"]                            # «на месте»: в стоянке тело на 0,25 м к стене — в ней
+    for f, ps in enumerate(C["poses"]):
+        if 1.0 < f / FPS < 1.3:
+            p2 = copy_pose(ps)
+            p2.hips_pos = p2.hips_pos + Vector((-C["side"] * 0.25, 0, 0))
+            C["poses"][f] = p2
+    clips["anm_meet_yield_spot_l"]["passer_load_x"] = 0.50       # встречный с мешком за полосой 0,8 м — в стене
     if "anm_meet_yield_sack_r" in clips:
         for f, ps in enumerate(clips["anm_meet_yield_sack_r"]["poses"]):
             Mw = ps.prop_world()
@@ -288,6 +315,22 @@ def longest_run(flags):
     return best
 
 
+def lost_expect(load):
+    """Сколько уступка стоит против ходьбы по ядру (с): (секунды, откуда). Налегке — map.meet.yield_ticks × тик, если
+    поле есть, иначе LOST_S; с ношей — LOST_SACK_S (поле уступки с ношей в map.meet заведёт ядро)."""
+    if load:
+        return LOST_SACK_S, "LOST_SACK_S (22 тика)"
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        with open(os.path.join(root, "balance", "map.json"), encoding="utf-8") as f:
+            ticks = json.load(f)["meet"]["yield_ticks"]["v"]
+        with open(os.path.join(root, "balance", "time.json"), encoding="utf-8") as f:
+            tick = json.load(f)["clock"]["tick_seconds"]["v"]
+        return ticks * tick, "map.meet.yield_ticks"
+    except (OSError, KeyError, ValueError):
+        return LOST_S, "LOST_S (15 тиков)"
+
+
 def check_glb(path, clips):
     """Проверки моих клипов по готовому GLB (общему или пробному): в нём же ходьба anm_walk_field-loop и
     anm_walk_sack-loop — по ним шов и ноги прохода плечом. Ключ формы (вес 0) кожу не трогает."""
@@ -304,12 +347,13 @@ def check_glb(path, clips):
     is_c = lambda h: np.abs(md["C"] - lin(h)).max(1) < 0.01                         # noqa: E731
     pants = np.where(is_c("pants"))[0]
     hp = md["P"][pants]
-    covered = pants[(hp[:, 1] > 0.60 * S.REF_H / 1.70) & ~((hp[:, 1] > 0.795 * S.REF_H / 1.70) & (np.abs(hp[:, 0]) < 0.15))]
+    hgt = next(iter(clips.values()))["P"]["height"]          # рост тела клипов: области полы и штанов — в его масштабе
+    covered = pants[(hp[:, 1] > 0.60 * hgt / 1.70) & ~((hp[:, 1] > 0.795 * hgt / 1.70) & (np.abs(hp[:, 0]) < 0.15))]
     shirt = is_c("shirt") | is_c("trim")
     rad = md["P"].copy()
     rad[:, 1] = 0.0
     rad /= np.maximum(1e-9, np.linalg.norm(rad, axis=1))[:, None]
-    outer = shirt & (md["P"][:, 1] < 0.93 * S.REF_H / 1.70) & ((md["N"] * rad).sum(1) > 0.25)
+    outer = shirt & (md["P"][:, 1] < 0.93 * hgt / 1.70) & ((md["N"] * rad).sum(1) > 0.25)
     skirt_tri = md["tri"][outer[md["tri"]].all(1)]
     skin = gl.js["skins"][gl.js["nodes"][body]["skin"]]
     jn = [names[j] for j in skin["joints"]]
@@ -322,7 +366,24 @@ def check_glb(path, clips):
     shinR = np.where(np.isin(dom, ["RightLowerLeg", "RightFoot", "RightToes"]))[0]
     tri_body = [tuple(int(i) for i in f) for f in md["tri"]]
     walk_f = anims["anm_walk_field-loop"]
-    Tw_f = G.walk_params("field")["T"]
+    Tw_f = G.walk_params("field", hgt)["T"]
+    # встречный под мешком (passer_load): ходьба с мешком из того же файла, тело и мешок, своя скорость
+    walk_s = anims.get("anm_walk_sack-loop")
+    Pws = G.walk_params("sack", hgt)
+    Tw_s, v_s = Pws["T"], Pws["v"]
+    sack_n = ni.get("prop_sack")
+    tri_sack = ([tuple(int(i) + len(P0) for i in f) for f in R.mesh_data(gl, sack_n)["tri"]]
+                if sack_n is not None else [])
+    beard = ni.get("chr_beard")
+
+    def passer_load_mesh(t):
+        Ws = R.world_mats(gl, walk_s, (0.25 * Tw_s + t) % Tw_s)
+        return np.concatenate([R.skinned_positions(gl, body, Ws)[0], R.skinned_positions(gl, sack_n, Ws)[0]])
+
+    def half_width(fn, T):                    # полуширина встречного поперёк хода за цикл ходьбы, м
+        return max(float(np.abs(fn((k / 24.0) * T)[:, 0]).max()) for k in range(24))
+    hw_light = half_width(lambda t: R.skinned_positions(gl, body, R.world_mats(gl, walk_f, t))[0], Tw_f)
+    hw_load = half_width(passer_load_mesh, Tw_s) if walk_s is not None and sack_n is not None else None
     out = {}
     for name, C in clips.items():
         P = C["P"]
@@ -334,7 +395,9 @@ def check_glb(path, clips):
         track, hips_w, Wf = [], [], []
         poke_max, hand_err, pen_max = 0, 0.0, 0.0
         legs_gap = (9.0, None)
-        gap_pass = {x: (9.0, None) for x in PASSER_X}
+        gap_pass = {x: (9.0, None) for x in sorted(set(PASSER_X) | {C.get("passer_x", 0.2)})}
+        gap_load = {x: (9.0, None) for x in sorted(set(PASSER_LOAD_X) | {C.get("passer_load_x", 0.3)})}
+        wall_far, eave = 0.0, {x: 0.0 for x in EAVE_X}
         for t in times:
             fi = min(len(car) - 1, int(round(t * FPS)))
             _, cx, cz = car[fi]
@@ -367,6 +430,34 @@ def check_glb(path, clips):
                             d = -hit[3] if hit[3] < 0.15 and inside_mesh(pbvh, p) else hit[3]   # минус — внутри тела
                             if d < gap_pass[x][0]:
                                 gap_pass[x] = (d, t)
+                # всё уступающего: тело, волосы, борода, ноша — к стене «на месте» и под низкие свесы (для сведения)
+                allw = [allp + off, R.skinned_positions(gl, hair, W)[0] + off]
+                if beard is not None:
+                    allw.append(R.skinned_positions(gl, beard, W)[0] + off)
+                if load:
+                    allw.append(R.skinned_positions(gl, ni["prop_" + load], W)[0] + off)
+                allw = np.concatenate(allw)
+                lat_w = -C["side"] * allw[:, 0]
+                wall_far = max(wall_far, float(lat_w.max()))
+                for x in EAVE_X:
+                    m_ = lat_w >= x
+                    if m_.any():
+                        eave[x] = max(eave[x], float(allw[m_, 1].max()))
+                if hw_load is not None:              # встречный под мешком: голова на 0,6 м впереди таза, мешок позади
+                    pzs = C["plan"].z_meet + v_s * (C["plan"].spec["t_meet"] - t)
+                    pvs = passer_load_mesh(t) * np.array([-1.0, 1.0, -1.0]) + np.array([0.0, 0.0, pzs])
+                    near_s = allw[::3]
+                    near_s = near_s[np.abs(near_s[:, 2] - pzs) < 1.0]
+                    if len(near_s):
+                        sbvh = BVHTree.FromPolygons([tuple(p) for p in pvs], tri_body + tri_sack)
+                        for x in gap_load:
+                            for p in near_s - np.array([C["side"] * x, 0.0, 0.0]):
+                                hit = sbvh.find_nearest(Vector(p), 0.5)
+                                if hit[0] is None:
+                                    continue
+                                d = -hit[3] if hit[3] < 0.15 and inside_mesh(sbvh, p) else hit[3]
+                                if d < gap_load[x][0]:
+                                    gap_load[x] = (d, t)
             if load:
                 pn = ni["prop_" + load]
                 pp = R.skinned_positions(gl, pn, W)[0]
@@ -421,6 +512,7 @@ def check_glb(path, clips):
             dur = times[-1]
             fwd = car[-1][2] - car[0][2]
             lost = dur - fwd / P["v"]
+            lost_want, lost_ref = lost_expect(C["load"])
             ta = plan.ph0 * Tw
             tb = (plan.ph1 % 1.0) * Tw or Tw
             Wr0, Wr1 = R.world_mats(gl, ref, ta), R.world_mats(gl, ref, tb)
@@ -434,15 +526,29 @@ def check_glb(path, clips):
             j1 = max(float(np.linalg.norm((Wf[-1][i][:3, 3] - Wf[-2][i][:3, 3]) - (Wr1[i][:3, 3] - Wr1p[i][:3, 3])))
                      for i in bone_idx) * 1000
             r.update(lateral_hips_m=round(lat, 3), lateral_feet_m=round(float(np.max(-s * track[:, :, 0])), 3),
-                     forward_m=round(fwd, 4), lost_s=round(lost, 3), off_path_s=round(longest_run(off_path) / FPS, 3),
+                     forward_m=round(fwd, 4), lost_s=round(lost, 3), lost_expect_s=[round(lost_want, 3), lost_ref],
+                     off_path_s=round(longest_run(off_path) / FPS, 3),
                      seam_start_mm=round(s0[0], 3), seam_start_deg=round(s0[1], 3),
                      seam_end_mm=round(s1[0], 3), seam_end_deg=round(s1[1], 3),
                      seam_speed_jump_mm_per_frame=[round(j0, 2), round(j1, 2)],
                      seam_against="%s в %.3f и %.3f с" % (C["ref"], ta, tb),
-                     passer_gap_min_mm={"%.2f" % x: [round(1000 * v[0], 1), round(v[1], 3)] for x, v in gap_pass.items()})
+                     passer_gap_min_mm={"%.2f" % x: [round(1000 * v[0], 1), round(v[1], 3)] for x, v in gap_pass.items()},
+                     passer_load_gap_min_mm={"%.2f" % x: [round(1000 * v[0], 1), None if v[1] is None else round(v[1], 3)]
+                                             for x, v in gap_load.items()},
+                     wall_far_m=round(wall_far, 4), wall_gap_mm=round(1000 * (WALL_M - wall_far), 1),
+                     eave_height_m={"%.2f" % x: round(v, 3) for x, v in eave.items()},
+                     passer_far_m=dict(light=round(C["passer_x"] + hw_light, 3),
+                                       load=round(C["passer_load_x"] + hw_load, 3) if hw_load is not None else None))
             ok.update(walk_seam=max(s0[0], s1[0]) <= SEAM_MM and max(s0[1], s1[1]) <= SEAM_DEG,
-                      lateral=LATERAL_M[0] <= lat <= LATERAL_M[1], lost_time=abs(lost - LOST_S) <= LOST_TOL,
-                      passer=gap_pass[C["plan"].spec["passer_x"]][0] * 1000 >= PASSER_GAP_MM)
+                      lateral=LATERAL_M[0] <= lat <= LATERAL_M[1],
+                      lost_time=abs(lost - lost_want) <= LOST_TOL,
+                      passer=gap_pass[C["passer_x"]][0] * 1000 >= PASSER_GAP_MM)
+            if hw_load is not None:
+                ok.update(passer_load=gap_load[C["passer_load_x"]][0] * 1000 >= PASSER_GAP_MM)
+            if C.get("spot"):                        # «на месте»: стена в WALL_M с обеих сторон
+                far_p = max(C["passer_x"] + hw_light, C["passer_load_x"] + (hw_load or 0.0))
+                ok.update(wall=(WALL_M - wall_far) * 1000 >= PASSER_GAP_MM,
+                          passer_wall=(WALL_M - far_p) * 1000 >= PASSER_GAP_MM)
         else:                                        # проход плечом: ноги и таз — ровно ходьба, петля без шва
             legs = (0.0, 0.0)
             for W, t in zip(Wf, times):
@@ -478,25 +584,37 @@ def inside_mesh(bvh, p):
     return n % 2 == 1
 
 
-def passer_offset(r):
-    good = [float(x) for x, (mm, _) in r.get("passer_gap_min_mm", {}).items() if mm >= PASSER_GAP_MM]
-    return min(good) if good else None
+def passer_offset(r, key="passer_gap_min_mm"):
+    """Ближе всего к оси, где встречный ещё проходит с зазором от PASSER_GAP_MM (дальше от оси зазор не меньше)."""
+    rows = sorted((float(x), mm) for x, (mm, _) in r.get(key, {}).items())
+    best = None
+    for x, mm in reversed(rows):
+        if mm < PASSER_GAP_MM:
+            break
+        best = x
+    return best
 
 
 # ---------------------------------------------------------------- данные для игры
 RULES = dict(
     who="налегке уступает ноше, с ношей — бревну и тёсу, перед телегой сходят все (механика 13.5)",
-    yield_clip=("узко (уже 1,2 м) — anm_meet_yield_r/_l, с мешком — anm_meet_yield_sack_r/_l. Клип на месте (Root стоит), как "
+    yield_clip=("узко (уже 1,2 м) — anm_meet_yield_r/_l, с мешком — anm_meet_yield_sack_r/_l; «на месте» (обе стороны "
+                "закрыты: стена, вода, ствол, механика 13.5) налегке — anm_meet_yield_spot_r/_l (боком, спиной к стене), "
+                "с мешком — тот же anm_meet_yield_sack_r/_l. Клип на месте (Root стоит), как "
                 "ходьба; узел человека = место в начале клипа + поворот тропы · (x, 0, z) носителя (carrier) в тот же миг "
                 "клипа, между кадрами линейно. Стопы в опоре стоят в мире при любой скорости игры, пока время носителя = "
                 "время клипа"),
     start="вправо — на ударе левой пятки ходьбы (фаза 0), конец в фазе 0,5; влево — наоборот; дальше next_clip с "
           "next_clip_start_s. Последний удар пятки клипа совпадает с ударом ходьбы на старте — след ставить один",
-    core=("уступка стоит lost_s = 1,5 с против ровной ходьбы — ровно 15 тиков ядра: если ядро держит человека 15 тиков с "
+    core=("уступка стоит lost_s против ровной ходьбы: налегке 1,5 с — 15 тиков ядра, с мешком перед ношей 2,2 с — 22 тика; "
+          "если ядро держит человека столько тиков с "
           "t0, клип начинается на ударе нужной пятки в любой миг от t0 − (duration_s − lost_s) до t0, и после клипа "
           "человек там же, где его держит ядро; удар не попал в окно — подогнать ходьбу на ±10 % за секунду до встречи"),
-    passer=("встречный не останавливается: держится от оси тропы в сторону от уступающего не ближе passer_offset_min_m "
-            "(зазор тел от 25 мм в сценке превью), рядом с уступающим — в passer.alongside_t_s"),
+    passer=("встречный не останавливается: налегке идёт в passer.x_m от оси тропы в сторону от уступающего, под мешком — в "
+            "passer.load_x_m (зазор тел от 25 мм: ближе passer_offset_min_m и passer_load_offset_min_m нельзя), рядом с "
+            "уступающим — в passer.alongside_t_s; «на месте» — середина своей полосы 0,8 м (0,40 м), стены в 0,8 м от оси "
+            "клип проверяет с обеих сторон (wall_gap_mm, passer_far_m). У дерева — тот же клип: начало ставить так, чтобы "
+            "стоянка (passer.alongside_z_m от начала клипа) пришлась до ствола или после него, а не рядом"),
     shoulder_pass=("от 1,2 м — anm_walk_field_pass_l-loop (встречный слева) / _r-loop: смешивать с anm_walk_field-loop "
                    "той же фазы (sync), вес 0 → 1 → 0 за 0,6–1 с, пока встречный рядом; ноги, таз и ноша — ровно ходьба, "
                    "стопы при смешивании не едут; сдвиг по тропе — у игры"))
@@ -511,13 +629,14 @@ def clip_json(n, C):
         d["hands_guard"] = C["guard"]
     if C["kind"] == "yield":
         sm = C["plan"].summary()
+        pre = "sack_" if C["load"] else ("spot_" if C.get("spot") else "")
         d.update(sm, walk_clip=C["ref"], next_clip=C["ref"], next_clip_start_s=round(sm["end_phase"] * P["T"], 4),
-                 mirror="anm_meet_yield_%s%s" % ("sack_" if C["load"] else "", "l" if C["side"] > 0 else "r"),
+                 mirror="anm_meet_yield_%s%s" % (pre, "l" if C["side"] > 0 else "r"), spot=bool(C.get("spot")),
                  prop_track=("Prop едет за костью %s, руки на ушках" % C["prop_obj"].carry[0]) if C["load"]
                  else "Prop стоит у Root (ноши нет — игра её прячет)",
                  carrier=dict(t=[round(t, 4) for t, _, _ in C["carrier"]], x=[round(x, 5) for _, x, _ in C["carrier"]],
                               z=[round(z, 5) for _, _, z in C["carrier"]]),
-                 events=C["events"], passer_offset_min_m=None,
+                 events=C["events"], passer_offset_min_m=None, passer_load_offset_min_m=None,
                  leg_margin_min_mm=round(1000 * min(f["margin"] for i in C["infos"] for f in i["feet"].values()), 2))
     else:
         d.update(turn_deg=C["turn"], blend_with=C["ref"], playback_rule="как ходьба поля: v / (1,26 · рост/1,70)",
@@ -530,7 +649,8 @@ def man_clips(ctx):
     """Позы шести клипов, печать на ctx["arm_ob"] через ctx["bake"] (вес ключа формы 0 — явно в каждом клипе).
     got = dict(clips={имя: dict(act, check, json)}, json=правила для игры)."""
     guard = GD.Guard(ctx.get("guard_body", ctx["parts"]["chr_body"]), ctx.get("height", S.REF_H))     # без подсадки
-    entries = meet_entries(ctx["props"].get("sack"), bool(ctx.get("probe")), bool(ctx.get("jitter")), guard)
+    entries = meet_entries(ctx["props"].get("sack"), bool(ctx.get("probe")), bool(ctx.get("jitter")), guard,
+                           ctx.get("height", S.REF_H), ctx.get("walk_over"))
     out = {}
     for n, C in entries.items():
         act = ctx["bake"](ctx["arm_ob"], n, C["poses"], ctx.get("key_db"), 0.0)
@@ -544,6 +664,9 @@ def man_check(glb_path, got):
     for n, r in res.items():
         if "passer_gap_min_mm" in r:
             got["clips"][n]["json"]["passer_offset_min_m"] = passer_offset(r)
+            got["clips"][n]["json"]["passer_load_offset_min_m"] = passer_offset(r, "passer_load_gap_min_mm")
+            for k in ("wall_gap_mm", "eave_height_m", "passer_far_m"):
+                got["clips"][n]["json"][k] = r.get(k)
     return res
 
 
@@ -642,9 +765,11 @@ def man_previews(ctx, got, tmp_dir, previews_dir, frames_side=8):
         if C["kind"] == "yield":
             marks[n] = prints_object("meet_prints_%d" % i, C["events"])
             new_obs.append(marks[n])
-    pob, _ = S.build_armature("meet_passer")       # встречный: ходьба поля навстречу, рядом с уступающим — в t_meet
+    hgt = ctx.get("height", S.REF_H)               # встречный — то же тело в том же росте
+    pob, _ = S.build_armature("meet_passer", hgt)  # встречный: ходьба поля навстречу, рядом с уступающим — в t_meet
     pkids = [B.make_object(mb, pob, ctx["mat"]) for mb in ctx["parts"].values()]
-    Pf = G.walk_params("field")
+    Pf = G.walk_params("field", hgt)
+    Pf.update((ctx.get("walk_over") or {}).get("field", {}))
     Wf = G.Walk(Pf)
     nmax = max(len(C["poses"]) for C in entries.values())
     pact = ctx["bake"](pob, "meet_passer_walk", [Wf.pose(0.25 + f / (FPS * Pf["T"]))[0] for f in range(nmax)])
@@ -652,7 +777,8 @@ def man_previews(ctx, got, tmp_dir, previews_dir, frames_side=8):
     jobs = [("anm_meet_yield_r", "meet_yield_r_side", "side", frames_side, (-0.2, -0.6, 0.85), 1.35, True),
             ("anm_meet_yield_r", "meet_yield_r_game", "game", 6, (-0.2, -0.6, 0.45), 1.6, True),
             ("anm_walk_field_pass_l-loop", "meet_pass_l_game", "game", 6, (0.0, -0.7, 0.5), 1.3, False),
-            ("anm_meet_yield_sack_r", "meet_yield_sack_r_game", "game", 6, (-0.2, -0.6, 0.45), 1.6, True)]
+            ("anm_meet_yield_sack_r", "meet_yield_sack_r_game", "game", 6, (-0.2, -0.6, 0.45), 1.6, True),
+            ("anm_meet_yield_spot_r", "meet_yield_spot_r_game", "game", 6, (-0.2, -0.6, 0.45), 1.6, True)]
     try:
         for n, short, view, nfr, target, half, with_passer in jobs:
             if n not in entries:
