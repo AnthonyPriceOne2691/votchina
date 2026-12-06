@@ -249,9 +249,11 @@ def v_izba_veshala(rng, wood, props):
     z_sill = G["z0"] + G["r"] - 0.01
     face_y = oy - (G["ay"] + G["r"])
     vsrub.porch(rng, wood, info, G, "y-", 0.0, 1.5, 0.8, z_sill, origin=o, stair_w=1.1)
-    veshala(rng, wood, info, 0.85, 3.35, -1.75, h=1.9)
-    net_curtain(props, rng, 0.97, 2.0, -1.81, 1.86)
-    net_curtain(props, rng, 2.2, 3.23, -1.81, 1.86)
+    # вешала с сетями — на 0,2 м к избе (было 0,85–3,35): рогатины на земле не дальше 0,25 м за участком (опора в
+    # участке, механика 14.9, геймдизайнер 02.12)
+    veshala(rng, wood, info, 0.65, 3.15, -1.75, h=1.9)
+    net_curtain(props, rng, 0.77, 1.8, -1.81, 1.86)
+    net_curtain(props, rng, 2.0, 3.03, -1.81, 1.86)
     dolblenka(rng, getattr(props, "wood", None) or wood, info, (1.75, -2.55), 4.0)        # лодка — вещь двора, в участке
     float_bunch(props, rng, cx - 1.05, face_y - 0.02, 1.75)
     mereja(props, rng, (-2.6, -2.45), yaw_deg=70.0)

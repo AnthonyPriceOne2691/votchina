@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Votchina.Core;
+using Votchina.Core.Balance;
 using Votchina.Core.Maps;
 using Votchina.Core.Sim;
 
@@ -39,7 +40,8 @@ public static class SiteTests
             ($"build house {far - 600} 3900", true, "восток, 300 см"), ($"build house {far - 599} 3900", false, "восток, 299 см"),
             ("build house 4500 600", true, "север, 300 см"), ("build house 4500 599", false, "север, 299 см"),
             ($"build house 4500 {far - 600}", true, "юг, 300 см"), ($"build house 4500 {far - 599}", false, "юг, 299 см"),
-            ("build barn 600 3900 90", true, "амбар под 90°: к западу узкой стороной, 300 см"), ("build barn 599 3900 90", false, "амбар под 90°, 299 см"),
+            // амбар 3×4 под 90°: к западу торцом, до стены — половина длины, 6 м
+            ("build barn 900 3900 90", true, "амбар под 90°: к западу торцом, 300 см"), ("build barn 899 3900 90", false, "амбар под 90°, 299 см"),
             // под 45°: раздутая на 1,5 м изба касается карты, ужатой на 1,5 м, при x = 787; раздутая на все 3 м — только с 849
             ("build house 787 4800 45", true, "изба под 45°, 787"), ("build house 786 4800 45", false, "изба под 45°, 786"),
         })
@@ -55,6 +57,47 @@ public static class SiteTests
                 Assert.Equal(before, g.Hash(), "отказ ничего не меняет");
             }
         }
+    }
+
+    /// <summary>
+    /// Насколько модели техарта выходят за свой участок из таблицы сбоку и сзади, м: готовая постройка (box_built_m из
+    /// game/art/models/bld_*_stages.json, оси door_offset: x вбок, +z — перед) против половины размера участка. Спереди —
+    /// крыльцо и вход, их держит полоса перед дверью. Строка на каждую модель, где вынос больше limit.
+    /// </summary>
+    static List<string> Overhangs(BalanceData b, double limit)
+    {
+        var over = new List<string>();
+        foreach (string file in Directory.GetFiles(Path.Combine(Repo.Root, "game", "art", "models"), "bld_*_stages.json").Order(StringComparer.Ordinal))
+        {
+            string stem = Path.GetFileName(file)["bld_".Length..^"_stages.json".Length]; // barn_s1, izba_s2
+            string name = stem[..stem.LastIndexOf("_s", StringComparison.Ordinal)];
+            string id = name == "izba" ? "house" : name;
+            var box = JsonNode.Parse(File.ReadAllText(file))!["footprint"]!["box_built_m"]!;
+            var def = b.BuildingOrThrow(id);
+            double halfX = def.Size[0] * 1.5, halfZ = def.Size[1] * 1.5; // клетка — 3 м
+            foreach (var (side, v, half) in new[] { ("-x", (double)box["-x"]!, halfX), ("+x", (double)box["+x"]!, halfX), ("-z", (double)box["-z"]!, halfZ) })
+                if (v - half > limit)
+                    over.Add($"{Path.GetFileName(file)}: {id} {def.Size[0]}×{def.Size[1]}, {side} {v:0.00} м — за участком {v - half:0.00} м");
+        }
+        return over;
+    }
+
+    [Probe("постройки: модель в участке")]
+    [Test("§12")]
+    public static void Every_model_sits_in_its_plot_with_room_for_a_load_between_neighbours()
+    {
+        // заявка «размеры по физике» (п. 6, 30.11): сбоку и сзади модель выходит за участок не больше чем на (зазор между
+        // участками − проход с ношей) / 2 = (2 × side_margin − 0,8 м) / 2 — 1,1 м при полосе 1,5 м. Бок к боку и спиной
+        // к спине участки стоят через 2 × side_margin (Footprint), и стены соседей не должны сойтись ближе, чем проходит
+        // человек с ношей: 0,8 м (механика §12, «Размеры по физике»). Подсадка — амбар прежнего 3×2 под нынешней моделью
+        // 3×4: сзади навес за участком на 2,8 м
+        double side = (double)TestWorld.B.Buildings.Construction.SideMargin!.Value.Raw / Fx.Scale;
+        double limit = (2 * side - 0.8) / 2;
+        var now = Overhangs(TestWorld.B, limit);
+        Assert.Equal(0, now.Count, "все модели — в участке: " + string.Join("; ", now));
+        var old = TestWorld.Patched("buildings", root => root["buildings"]!.AsArray().First(x => (string?)x!["id"] == "barn")!["size"] = new JsonArray(3, 2));
+        var planted = Overhangs(old, limit);
+        Assert.True(planted.Count == 1 && planted[0].Contains("barn 3×2, -z", StringComparison.Ordinal), "подсадка — амбар 3×2: " + string.Join("; ", planted));
     }
 
     [Probe("закладка: перепад высот")]

@@ -387,6 +387,9 @@ public sealed class RoofBody
         return false;
     }
 
+    /// <summary>Точка внутри сруба с фронтонами — под низом скатов, внутри стен (глубже 1 см).</summary>
+    public bool Inside(Vector3 c) => house.Count > 0 && house.All(h => h.DistanceTo(c) < -0.01f);
+
     /// <summary>От точки до сруба в плане, м (внутри рамки — 0; сруба нет — бесконечность).</summary>
     public float PlanGap(Vector3 c)
     {
@@ -717,6 +720,17 @@ public sealed class Roofs
                     if (places[k].World.Intersects(span) && places[k].Body.Crosses(places[k].Inv * a, places[k].Inv * b))
                         return true;
                 }
+        return false;
+    }
+
+    /// <summary>Для охраны: середина комка внутри сруба какой-нибудь постройки — шар целиком в ней, треугольников не касаясь.</summary>
+    public bool Inside(Vector3 at)
+    {
+        if (!grid.TryGetValue((Cell(at.X), Cell(at.Z)), out var cell))
+            return false;
+        foreach (int k in cell)
+            if (places[k].World.HasPoint(at) && places[k].Body.Inside(places[k].Inv * at))
+                return true;
         return false;
     }
 

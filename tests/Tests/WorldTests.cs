@@ -92,7 +92,7 @@ public static class WorldTests
     [Test("закон 6")]
     public static void Refused_commands_change_nothing()
     {
-        var g = TestWorld.New();
+        var g = TestWorld.New(b: TestWorld.Gap3); // коды отказов посчитаны под прежнюю избу — без обвода (тест держит «отказ ничего не меняет»)
         g.Submit(TestWorld.Build("house", 16, 26));
         string before = g.Hash();
         (string Cmd, string Code)[] cases =
@@ -142,8 +142,10 @@ public static class WorldTests
         Assert.True(o.Ok, o.Text);
         var barn = g.FindBuilding(o.Id)!;
         var cells = barn.Cells.Select(i => (i % 32, i / 32)).ToHashSet();
-        Assert.True(cells.SetEquals(new[] { (10, 6), (11, 6), (10, 7), (11, 7), (10, 8), (11, 8) }), "амбар 3×2 под 90° — 2×3 клетки: " + string.Join(" ", cells));
-        Assert.Equal((9, 7), barn.Entry, "под 90° передняя сторона смотрит на запад: точка в 2 м перед дверью — клетка (9, 7)");
+        // амбар 3×4 (9 × 12 м): под 90° — 12 м по x (27–39 м), 9 м по y (18–27 м)
+        var want = from x in Enumerable.Range(9, 4) from y in Enumerable.Range(6, 3) select (x, y);
+        Assert.True(cells.SetEquals(want), "амбар 3×4 под 90° — 4×3 клетки: " + string.Join(" ", cells));
+        Assert.Equal((8, 7), barn.Entry, "под 90° передняя сторона смотрит на запад: точка в 2 м перед дверью (25 м) — клетка (8, 7)");
         Assert.Equal((11, 12), g.FindBuilding(g.Submit(TestWorld.Build("house", 10, 10)).Id)!.Entry, "без поворота — на юг, посередине");
         var b = Game.Load(TestWorld.Gap3, g.Save());
         Assert.Equal(90, b.FindBuilding(o.Id)!.Angle, "угол сохраняется");
@@ -180,9 +182,11 @@ public static class WorldTests
     [Test("14.5")]
     public static void Rule_14_5_entry_cell_must_be_dry_and_free()
     {
+        // места посчитаны под прежнюю избу: с обводом её концы брёвен у озера легли бы на воду раньше, чем дойдёт до входа
+        var old = TestWorld.New(b: TestWorld.Gap3);
+        Assert.Equal("entry_blocked", old.Submit(TestWorld.Build("house", 1, 6, 180)).Code, "вход на север, а там озеро");
+        Assert.Equal("entry_blocked", old.Submit("build house 5550 1500 270").Code, "дверь на восток: точка входа — клетка (20, 5) в ельнике");
         var g = TestWorld.New();
-        Assert.Equal("entry_blocked", g.Submit(TestWorld.Build("house", 1, 6, 180)).Code, "вход на север, а там озеро");
-        Assert.Equal("entry_blocked", g.Submit("build house 5550 1500 270").Code, "дверь на восток: точка входа — клетка (20, 5) в ельнике");
         foreach (var b in g.W.Buildings.Where(x => x.Built))
             Assert.True(g.W.Map.Walkable(b.Entry.X, b.Entry.Y), $"у постройки старта №{b.Id} перед входом суша");
     }

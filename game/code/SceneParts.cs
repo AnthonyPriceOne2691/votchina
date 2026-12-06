@@ -12,8 +12,10 @@ public static class SceneParts
         StartBuildings.Fault = launch.Fault ?? "";
         GroundShape.Fault = launch.Fault ?? "";
         Wind.FaultFrom = launch.Fault == "from";
+        SceneCheck.SiteFault = launch.Fault ?? "";
         WindowLimits.FaultMissing = launch.Fault == "limits";
         RoofBody.FaultPushUp = launch.Fault == "pushup";
+        Wind.FaultOldLevels = launch.Fault == "oldwind";
         LupaCut.Fault = launch.Fault ?? "";
         Lupa.Fault = launch.Fault ?? "";
     }

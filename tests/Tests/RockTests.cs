@@ -1,0 +1,77 @@
+using Votchina.Core;
+using Votchina.Core.Maps;
+using Votchina.Core.Sim;
+
+namespace Votchina.Tests;
+
+/// <summary>
+/// Камень для ломки — скала во всю клетку: клетка закрыта, камнетёс бьёт её с соседней, как в «Войне и мире» (решение
+/// геймдизайнера 02.12; механика 3.3, 13.5, 14.9). По ней не ходят, на ней не строят, перед дверью ей не место; для
+/// достижимости по суше (3.5) она препятствие — это держат тесты честности. Карта — луг 32×32 на высоте 1 м, старт у (24, 24).
+/// </summary>
+public static class RockTests
+{
+    static MapData Meadow()
+    {
+        var m = new MapData(32) { StartX = 24, StartY = 24 };
+        Array.Fill(m.Height, (short)100);
+        return m;
+    }
+
+    static void Rock(MapData m, int x, int y) => m.ItemLayer[m.Index(x, y)] = (byte)Item.StoneDeposit;
+
+    [Probe("путь: скала")]
+    [Test("13.7")]
+    public static void Walkers_go_round_a_rock_wall_through_its_gap_and_never_onto_a_rock()
+    {
+        // стена скал по столбцу 10, в ряду 20 — проём или нет. Житель из (5, 5) идёт в (15, 5): прямо — 10 шагов, сквозь
+        // скалы не пройти; с проёмом — через (10, 20), без него — не дойти. На саму скалу не встать
+        foreach (int gap in new[] { 20, -1 })
+        {
+            var m = Meadow();
+            for (int y = 0; y < 32; y++)
+                if (y != gap) Rock(m, 10, y);
+            var g = Game.New(TestWorld.B, new Settings(1, 32, Season.Summer), m);
+            var r = g.W.Residents[0];
+            (r.X, r.Y) = (5, 5);
+            Assert.Equal("blocked", g.Submit($"cheat walk {r.Id} 10 4").Code, "на скалу не встать");
+            var o = g.Submit($"cheat walk {r.Id} 15 5");
+            if (gap < 0)
+            {
+                Assert.Equal("unreachable", o.Code, "стена скал без проёма — не дойти: " + o.Text);
+                continue;
+            }
+            Assert.True(o.Ok, o.Text);
+            if (r.Path.Count == 0) g.Tick();
+            Assert.True(r.Path.Contains(m.Index(10, gap)), "путь — через проём (10, 20)");
+            Assert.False(r.Path.Any(i => g.W.Map.ItemLayer[i] == (byte)Item.StoneDeposit), "путь ни разу не встаёт на скалу");
+        }
+    }
+
+    [Probe("закладка: опора")]
+    [Test("14.9")]
+    public static void No_building_on_a_rock_nor_a_porch_and_a_rock_beside_the_walls_is_fine()
+    {
+        // изба в клетках 8–9 × 8–9 под 0°, дверь на юг, вход — (8, 10); обвод избы — настоящий: стены на 0,40 м за участком.
+        // Скала в участке — отказ «rock»; перед участком, под полосой обвода, — тоже; сбоку под концами брёвен — можно
+        foreach (var (x, y, code, what) in new[]
+        {
+            (9, 9, "rock", "скала в участке"),
+            (9, 10, "rock", "скала перед участком"),
+            (10, 9, "ok", "скала сбоку, под концами брёвен"),
+            (9, 7, "ok", "скала сзади"),
+        })
+        {
+            var m = Meadow();
+            Rock(m, x, y);
+            var o = Game.New(TestWorld.B, new Settings(1, 32, Season.Summer), m).Submit("build house 2700 2700");
+            Assert.Equal(code, o.Code, $"{what}, клетка ({x}, {y}): {o.Text}");
+            if (code == "rock") Assert.Contains("скала", o.Text, "отказ называет скалу");
+        }
+        // без обвода в таблицах передней полосы нет — скала на клетке входа ловится проверкой входа (дверь посередине: (9, 10))
+        var plain = Meadow();
+        Rock(plain, 9, 10);
+        var e = Game.New(TestWorld.Gap3, new Settings(1, 32, Season.Summer), plain).Submit("build house 2700 2700");
+        Assert.Equal("entry_blocked", e.Code, "скала на клетке входа: " + e.Text);
+    }
+}

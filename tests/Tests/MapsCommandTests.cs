@@ -107,6 +107,27 @@ public static class MapsCommandTests
             Assert.Equal(2, Maps(Repo.Root, null, bad).Code, "плохие аргументы — 2: " + string.Join(' ', bad));
     }
 
+    [Test("проверка 30.11: maps — «проба» только когда зёрен меньше обещанных; ровно обещанные и больше — не проба")]
+    public static void Maps_probe_is_fewer_seeds_than_promised()
+    {
+        Assert.Equal(1000, MapsCommand.Promise, "механика 3.5: «проверка — на 1000 зёрен по трём размерам»");
+        var gen = Recording([]); // одна подмена на весь тест: карта на край и размер строится один раз
+        string Total(int promise, params string[] args)
+        {
+            using var o = new StringWriter();
+            using var e = new StringWriter();
+            int code = MapsCommand.Run(Repo.Root, args, o, e, null, gen, promise);
+            Assert.Equal(0, code, e + o.ToString());
+            return o.ToString().Split('\n').Single(l => l.StartsWith("итог: ", StringComparison.Ordinal));
+        }
+        Assert.Contains("в норме (проба, не 3 зерна)", Total(3, "2"), "зёрен меньше обещанных — проба, с числом обещанных");
+        foreach (string[] full in new[] { Array.Empty<string>(), ["3"], ["4"] })
+        {
+            string t = Total(3, full);
+            Assert.False(t.Contains("проба", StringComparison.Ordinal), $"по умолчанию, ровно обещанные и больше — не проба ({string.Join(' ', full)}): {t}");
+        }
+    }
+
     [Test("заявка ядра 29.11: maps — попытки генератора: среднее, худшее, не с первой")]
     public static void Maps_attempts_line() =>
         Assert.Equal("попыток в среднем 1,75, худшее 3, не с первой — 2", MapsCommand.Attempts([1, 2, 1, 3]), "две карты из четырёх — со второй и третьей попытки");

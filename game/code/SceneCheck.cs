@@ -32,45 +32,75 @@ public static class SceneCheck
 
     /// <summary>
     /// Стройки проверки — командой ядра у старта (как игрок): под углами 37°, 90°, 180°, 271° и одна изба у самой воды
-    /// (охрана берега под обводом: растушёвка не опускает площадку). Ответ — скольким не нашлось места.
+    /// (охрана берега под обводом). Места — все углы и середины клеток до 60 клеток от старта, ближние первыми
+    /// (детерминированно): ядро вправе отказать (тесно, склон, вода), и широкий перебор встаёт и там, где старт занял
+    /// землю (амбар 3×4, core/sizes 02.12). Не встала — причина в Missing: какая стройка, сколько мест проверено и
+    /// чем ядро отказывало. Ответ — сколько не встало.
     /// </summary>
     public static int AddAngled(Party game)
     {
         ArgumentNullException.ThrowIfNull(game);
-        var map = game.W.Map;
-        int missing = 0;
+        Missing.Clear();
+        int reach = SiteFault == "nosite" ? 0 : Reach;
+        var spots = Spots(game.W.Map, reach).ToList();
         foreach (int angle in Angles)
-        {
-            bool done = false;
-            for (int r = 4; r <= 24 && !done; r += 2)
-                for (int a = 0; a < 16 && !done; a++)
-                {
-                    double t = a * Math.PI / 8;
-                    int cx = (int)((map.StartX + 0.5 + r * Math.Cos(t)) * 300), cy = (int)((map.StartY + 0.5 + r * Math.Sin(t)) * 300);
-                    done = game.Submit(new Command.Build("house", cx, cy, angle)).Ok;
-                }
-            if (!done)
-                missing++;
-        }
-        return missing + (AddShore(game) ? 0 : 1);
+            Site(game, spots, reach, angle, $"под {angle}°", static (_, _, _) => true);
+        Site(game, spots, reach, 0, "у воды", NearWater);
+        return Missing.Count;
     }
 
-    /// <summary>Изба у воды: первое место по кругам от старта, где в двух клетках от середины есть вода, а ядро строить даёт.</summary>
-    static bool AddShore(Party game)
+    /// <summary>Подсадка nosite: мест для строек проверки будто нет — «мимо» обязано назвать стройку и причину.</summary>
+    public static string SiteFault { get; set; } = "";
+
+    /// <summary>Какие стройки проверки не встали и почему — для строки «мимо».</summary>
+    public static List<string> Missing { get; } = [];
+
+    const int Reach = 60;
+
+    /// <summary>Углы и середины клеток до reach клеток от старта, ближние первыми; при равенстве — по y, потом по x.</summary>
+    static IEnumerable<(int Cx, int Cy)> Spots(MapData map, int reach)
     {
-        var map = game.W.Map;
-        for (int r = 3; r <= 40; r++)
-            for (int a = 0; a < 32; a++)
+        var list = new List<(int Cx, int Cy, long D)>();
+        long sx = map.StartX * 300L + 150, sy = map.StartY * 300L + 150;
+        for (int j = -reach; j <= reach; j++)
+            for (int i = -reach; i <= reach; i++)
             {
-                double t = a * Math.PI / 16;
-                int i = (int)(map.StartX + 0.5 + r * Math.Cos(t)), j = (int)(map.StartY + 0.5 + r * Math.Sin(t));
-                bool wet = false;
-                for (int b = -2; b <= 2 && !wet; b++)
-                    for (int c = -2; c <= 2 && !wet; c++)
-                        wet = map.In(i + c, j + b) && map.LandAt(i + c, j + b) == Land.Water;
-                if (wet && game.Submit(new Command.Build("house", i * 300 + 150, j * 300 + 150, 0)).Ok)
-                    return true;
+                int x = map.StartX + i, y = map.StartY + j;
+                if (!map.In(x, y) || (i == 0 && j == 0))
+                    continue;
+                foreach (var (cx, cy) in new[] { (x * 300, y * 300), (x * 300 + 150, y * 300 + 150) })
+                    list.Add((cx, cy, (cx - sx) * (cx - sx) + (cy - sy) * (cy - sy)));
             }
+        return list.OrderBy(p => p.D).ThenBy(p => p.Cy).ThenBy(p => p.Cx).Select(p => (p.Cx, p.Cy));
+    }
+
+    /// <summary>Первое место, где ядро строит избу под angle и где выполнено fits; нет — строка в Missing с причинами отказов.</summary>
+    static void Site(Party game, List<(int Cx, int Cy)> spots, int reach, int angle, string what, Func<MapData, int, int, bool> fits)
+    {
+        var refused = new Dictionary<string, int>(StringComparer.Ordinal);
+        int tried = 0;
+        foreach (var (cx, cy) in spots)
+        {
+            if (!fits(game.W.Map, cx, cy))
+                continue;
+            tried++;
+            var outcome = game.Submit(new Command.Build("house", cx, cy, angle));
+            if (outcome.Ok)
+                return;
+            refused[outcome.Code] = refused.GetValueOrDefault(outcome.Code) + 1;
+        }
+        string why = refused.Count == 0 ? "ядро не спрашивали" : string.Join(", ", refused.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}"));
+        Missing.Add($"{what}: проверено {tried} мест до {reach} клеток от старта — {why}");
+    }
+
+    /// <summary>В двух клетках от места есть вода (изба у воды — охрана берега под обводом).</summary>
+    static bool NearWater(MapData map, int cx, int cy)
+    {
+        int i = cx / 300, j = cy / 300;
+        for (int b = -2; b <= 2; b++)
+            for (int c = -2; c <= 2; c++)
+                if (map.In(i + c, j + b) && map.LandAt(i + c, j + b) == Land.Water)
+                    return true;
         return false;
     }
 
@@ -83,7 +113,7 @@ public static class SceneCheck
             return [WindowLimits.Error];   // пороги — из stand/checks.json; без них не судим, а говорим «мимо» с причиной
         var bad = new List<string>();
         if (missingAngles > 0)
-            bad.Add($"стройкам проверки (под углами и у воды) не нашлось места: {missingAngles} из {Angles.Length + 1}");
+            bad.Add($"стройкам проверки не нашлось места: {missingAngles} из {Angles.Length + 1} — {string.Join("; ", Missing)}");
         Buildings(bad, game, placed);
         Footings(bad, ground, placed);
         var near = NearWaterCells(game.W.Map);
@@ -91,6 +121,7 @@ public static class SceneCheck
         Bounds(bad, game.W.Map, ground, near);
         bad.AddRange(ground.SeamMismatches().Take(5));
         WindNumbers(bad);
+        WindLevels(bad);
         DeclareCases(bad);
         return bad;
     }
@@ -303,6 +334,18 @@ public static class SceneCheck
         foreach (var (code, want) in cases)
             if (StartBuildings.DeclaredIn(code, "stakes_until") != want)
                 bad.Add($"объявление шейдера сверено неверно: «{code}» — {(want ? "не засчитано" : "засчитано за stakes_until")}");
+    }
+
+    /// <summary>
+    /// Уровни ветра — полевой ветер на 10 м: тихо 1, обычный день 3, сильный 8,5 м/с (решение 30.11, журнал решений;
+    /// техарт 02.12: рябь и порыв бегут с той же скоростью — так задумано).
+    /// </summary>
+    static void WindLevels(List<string> bad)
+    {
+        (float Force, float Speed)[] levels = [(0f, 1f), (1f, 3f), (2f, 8.5f)];
+        foreach (var (force, speed) in levels)
+            if (MathF.Abs(Wind.SpeedOf(force) - speed) > 1e-3f)
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"уровень ветра {force}: {Wind.SpeedOf(force)} м/с, а решено {speed}"));
     }
 
     /// <summary>Ветер с запада (270°) — на восток (+X), с севера (0°) — на юг (+Z), с востока — на запад, с юга — на север.</summary>

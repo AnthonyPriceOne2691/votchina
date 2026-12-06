@@ -10,8 +10,9 @@ namespace Votchina.Game;
 /// - больше наполовину открыто две постройки сразу (на переходе прежняя не отпущена без задержки);
 /// - наведённая не открылась, отведённая не закрылась;
 /// - убранство загружено не только у тех, на кого наводили (оно грузится при первом наведении);
-/// - с экраном: lupa_open открытой постройки не дошёл до шейдера её сеток (без экрана Godot его назад не отдаёт).
-/// Подсадки lupatwo, lupadelay, lupastuck, lupaload, lupaparam — самопроверка обязана сказать «мимо».
+/// - с экраном: lupa_open открытой постройки не дошёл до шейдера её сеток (без экрана Godot его назад не отдаёт);
+/// - огонь постройки (дверь, печь, лучина) без тени — светит сквозь стены (правило физики 5).
+/// Подсадки lupatwo, lupadelay, lupastuck, lupaload, lupaparam, lantern — самопроверка обязана сказать «мимо».
 /// </summary>
 public static class LupaCheck
 {
@@ -42,6 +43,10 @@ public static class LupaCheck
         Drive(lupa, null, 0.8f);
         foreach (var cut in lupa.Cuts.Where(c => c.Openness > 0.01f))
             bad.Add(string.Create(CultureInfo.InvariantCulture, $"лупа: {Name(cut)} не закрывается — курсор увели, открыта на {cut.Openness:0.##}"));
+        // правило физики 5: свет не идёт сквозь закрытое — у каждого огня постройки (дверь, печь, лучина) есть тень
+        foreach (var cut in lupa.Cuts)
+            foreach (var light in cut.Lights.Where(l => !l.ShadowEnabled))
+                bad.Add($"свет без тени: {Name(cut)}, {light.Name} — светит сквозь стены");
         int loaded = lupa.Cuts.Count(c => c.InteriorLoaded), hovered = houses.Count(c => c.InteriorLoaded);
         if (loaded > hovered)
             bad.Add($"убранство загружено сразу у всех: у {loaded} построек, наводили на {houses.Count}");

@@ -15,13 +15,19 @@ internal sealed class PathFinder
 {
     /// <summary>Цена шага по диагонали к шагу по стороне — ×1414/1000 (одна константа для поиска, поля и шага).</summary>
     internal const int Diagonal = 1414, Straight = 1000;
-    static ReadOnlySpan<int> Dx => [1, -1, 0, 0, 1, -1, 1, -1];
-    static ReadOnlySpan<int> Dy => [0, 0, 1, -1, 1, 1, -1, -1];
+    /// <summary>Восемь соседей: 0–3 по сторонам, 4–7 наискось; ход k назад — <see cref="Back"/>. Номера — биты закрытых ходов.</summary>
+    internal static ReadOnlySpan<int> Dx => [1, -1, 0, 0, 1, -1, 1, -1];
+    internal static ReadOnlySpan<int> Dy => [0, 0, 1, -1, 1, 1, -1, -1];
+
+    /// <summary>Ход, обратный ходу k.</summary>
+    internal static int Back(int k) => k switch { 0 => 1, 1 => 0, 2 => 3, 3 => 2, 4 => 7, 7 => 4, 5 => 6, _ => 5 };
 
     int n;
     long[] g = [];
     int[] parent = [], seen = [], done = [], goal = [], area = [], queue = [];
     bool[] blocked = [];
+    /// <summary>Закрытые ходы у обводов (физика: проход впускает тело): бит k — ход к соседу k (<see cref="Dx"/>).</summary>
+    byte[] shut = [];
     long[] heapF = [], heapG = [];
     int[] heapCell = [];
     int count, stamp;
@@ -44,6 +50,7 @@ internal sealed class PathFinder
             area = new int[cells];
             queue = new int[cells];
             blocked = new bool[cells];
+            shut = new byte[cells];
             heapF = new long[cells * 8 + 1];
             heapG = new long[cells * 8 + 1];
             heapCell = new int[cells * 8 + 1];
@@ -59,8 +66,12 @@ internal sealed class PathFinder
         var map = game.W.Map;
         bool ice = game.Steps.IceWalkable;
         Array.Clear(blocked);
+        Array.Clear(shut);
         foreach (var b in game.W.Buildings)
+        {
             foreach (int i in b.Cells) blocked[i] = true;
+            foreach (int code in b.Shut) shut[code >> 3] |= (byte)(1 << (code & 7));
+        }
         Array.Clear(area);
         int id = 0;
         for (int s = 0; s < area.Length; s++)
@@ -76,7 +87,7 @@ internal sealed class PathFinder
                 for (int k = 0; k < 4; k++)
                 {
                     int nx = x + Dx[k], ny = y + Dy[k];
-                    if (!map.In(nx, ny)) continue;
+                    if (!map.In(nx, ny) || (shut[c] & (1 << k)) != 0) continue;
                     int j = ny * n + nx;
                     if (area[j] != 0 || !Open(map, j, ice)) continue;
                     area[j] = id;
@@ -203,6 +214,32 @@ internal sealed class PathFinder
     }
 
     /// <summary>
+    /// Ход из c к соседу k открыт: не закрыт у обвода, а наискось — без среза углов и с открытым обходом по сторонам хоть с
+    /// одной стороны. Так связность по четырём соседям (области суши) та же, что у поиска по восьми.
+    /// </summary>
+    bool Free(MapData map, bool ice, int c, int k)
+    {
+        if ((shut[c] & (1 << k)) != 0) return false;
+        if (k < 4) return true;
+        int cx = c % n, cy = c / n, a = cy * n + cx + Dx[k], b = (cy + Dy[k]) * n + cx; // соседи по сторонам: по x и по y
+        if (!Open(map, a, ice) || !Open(map, b, ice)) return false;
+        int ka = Dx[k] > 0 ? 0 : 1, kb = Dy[k] > 0 ? 2 : 3; // ход вдоль x и вдоль y
+        bool viaA = (shut[c] & (1 << ka)) == 0 && (shut[a] & (1 << kb)) == 0;
+        bool viaB = (shut[c] & (1 << kb)) == 0 && (shut[b] & (1 << ka)) == 0;
+        return viaA || viaB;
+    }
+
+    /// <summary>Шаг из клетки from в соседнюю to закрыт: занята, закрыт ход у обвода или срез угла (для шага жителей).</summary>
+    public bool Closed(Game game, int from, int to)
+    {
+        Ensure(game);
+        var map = game.W.Map;
+        int k = 0, dx = to % n - from % n, dy = to / n - from / n;
+        while (k < 8 && (Dx[k] != dx || Dy[k] != dy)) k++;
+        return k == 8 || blocked[to] || !Free(map, game.Steps.IceWalkable, from, k);
+    }
+
+    /// <summary>
     /// Соседи клетки c — в кучу с ценой поиска: вход в клетку — её время, по диагонали ×1,414 и без среза углов, вне сети ×off.
     /// Оценка остатка — fastest × восьмисторонняя длина до (tx, ty); fastest 0 — без оценки, это Дейкстра.
     /// </summary>
@@ -214,9 +251,8 @@ internal sealed class PathFinder
             int nx = cx + Dx[k], ny = cy + Dy[k];
             if (!map.In(nx, ny)) continue;
             int j = ny * n + nx;
-            if (done[j] == stamp || !Open(map, j, ice)) continue;
+            if (done[j] == stamp || !Open(map, j, ice) || !Free(map, ice, c, k)) continue;
             bool diag = k >= 4;
-            if (diag && (!Open(map, cy * n + nx, ice) || !Open(map, ny * n + cx, ice))) continue;
             long cost = (long)steps.Of(map, j) * (diag ? Diagonal : Straight) * (steps.Network(map, j) ? Straight : off) / Straight;
             long next = g[c] + cost;
             if (seen[j] == stamp && next >= g[j]) continue;

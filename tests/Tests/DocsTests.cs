@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Votchina.Core;
 using Votchina.Core.Balance;
 using Votchina.Tools.Stand;
 
@@ -213,6 +214,115 @@ public static class DocsTests
     }
 
     static List<string> Cells(string row) => row.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToList();
+
+    // ---------- заявка ведущего 02.12: тропы (13.10) и встречные (13.5) — блоки из разделов map.json ----------
+
+    static readonly (string Table, string Path)[] SectionTables = [("tracks", "map.tracks"), ("meet", "map.meet")];
+
+    static BalanceData MapPatched(Action<JsonNode> act) => Data(n => n == "map" ? Patch(Repo.ReadBalance(n), act) : Repo.ReadBalance(n));
+
+    /// <summary>Заметка из строки числа; строка — по названию числа.</summary>
+    static string NoteOf(BalanceData b, string table, P p) =>
+        Cells(DocTables.Build(table, b)!.Single(r => string.Equals(Cells(r)[0], p.Name, StringComparison.OrdinalIgnoreCase)))[4];
+
+    [Test("заявка ведущего 02.12: таблицы троп (13.10) и встречных (13.5) — каждое число раздела map.json строкой")]
+    public static void Tracks_and_meet_tables_show_every_number_of_their_section()
+    {
+        var b = Data();
+        foreach (var (table, path) in SectionTables)
+        {
+            var entries = b.Entries.Where(e => e.Path.StartsWith(path + ".", StringComparison.Ordinal)).ToList();
+            Assert.True(entries.Count > 0 && entries.All(e => e is P), $"{path}: раздел есть, и в нём одни числа");
+            var rows = DocTables.Build(table, b)!;
+            Assert.Equal("| | Число | Ед. | Пометка | Заметка |", rows[0], $"{table}: шапка — уговор с геймдизайнером 02.12");
+            var body = rows.Skip(2).Select(Cells).ToList();
+            Assert.Equal(entries.Count, body.Count, $"{table}: строка на каждое число раздела");
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var (p, c) = ((P)entries[i], body[i]);
+                Assert.True(string.Equals(p.Name, c[0], StringComparison.OrdinalIgnoreCase), $"{p.Path}: строка {i + 1} — «{c[0]}», а по порядку полей «{p.Name}»");
+                Assert.Equal(Ru.Num(p.Value.ToDecimal()), c[1], $"{p.Path}: число");
+                Assert.Equal(p.Unit, c[2], $"{p.Path}: единица");
+                Assert.Equal(p.St.Ru(), c[3], $"{p.Path}: пометка");
+                Assert.True(c[4].StartsWith(p.Note ?? "", StringComparison.Ordinal), $"{p.Path}: заметка «{p.Note}», а в строке «{c[4]}»");
+            }
+        }
+    }
+
+    [Test("уговор с геймдизайнером 02.12: свой этап и ссылка числа — в заметке, в скобках, если они не как у раздела")]
+    public static void Section_number_shows_its_own_stage_and_ref_in_the_note()
+    {
+        var b = MapPatched(m =>
+        {
+            var (meet, tracks) = (m["meet"]!, m["tracks"]!);
+            meet["yield_ticks"]!["stage"] = "2";
+            meet["yield_ticks"]!["ref"] = meet["ref"]!.DeepClone();
+            meet["abreast_from"]!["stage"] = meet["stage"]!.DeepClone();
+            meet["abreast_from"]!["ref"] = "механика 14.6";
+            meet["yield_wear"]!.AsObject().Remove("ref");
+            tracks["cap"]!["ref"] = tracks["ref"]!.DeepClone();
+            tracks["new_path"]!["stage"] = "3";
+            tracks["new_path"]!["ref"] = "механика 14.6";
+        });
+        var (mt, tr) = (b.Map.Meet!, b.Map.Tracks!);
+        static string With(P p, string tags) => (p.Note is { } n ? n + " " : "") + tags;
+        Assert.Equal(With(mt.YieldTicks, "(с этапа 2)"), NoteOf(b, "meet", mt.YieldTicks), "свой этап — в скобках, ссылка как у раздела — нет");
+        Assert.Equal(With(mt.AbreastFrom, "(механика 14.6)"), NoteOf(b, "meet", mt.AbreastFrom), "ссылка на другой раздел — в скобках, этап как у раздела — нет");
+        Assert.Equal(mt.YieldWear.Note ?? "", NoteOf(b, "meet", mt.YieldWear), "без своего этапа и ссылки — одна заметка");
+        Assert.Equal(tr.Cap.Note ?? "", NoteOf(b, "tracks", tr.Cap), "ссылка как у своего раздела, а не у соседнего, — не пишется");
+        Assert.Equal(With(tr.NewPath, "(с этапа 3; механика 14.6)"), NoteOf(b, "tracks", tr.NewPath), "этап и ссылка вместе — через точку с запятой");
+    }
+
+    [Probe("К4")]
+    [Test("заявка ведущего 02.12: блок троп или встречных устаревает, когда меняется число раздела")]
+    public static void K4_tracks_or_meet_block_goes_stale_when_a_section_number_changes()
+    {
+        string fresh = DocBlocks.Render(Sample(), Data()).Text;
+        Assert.Equal("", K4(Run(fresh)), "только что собранные таблицы не краснеют");
+        foreach (var (table, other, key) in new[] { ("tracks", "meet", "road_from"), ("meet", "tracks", "yield_ticks") })
+        {
+            decimal was = (decimal)JsonNode.Parse(Repo.ReadBalance("map"))![table]![key]!["v"]!;
+            var r = Run(fresh, n => n == "map" ? Patch(Repo.ReadBalance(n), m => m[table]![key]!["v"] = was + 10) : Repo.ReadBalance(n));
+            var f = Get(r, $"К4:stale:{Doc}:{table}");
+            Assert.True(f is not null, $"нет находки К4 по блоку {table}. Есть: " + K4(r));
+            Assert.Equal(Verdict.Miss, f!.Verdict, $"map.{table}.{key} на 10 больше — блок устарел");
+            Assert.Contains($"в документе «{Ru.Num(was)}», в данных «{Ru.Num(was + 10)}»", f.Text, "находка называет оба числа");
+            Assert.True(Get(r, $"К4:stale:{Doc}:{other}") is null, $"блок {other}, чьи числа не менялись, свежий");
+        }
+    }
+
+    [Probe("К4")]
+    [Test("заявка ведущего 02.12: таблица чисел раздела не пропускает молча то, чего не умеет показать")]
+    public static void K4_section_data_the_table_cannot_show_is_a_finding()
+    {
+        string fresh = DocBlocks.Render(Sample(), Data()).Text;
+        Assert.Equal("", K4(Run(fresh)), "сейчас таблицы троп и встречных показывают всё");
+        var b = Data();
+        // подсадка 1: генератор «разучился» показывать заметку числа
+        string[] shown = DocTables.Fields[typeof(P)].Shown;
+        int i = Array.IndexOf(shown, "Note");
+        shown[i] = "—";
+        try
+        {
+            var r = Run(fresh);
+            foreach (var (table, path) in SectionTables)
+            {
+                var noted = b.Entries.OfType<P>().First(e => e.Path.StartsWith(path + ".", StringComparison.Ordinal) && e.Note is not null);
+                var f = Get(r, $"К4:stale:{Doc}:{table}:unshown");
+                Assert.True(f is not null, $"нет находки о непоказанной заметке в {table}. Есть: " + K4(r));
+                Assert.Equal(Verdict.Miss, f!.Verdict, "поле с данными, которого таблица не показывает, — «мимо» (уровень К4:stale)");
+                Assert.Contains(noted.Path + ".note", f.Text, "находка называет поле");
+            }
+        }
+        finally
+        {
+            shown[i] = "Note";
+        }
+        // подсадка 2: в разделе запись не одним числом (промежуток) — таблица её не показывает и говорит об этом
+        var pr = b.Entries.OfType<PR>().First();
+        typeof(Entry).GetProperty(nameof(Entry.Path))!.SetValue(pr, "map.meet.yield_span");
+        Assert.Equal("map.meet.yield_span (PR)", string.Join("; ", DocTables.Unshown("meet", b)), "промежуток в разделе встречных — не показан");
+    }
 
     [Test("решение 29.11")]
     public static void Mechanics_doc_tables_come_from_data()

@@ -1,5 +1,6 @@
 using Votchina.Core;
 using Votchina.Core.Balance;
+using Votchina.Core.Maps;
 using Votchina.Core.Sim;
 using Votchina.Tools.Stand;
 
@@ -292,6 +293,27 @@ public static class CoreCommandsTests
             "итог — время лучшего повтора по размерам и нечестные карты: строка для шапки сводки (проверка 30.11)");
     }
 
+    [Test("проверка 30.11: speed — «проба», когда меньше пробы плана хоть одно: карт, суток или повторов; ровно план и больше — не проба")]
+    public static void Speed_probe_is_any_count_below_the_plan()
+    {
+        static string Total(params string[] args)
+        {
+            using var o = new StringWriter();
+            int code = SpeedCommand.Run(Repo.Root, args, o, TextWriter.Null, null,
+                (b, cells, maps, days, _) => new SpeedCommand.Sample(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 10));
+            Assert.Equal(0, code, string.Join(' ', args) + ": " + o);
+            return o.ToString().Split('\n').Single(l => l.StartsWith("итог: ", StringComparison.Ordinal));
+        }
+        const int M = SpeedCommand.Maps, D = SpeedCommand.Days, R = SpeedCommand.Repeats;
+        foreach (string[] below in new[] { new[] { $"{M - 1}", $"{D}", $"{R}" }, [$"{M}", $"{D - 1}", $"{R}"], [$"{M}", $"{D}", $"{R - 1}"] })
+            Assert.Contains($" — проба, не {M} × {D} × {R};", Total(below), "меньше плана хоть одно — проба: " + string.Join(' ', below));
+        foreach (string[] full in new[] { Array.Empty<string>(), [$"{M}", $"{D}", $"{R}"], [$"{M + 1}", $"{D + 1}", $"{R + 1}"] })
+        {
+            string t = Total(full);
+            Assert.False(t.Contains("проба", StringComparison.Ordinal), $"по умолчанию, ровно план и больше — не проба ({string.Join(' ', full)}): {t}");
+        }
+    }
+
     [Test("проверка 30.11: speed — порог из строки плана: столбцы этапов и порога не путаются")]
     public static void Speed_plan_line_columns() => InRoot(
         root => File.WriteAllText(Path.Combine(root, "docs", "план.md"), "| Проба | Этапы | Порог |\n|---|---|---|\n| Скорость ядра | ЭТАП | ПОРОГ |\n"),
@@ -327,6 +349,31 @@ public static class CoreCommandsTests
         return calls.Count == at ? [new Finding(EntryLaw.Check, $"{EntryLaw.Check}:проба", Verdict.Miss, EntryLaw.Stage, "подсаженное нарушение", "")] : [];
     };
 
+    /// <summary>
+    /// Подменный закон, что смотрит на мир: «мимо», пока с начала партии прошло от from до to часов (to не входит); в находке —
+    /// час снимка. Закон, позванный до команды строки или до прогона файла, видит другой час (проверка 30.11: BreaksOn на мир
+    /// не смотрел, и порчи порядка вызова выживали).
+    /// </summary>
+    static PlayCommand.SnapshotLaws Hours(Func<long> start, int from, int to) => g =>
+    {
+        long h = (g.W.Tick - start()) / g.Clock.HourTicks;
+        return h >= from && h < to ? [new Finding(EntryLaw.Check, $"{EntryLaw.Check}:проба", Verdict.Miss, EntryLaw.Stage, $"подсаженное нарушение на часе {h}", "")] : [];
+    };
+
+    /// <summary>play с законом <see cref="Hours"/>: со входа или из файла (file).</summary>
+    static (int Code, string Out, string Err) PlayHours(int from, int to, string input, string? file = null)
+    {
+        long start = 0;
+        using var o = new StringWriter();
+        using var e = new StringWriter();
+        string[] args = file is null ? ["1", "small"] : ["1", "small", "spring", file];
+        int code = PlayCommand.Run(Repo.Root, args, new StringReader(input), o, e, Hours(() => start, from, to), g => start = g.W.Tick);
+        return (code, o.ToString(), e.ToString());
+    }
+
+    /// <summary>Ответы на строки входа: кусок вывода до рамки своей строки (у первого — ещё шапка партии).</summary>
+    static string[] Answers(string output) => output.Split(PlayCommand.Frame + "\n");
+
     [Test("ведущий 30.11: закон 15 в play — после каждой строки входа; нарушение — строкой в ответе и код 1")]
     public static void Play_checks_the_snapshot_law_after_each_line()
     {
@@ -336,9 +383,10 @@ public static class CoreCommandsTests
         string text = o.ToString();
         Assert.Equal(3, calls.Count, "закон звали после каждой строки с командой — трёх, заметка не в счёт");
         Assert.Equal(1, Count(text, "закон 15 нарушен"), "одно нарушение — одна строка: " + text);
-        Assert.Contains("строка 3: закон 15 нарушен — подсаженное нарушение", text, "номер — строки входа, где нарушено (вторая команда — третья строка)");
         Assert.Equal(4, Count(text, PlayCommand.Frame), "ответ на каждую строку по-прежнему кончается рамкой");
-        Assert.True(text.IndexOf("закон 15 нарушен", StringComparison.Ordinal) < text.LastIndexOf(PlayCommand.Frame, StringComparison.Ordinal), "нарушение — внутри ответа, до рамки");
+        // проверка 30.11: тест сверял только с последней рамкой, и порча «нарушение после рамки» выживала
+        Assert.Contains("строка 3: закон 15 нарушен — подсаженное нарушение", Answers(text)[2],
+            "нарушение — в ответе своей строки, до её рамки (вторая команда — третья строка): " + text);
         Assert.Contains("законы снимка нарушены — ошибка ядра, код 1", text, "в конце сказано");
         Assert.Equal(1, code, "код 1");
         var quiet = Play(["1", "small"], "wait 1h\nwait 1h\n");
@@ -346,16 +394,75 @@ public static class CoreCommandsTests
         Assert.False(quiet.Out.Contains("нарушен", StringComparison.Ordinal), "и строк нарушений нет");
     }
 
-    [Test("ведущий 30.11: закон 15 в play с файлом команд — в конце файла")]
-    public static void Play_checks_the_snapshot_law_at_the_end_of_a_file() => InTemp("wait 1h\nwait 1h\n", file =>
+    [Test("проверка 30.11: закон 15 в play — на снимке после команды строки, не до неё")]
+    public static void Play_judges_the_snapshot_after_the_command()
     {
+        var r = PlayHours(2, 1000, "wait 1h\nwait 1h\nwait 1h\n");
+        var a = Answers(r.Out);
+        Assert.False(a[0].Contains("нарушен", StringComparison.Ordinal), "после первой строки — час 1, закон молчит: " + r.Out);
+        Assert.Contains("строка 2: закон 15 нарушен — подсаженное нарушение на часе 2", a[1], "после второй — час 2: закон видел мир после команды");
+        Assert.Contains("строка 3: закон 15 нарушен — подсаженное нарушение на часе 3", a[2], "после третьей — час 3");
+        Assert.True(a[1].IndexOf("строка 2: wait 1h → тик", StringComparison.Ordinal) < a[1].IndexOf("закон 15 нарушен", StringComparison.Ordinal),
+            "нарушение — после итога своей строки");
+        Assert.Equal(1, r.Code, "код 1");
+    }
+
+    [Test("проверка 30.11: закон 15 в play с файлом — после каждой строки, как со входа; нарушение посреди файла не прячется")]
+    public static void Play_checks_the_snapshot_law_after_each_line_of_a_file() => InTemp("wait 1h\n# заметка\nwait 1h\nwait 1h\n", file =>
+    {
+        // нарушение только на часе 1: к концу файла мир снова чист — прежний суд «в конце файла» давал код 0
+        var r = PlayHours(1, 2, "", file);
+        Assert.Equal(1, Count(r.Out, "закон 15 нарушен"), "одно нарушение — одна строка: " + r.Out);
+        int at = r.Out.IndexOf("строка 1: закон 15 нарушен — подсаженное нарушение на часе 1", StringComparison.Ordinal);
+        Assert.True(at > r.Out.IndexOf("строка 1: wait 1h → тик", StringComparison.Ordinal) && at < r.Out.IndexOf("строка 2: заметка", StringComparison.Ordinal),
+            "нарушение — сразу после итога своей строки, до следующей: " + r.Out);
+        Assert.Contains("законы снимка нарушены — ошибка ядра, код 1", r.Out, "в конце сказано");
+        Assert.Equal(1, r.Code, "код 1, хотя к концу файла закон молчит");
+        var late = PlayHours(3, 4, "", file);
+        Assert.Contains("строка 4: закон 15 нарушен — подсаженное нарушение на часе 3", late.Out, "и на последней строке — номер строки файла: " + late.Out);
         var calls = new List<int>();
         using var o = new StringWriter();
-        int code = PlayCommand.Run(Repo.Root, ["1", "small", "spring", file], new StringReader(""), o, TextWriter.Null, BreaksOn(1, calls));
-        Assert.Equal(1, calls.Count, "файл ядро гоняет целиком — закон зовут раз, в конце");
-        Assert.Contains("в конце файла: закон 15 нарушен — подсаженное нарушение", o.ToString(), "сказано где");
-        Assert.Equal(1, code, "код 1");
+        PlayCommand.Run(Repo.Root, ["1", "small", "spring", file], new StringReader(""), o, TextWriter.Null, BreaksOn(0, calls));
+        Assert.Equal(3, calls.Count, "закон звали после каждой строки с командой — трёх, заметка не в счёт");
     });
+
+    [Test("проверка 30.11: play с файлом — ошибка в строке после нарушения: код 1, ошибка ядра главнее")]
+    public static void Play_file_error_after_a_broken_law_is_still_code_1() => InTemp("wait 1h\nwait 1h\nwait 1x\nwait 1h\n", file =>
+    {
+        var broken = PlayHours(1, 2, "", file);
+        Assert.Contains("файл команд", broken.Err, "ошибка в файле сказана: " + broken.Err);
+        Assert.Contains("строка 3: wait <число>[h|d]", broken.Err, "с номером строки файла");
+        Assert.Contains("строка 1: закон 15 нарушен", broken.Out, "нарушение до ошибки — в выводе");
+        Assert.Equal(1, broken.Code, "нарушение до ошибки — код 1, а не 2");
+        var clean = PlayHours(100, 101, "", file);
+        Assert.Equal(2, clean.Code, "без нарушения ошибка в файле — по-прежнему код 2");
+        Assert.False(clean.Out.Contains("строка 4", StringComparison.Ordinal), "после ошибки файл не идёт дальше: " + clean.Out);
+    });
+
+    /// <summary>Настоящее нарушение закона 15: клетку входа постройки старта заливает водой — вход «в воде».</summary>
+    static void Flood(Game g)
+    {
+        var b = g.W.Buildings[0];
+        int i = g.W.Map.Index(b.Entry.X, b.Entry.Y);
+        g.W.Map.LandLayer[i] = (byte)Land.Water;
+        g.W.Map.WaterLayer[i] = 1;
+    }
+
+    [Test("проверка 30.11: настоящий закон 15 в play видит настоящее нарушение — и со входа, и с файлом")]
+    public static void Play_real_law_sees_a_real_break()
+    {
+        using var o = new StringWriter();
+        int code = PlayCommand.Run(Repo.Root, ["1", "small"], new StringReader("wait 1h\n"), o, TextWriter.Null, prepare: Flood);
+        Assert.Contains("строка 1: закон 15 нарушен — вход", o.ToString(), "закон по умолчанию — настоящий, и «мимо» он видит: " + o);
+        Assert.Contains("— в воде", o.ToString(), "причина — та, что подсажена");
+        Assert.Equal(1, code, "код 1");
+        InTemp("wait 1h\n", file =>
+        {
+            using var f = new StringWriter();
+            Assert.Equal(1, PlayCommand.Run(Repo.Root, ["1", "small", "spring", file], new StringReader(""), f, TextWriter.Null, prepare: Flood),
+                "с файлом — тоже код 1: " + f);
+        });
+    }
 
     [Test("проверка 30.11: play — последняя строка файла без перевода строки тоже исполнена")]
     public static void Play_runs_the_last_line_without_newline() => InTemp("wait 1h\ncheat give log 1", file =>

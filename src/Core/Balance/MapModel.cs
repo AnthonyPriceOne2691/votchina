@@ -14,6 +14,31 @@ public sealed class MapFile
     public TracksSection? Tracks { get; init; }
     /// <summary>Встречные на тропе (механика 13.5). Нет раздела — встречи не считаются: раздел завело ядро, числа вносит геймдизайнер.</summary>
     public MeetSection? Meet { get; init; }
+    /// <summary>Деревья у построек (14.3, 14.9; физика): дистанции пород. Нет раздела — правила нет: раздел завело ядро, числа вносит геймдизайнер.</summary>
+    public TreesSection? Trees { get; init; }
+}
+
+/// <summary>
+/// Деревья у построек (механика 14.3, 14.9; физика: ветви не проходят сквозь стены): от ствола до обвода постройки — не ближе
+/// дистанции породы, иначе закладка ждёт рубки. Посадка и подрост — не ближе тех же дистанций, берёза — birch_young. Сосна
+/// у стены — pine_low, если конёк постройки не выше ridge_max_for_pine (крона выше крыши), иначе pine.
+/// </summary>
+public sealed class TreesSection : Section
+{
+    [Whole(100)]
+    public required P Spruce { get; init; }
+    [Whole(100)]
+    public required P Birch { get; init; }
+    [Whole(100)]
+    public required P BirchYoung { get; init; }
+    [Whole(100)]
+    public required P Oak { get; init; }
+    [Whole(100)]
+    public required P Pine { get; init; }
+    [Whole(100)]
+    public required P PineLow { get; init; }
+    [Whole(100)]
+    public required P RidgeMaxForPine { get; init; }
 }
 
 /// <summary>

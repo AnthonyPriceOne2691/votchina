@@ -109,6 +109,26 @@ public sealed class MapData
         Wear = new int[n];
     }
 
+    /// <summary>
+    /// Копия: все слои и водоёмы — свои, с этой картой у неё ничего общего. Её берёт партия (Game.New): две партии на одной
+    /// карте делили бы натоптанность, покрытие и рыбу. Тест сверяет копию отражением — новый слой без копии не пройдёт.
+    /// </summary>
+    public MapData Clone()
+    {
+        var c = new MapData(Size) { StartX = StartX, StartY = StartY, SurfaceVersion = SurfaceVersion };
+        Height.CopyTo(c.Height, 0);
+        LandLayer.CopyTo(c.LandLayer, 0);
+        Fertility.CopyTo(c.Fertility, 0);
+        TreeLayer.CopyTo(c.TreeLayer, 0);
+        Growth.CopyTo(c.Growth, 0);
+        ItemLayer.CopyTo(c.ItemLayer, 0);
+        WaterLayer.CopyTo(c.WaterLayer, 0);
+        SurfaceLayer.CopyTo(c.SurfaceLayer, 0);
+        Wear.CopyTo(c.Wear, 0);
+        foreach (var w in Waters) c.Waters.Add(new WaterBody { Id = w.Id, River = w.River, Cells = w.Cells, Fish = w.Fish });
+        return c;
+    }
+
     public int Cells => Size * Size;
     public bool In(int x, int y) => (uint)x < (uint)Size && (uint)y < (uint)Size;
     public int Index(int x, int y) => In(x, y) ? y * Size + x : throw new ArgumentOutOfRangeException(nameof(x), $"клетка ({x}, {y}) вне карты {Size}×{Size}");
@@ -144,28 +164,35 @@ public sealed class MapData
     public static int Dist2(int x1, int y1, int x2, int y2) => (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2);
 
     /// <summary>По суше можно пройти: не вода и не болото (заявка «край и карта», 29.11).</summary>
-    public bool Walkable(int x, int y) => LandAt(x, y) is not (Land.Water or Land.Bog);
-
-    /// <summary>Под постройку годится по виду земли (<see cref="BuildGround.Buildable"/>).</summary>
-    public bool BuildableLand(int x, int y) => BuildGround.Buildable(LandAt(x, y));
-
-    /// <summary>Перепад высот по клеткам, см (<see cref="BuildGround.Spread"/>) — то же правило через карту: стройке не нужно знать помощника.</summary>
-    public int SpreadCm(ReadOnlySpan<int> cells) => BuildGround.Spread(this, cells);
+    public bool Walkable(int x, int y) => WalkableAt(Index(x, y));
 
     /// <summary>
-    /// Середина между самой высокой и самой низкой землёй по клеткам, см (вниз до сантиметра); клеток нет — 0. Высота основания
-    /// постройки (физика: опора; механика 14.9): под контуром выше неё срезают, ниже — подсыпают.
+    /// По клетке можно пройти: не вода, не болото и не скала. Камень для ломки — скала во всю клетку: клетка закрыта, камнетёс
+    /// бьёт её с соседней, как в «Войне и мире» (решение геймдизайнера 02.12); для достижимости по суше (3.5) это препятствие.
     /// </summary>
-    public int MidCm(ReadOnlySpan<int> cells)
+    public bool WalkableAt(int i) => LandLayer[i] is not ((byte)Land.Water or (byte)Land.Bog) && ItemLayer[i] != (byte)Item.StoneDeposit;
+
+    /// <summary>Под постройку годится по виду земли (<see cref="BuildGround.Buildable"/>).</summary>
+    public bool BuildableLand(int x, int y) => BuildGround.Buildable(this, Index(x, y));
+
+    /// <summary>
+    /// Высота суши в клетке, см: у воды — средняя соседней суши (как у окна, NearLand), нет соседней суши — своя. По ней кольцо
+    /// вокруг обвода меряет перепад и основание: под обводом окно рисует сушу, а не дно (механика 14.9).
+    /// </summary>
+    public int LandCm(int i)
     {
-        if (cells.IsEmpty) return 0;
-        int lo = int.MaxValue, hi = int.MinValue;
-        foreach (int i in cells)
-        {
-            lo = Math.Min(lo, Height[i]);
-            hi = Math.Max(hi, Height[i]);
-        }
-        return lo + (hi - lo) / 2;
+        int x = i % Size, y = i / Size;
+        if (LandAt(x, y) != Land.Water) return Height[i];
+        long sum = 0;
+        int count = 0;
+        for (int b = -1; b <= 1; b++)
+            for (int a = -1; a <= 1; a++)
+                if (In(x + a, y + b) && LandAt(x + a, y + b) != Land.Water)
+                {
+                    sum += Height[Index(x + a, y + b)];
+                    count++;
+                }
+        return count > 0 ? (int)Math.Floor((decimal)sum / count) : Height[i];
     }
 }
 
@@ -178,23 +205,39 @@ public static class BuildGround
     /// <summary>Под постройку годится по виду земли: не вода, не болото, не камень (заявка «край и карта», 29.11).</summary>
     public static bool Buildable(Land land) => land is not (Land.Water or Land.Bog or Land.Stone);
 
-    /// <summary>Перепад высот под постройкой не больше (buildings.json, construction.slope_max), в сантиметрах.</summary>
+    /// <summary>Клетка карты под постройку: земля годится (<see cref="Buildable(Land)"/>) и на ней нет скалы — она во всю клетку.</summary>
+    public static bool Buildable(MapData map, int i)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        return Buildable((Land)map.LandLayer[i]) && map.ItemLayer[i] != (byte)Item.StoneDeposit;
+    }
+
+    /// <summary>Перепад высот под постройкой не больше (buildings.json, construction.slope_max), в сантиметрах — порог в одном месте.</summary>
     public static int SlopeCm(BalanceData b)
     {
         ArgumentNullException.ThrowIfNull(b);
         return (b.Buildings.Construction.SlopeMax.Value * 100L).Whole32;
     }
 
-    /// <summary>Перепад высот по клеткам (номера клеток карты), в сантиметрах: самая высокая без самой низкой.</summary>
-    public static int Spread(MapData map, ReadOnlySpan<int> cells)
+    /// <summary>Перепад суши по кольцу вокруг постройки годится (14.9) — одна мера для закладки и для честности «место под город».</summary>
+    public static bool SpreadFits(BalanceData b, int spreadCm) => spreadCm <= SlopeCm(b);
+
+    /// <summary>
+    /// Перепад суши по кольцу вокруг постройки w × h клеток без поворота с углом в клетке (x, y), см: клетки x−1…x+w,
+    /// y−1…y+h — их середины ближе клетки к стенам (механика 14.9: земля окна под стенами лежит между их высотами). То же
+    /// правило, что у закладки (Sites, кольцо обвода), — для честности «место под город».
+    /// </summary>
+    public static int RingSpread(MapData map, int x, int y, int w, int h)
     {
         ArgumentNullException.ThrowIfNull(map);
         int lo = int.MaxValue, hi = int.MinValue;
-        foreach (int i in cells)
-        {
-            lo = Math.Min(lo, map.Height[i]);
-            hi = Math.Max(hi, map.Height[i]);
-        }
-        return cells.IsEmpty ? 0 : hi - lo;
+        for (int j = Math.Max(0, y - 1); j <= Math.Min(map.Size - 1, y + h); j++)
+            for (int i = Math.Max(0, x - 1); i <= Math.Min(map.Size - 1, x + w); i++)
+            {
+                int v = map.LandCm(j * map.Size + i);
+                lo = Math.Min(lo, v);
+                hi = Math.Max(hi, v);
+            }
+        return hi - lo;
     }
 }

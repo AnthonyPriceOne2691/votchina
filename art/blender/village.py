@@ -199,10 +199,10 @@ def main():
     trees += [("birch", -15.6, 10.4, 13.0),          # рябины-«леденцы» с 28 м смотрятся игрушечно — до живых деревьев без них
               ("bush", -9.6, -10.2, 1.6), ("bush", -8.6, -10.6, 1.9), ("bush", -4.4, -9.8, 1.4),
               ("birch", 16.5, -6.5, 9.0), ("bush", 13.4, -3.4, 1.5)]
-    tree_mat = g.make_material("mat_vcol_tree", rough=0.95)
-    tree_mat.use_backface_culling = False        # розетки, пряди и лапы — листы: изнанку видно, как в игре (cull_disabled)
+    tree_mat = vtrees.leaf_material("mat_vcol_tree")   # лист игры: кора, листва, карточки с вырезом по альфе;
+    #                                                     изнанку видно, как в игре (cull_disabled), тень пятнистая
     for ti, (kind, x, y, H) in enumerate(trees):
-        g.make_object("tree_%03d" % ti, vtrees.build(kind, x, y, H, A.seed * 1000 + ti, season="summer"), tree_mat)
+        vtrees.make_preview("tree_%03d" % ti, vtrees.build(kind, x, y, H, A.seed * 1000 + ti, season="summer"), tree_mat)
     num["trees"] = dict(count=len(trees))
 
     # ---- земля: город, улица-дорога, тропы, огород, луг, опушка

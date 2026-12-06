@@ -80,8 +80,13 @@ public partial class Wind : Node
     public static float SpeedOf(float force)
     {
         float f = Math.Clamp(force, 0f, 2f);
+        if (FaultOldLevels)
+            return f <= 1f ? 1f + 4.5f * f : 5.5f + 4.5f * (f - 1f);
         return f <= 1f ? 1f + 2f * f : 3f + 5.5f * (f - 1f);
     }
+
+    /// <summary>Подсадка oldwind: прежние уровни 1 / 5,5 / 10 м/с — самопроверка уровней обязана поймать.</summary>
+    public static bool FaultOldLevels { get; set; }
 
     public override void _Ready()
     {

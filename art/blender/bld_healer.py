@@ -153,7 +153,11 @@ def kryltso_vdol(wood, info, rng, face, x0, x1, z_deck, depth=1.0, rise=0.225, r
 
 # ---------------------------------------------------------------- варианты
 def v_izba_s_travami(rng, wood, props):
-    dy = 0.45                                  # конёк вдоль X, потом поворот: фронтон x− с дверью — к камере
+    # конёк вдоль X, потом поворот: фронтон x− с дверью — к камере. Сруб 6×6 по осям — серединой в участке, dy = 0
+    # (было 0,38): ось задней стены на границе (опора в участке, механика 14.9, геймдизайнер 02.12), спереди крыльцо
+    # до 2,2; сушило, грядка и фигура сдвинуты вместе с избой (yd)
+    dy = 0.0
+    yd = dy - 0.38
     info = vsrub.srub(rng, wood, 6.0, 6.0, height=2.4, courses=8, pitch=40.0, eave=0.5, gable_over=0.5, nboards=8,
                       protrude_x=(0.30, 0.20), ridge_over=(0.15, 0.30),
                       openings=[("x-", 0.0, 1.0, 2, 6), ("x-", -1.5, 0.45, 5, 5, "open"),
@@ -171,13 +175,13 @@ def v_izba_s_travami(rng, wood, props):
     zk = G["z0"] + 6 * G["s"] + G["r"] - 0.012                     # верх выпусков венца 6 у фронтона
     pole(wood, info, props, rng, (-G["ay"] - 0.1, face - 0.13), (G["ay"] + 0.1, face - 0.13), zk, herb, step=0.22,
          skip=[(-0.66, 0.66), (-1.85, -1.15), (1.15, 1.85), (-3.2, -2.5), (2.5, 3.2)])   # не над концами брёвен
-    pole(wood, info, props, rng, (-2.75, -3.3), (-1.3, -3.3), 1.55, herb, step=0.2, posts=True)      # сушило
-    herb_bed(wood, info, props, rng, 1.0, 2.6, -3.65, -3.0)
+    pole(wood, info, props, rng, (-2.75, -3.3 + yd), (-1.3, -3.3 + yd), 1.55, herb, step=0.2, posts=True)      # сушило
+    herb_bed(wood, info, props, rng, 1.0, 2.6, -3.65 + yd, -3.0 + yd)
     info["deck_m"], info["steps"] = porch["deck_m"], porch["steps"]
     info["facts"] = ("изба-эталон 6×6 м, 8 венцов на 2,4 м, кровля 40°, конёк %.1f м, тёс; волоковые окна у двери, "
                      "пучки трав под фронтоном, сушило и грядка трав" % info["ridge_m"])
     info.update(geom=G, srubs=[G], frame=(90.0, 0.0, dy))
-    info["figure"] = (-0.95, -3.95, -25.0)
+    info["figure"] = (-0.95, -3.95 + yd, -25.0)
     return info
 
 

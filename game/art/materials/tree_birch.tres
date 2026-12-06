@@ -27,3 +27,7 @@ shader_parameter/roughness_leaf = 0.82
 shader_parameter/roughness_bark = 0.92
 shader_parameter/specular_val = 0.35
 shader_parameter/snow = 0.0
+shader_parameter/alpha_cut = 0.3
+shader_parameter/alpha_edge = 0.2
+shader_parameter/alpha_mip_k = 0.000
+shader_parameter/alpha_mip_max = 5.0

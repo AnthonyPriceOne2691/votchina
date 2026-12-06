@@ -26,8 +26,8 @@
 # Сеть закрыта песочницей macOS: выход по IP запрещён всем запускам (сборке, импорту, игре, редактору, экспорту);
 # с сетью только fetch — разовая загрузка пакета по правилу пакетов (CLAUDE.md, «Безопасность»).
 # Замок: сборка и импорт пишут в game/.godot — два прогона разом его портят, второй ждёт первого.
-# Второй замок — стенда (.stand.lock в корне копии): сборка окна собирает и ядро в общий artifacts/, поэтому
-# dotnet build, restore и экспорт ждут ./stand.sh и он их (docs/студия.md, «Сборка»).
+# Второй замок — стенда, один с ./stand.sh (tools/stand-lock.sh, .stand.flock в корне копии): сборка окна собирает
+# и ядро в общий artifacts/, поэтому dotnet build, restore и экспорт ждут ./stand.sh и он их (docs/студия.md, «Сборка»).
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here"
@@ -40,27 +40,17 @@ godot=/Applications/Godot_mono.app/Contents/MacOS/Godot
 nonet='(version 1)(allow default)(deny network-outbound (remote ip))'
 nonet() { sandbox-exec -p "$nonet" "$@"; }
 
-stand_lock="$(cd "$here/.." && pwd)/.stand.lock"
-stand_take() {
-  while ! mkdir "$stand_lock" 2>/dev/null; do
-    _owner=$(cat "$stand_lock/pid" 2>/dev/null || true)
-    if [ -n "$_owner" ] && ! kill -0 "$_owner" 2>/dev/null; then
-      rm -f "$stand_lock/pid"; rmdir "$stand_lock" 2>/dev/null || true
-      continue
-    fi
-    [ -n "${_stand_waited:-}" ] || echo "сборка ждёт стенд (pid ${_owner:-?}) — ядро собирается в общий artifacts/…" >&2
-    _stand_waited=1
-    sleep 1
-  done
-  echo $$ > "$stand_lock/pid"
+_stand_root="$(cd "$here/.." && pwd)"
+. "$_stand_root/tools/stand-lock.sh"
+# Команда целиком под замком стенда; замок снимается и при ошибке. Замок потерян за время шага (убит сторож, удалён
+# .stand.flock) — стоп: рядом мог собирать стенд, и сборке нельзя верить.
+standing() {
+  stand_lock_take "$_stand_root" "сборка окна" "сборка окна: ядро собирает другой прогон"
+  _st=0; "$@" || _st=$?
+  stand_lock_held
+  stand_lock_release
+  return "$_st"
 }
-# Снимает только свой замок: зовётся и из ловушки выхода, чужой прогон стенда не трогает.
-stand_drop() {
-  [ "$(cat "$stand_lock/pid" 2>/dev/null || true)" = "$$" ] || return 0
-  rm -f "$stand_lock/pid"; rmdir "$stand_lock" 2>/dev/null || true
-}
-# Команда целиком под замком стенда; замок снимается и при ошибке.
-standing() { stand_take; _st=0; "$@" || _st=$?; stand_drop; return "$_st"; }
 
 lock="$here/.godot/run.lock"
 take_lock() {
@@ -76,7 +66,8 @@ take_lock() {
     sleep 1
   done
   echo $$ > "$lock/pid"
-  trap 'stand_drop; rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT INT TERM
+  trap 'stand_lock_release; rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true' EXIT
+  trap 'exit 130' INT TERM # Ctrl-C и kill — выход (замки снимет EXIT), как у stand.sh, а не следующий шаг без замков
 }
 drop_lock() { rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; trap - EXIT INT TERM; }
 
@@ -158,8 +149,10 @@ case "${1:-help}" in
     for pair in "angle|перед смотрит" "transpose|середина" "height|высоты отходят" "from|ветер откуда" \
       "bspline|высоты отходят" "unclamped|узлов сетки вне" "seam|шов у" "upwind|дым сносит не по ветру" \
       "footing|не на опоре" "level|сверх позволенного" "shore|сверх позволенного" "limits|пороги окна не прочитаны" \
+      "nosite|не нашлось места: 5 из 5 — под 37°: проверено" \
       "nostakes|колышки (stakes_until) не получила" "nocut|вырез лупы не знает" "prefix|объявление шейдера сверено неверно" \
-      "lupatwo|открыты две" "lupadelay|открыты две" "lupastuck|не закрывается" "lupaload|убранство загружено сразу"; do
+      "lupatwo|открыты две" "lupadelay|открыты две" "lupastuck|не закрывается" "lupaload|убранство загружено сразу" \
+      "lantern|свет без тени" "oldwind|уровень ветра" "overlap|дым сквозь доску за шаг"; do
       caught "${pair%%|*}" "${pair#*|}" "$godot" --headless --path . -- --check 5 --fault "${pair%%|*}"
     done
     # Дым и постройки (правило физики 1): после прогрева ни один комок не заходит ни в одну постройку и не ниже земли —
@@ -199,7 +192,7 @@ case "${1:-help}" in
       windline="нет экрана — ветер не проверен"
       echo "$windline" >&2
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, level, shore, limits, nostakes, nocut, prefix, lupatwo, lupadelay, lupastuck, lupaload, lupaparam, roof, sink, pushup, wallbirth, nobody пойманы, нечестное зерно заменено" ;;
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, level, shore, limits, nosite, nostakes, nocut, prefix, lupatwo, lupadelay, lupastuck, lupaload, lupaparam, lantern, oldwind, overlap, roof, sink, pushup, wallbirth, nobody пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate

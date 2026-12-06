@@ -127,47 +127,53 @@ def jerdi_fence(rng, wood, info, pts, rails=(0.5, 1.0)):
 
 # ---------------------------------------------------------------- варианты
 def v_izba_klet(rng, wood, props):
-    D, oy, Wi, Ws, Wk = 4.4, 0.55, 2.6, 1.4, 2.6
+    D, oy, Wi, Ws, Wk = 4.4, 0.55, 2.6, 1.02, 2.6
     xi, xk = -(Ws / 2 + Wi / 2), Ws / 2 + Wk / 2
     oi, ok = (xi, oy, 0.0), (xk, oy, 0.0)
     wins = [("y-", -0.45, 6), ("x-", 0.0, 10)]
     op = [("x+", 0.0, 0.9, 1, 5)] + [(w, c, 0.35, k, k, "open") for w, c, k in wins]
     n0 = len(wood.V)
-    # кровли избы и клети над сенями не лежат одна на другой (сводка дыр физики, 30.11): между стенами срубов 1,4 м
-    # не меньше суммы свесов и 5 см — свесы над сенями 0,68 и 0,62 м, охлупни вровень с тёсом со стороны сеней
-    info = vsrub.srub(rng, wood, Wi, D, height=2.4, courses=8, pitch=40.0, eave=0.5, gable_over=(0.45, 0.68),
+    # сени 1,02 м (было 1,4) посередине: оси торцов избы и клети — в участке 6 м (опора, механика 14.9, 02.12). Кровли
+    # над сенями не лежат одна на другой (сводка дыр физики, 30.11): сени не меньше суммы свесов и 5 см — свесы над
+    # сенями 0,48 и 0,44 м (край тёса дальше свеса на 3,5 см), охлупни вровень с тёсом со стороны сеней.
+    # Клеть — 10 венцов на 2,17 м: стреха выше 1,8 м (свес ниже 1,8 м — стена, механика §12, геймдизайнер 02.12)
+    kc = (10, 1.95 * 10 / 9)                                         # венцов клети и её высота
+    go_i, go_k = (0.45, 0.48), (0.44, 0.40)                          # свесы торцов: x− и x+
+    info = vsrub.srub(rng, wood, Wi, D, height=2.4, courses=8, pitch=40.0, eave=0.5, gable_over=go_i,
                       protrude_x=(0.30, 0.12), openings=op, origin=oi, ridge_over=(0.30, 0.0))
     G = info["geom"]
     for w, c, k in wins:
         p = bm.volok(rng, wood, info, G, w, c, k, origin=oi, shutter=(w == "y-"))
         rx, ry = (0.5, 0.35) if w == "y-" else (0.35, 0.5)
         bm.soot(wood, n0, (p.x, p.y, p.z + 0.25), rx, ry, 0.7, G=G, oy=oy)
-    kl = vsrub.srub(rng, wood, Wk, D, height=1.95, courses=9, pitch=34.0, eave=0.45, gable_over=(0.62, 0.40),
+    kl = vsrub.srub(rng, wood, Wk, D, height=kc[1], courses=kc[0], pitch=34.0, eave=0.45, gable_over=go_k,
                     protrude_x=(0.12, 0.30), openings=[("x-", 0.0, 0.85, 1, 7)], origin=ok,   # просвет ≥ 1,40 м
                     ridge_over=(0.0, 0.30))
     bf._add(info, kl)
     Gk = kl["geom"]
     log, board, light, dark, end = vsrub._kit(rng, wood, info, (0.0, oy, 0.0))
     info["_role"] = "wall"                                           # брёвна сеней — по высоте в венцы
-    for k in range(9):                                               # сени: сзади глухая стенка, спереди притолока
+    for k in range(kc[0]):                                           # сени: сзади глухая стенка, спереди притолока
         zk = Gk["z0"] + k * Gk["s"]
         log((-Ws / 2 - 0.12, Gk["ay"], zk), (Ws / 2 + 0.12, Gk["ay"], zk), Gk["r"] * rng.uniform(0.95, 1.03),
             rng.uniform(0.0, 0.38), 10, sag=0.004)
-    z_lin = Gk["z0"] + 8 * Gk["s"]
+    z_lin = Gk["z0"] + (kc[0] - 1) * Gk["s"]
     log((-Ws / 2 - 0.12, -Gk["ay"], z_lin), (Ws / 2 + 0.12, -Gk["ay"], z_lin), Gk["r"], 0.2, 10, sag=0.004)
     face_y = oy - (G["ay"] + G["r"])
-    vsrub.vymostka(rng, wood, info, -0.42, 0.42, face_y + 0.05, oy + Gk["ay"] - 0.1, along="y",   # мимо выпусков
-                   role="floor")
-    vsrub.vymostka(rng, wood, info, -0.75, 0.75, face_y - 1.1, face_y - 0.02, along="y")
+    vsrub.vymostka(rng, wood, info, -(Ws / 2 - 0.28), Ws / 2 - 0.28, face_y + 0.05, oy + Gk["ay"] - 0.1,
+                   along="y", role="floor")                          # мимо выпусков: зазор 0,16 м
+    vsrub.vymostka(rng, wood, info, -(Ws / 2 + 0.05), Ws / 2 + 0.05, face_y - 1.1, face_y - 0.02,
+                   along="y")                                        # у входа: шире сеней на 5 см с боков
     antlers(props, rng, (xi + 0.4, face_y - 0.05, 1.0))                # рога на стене избы у сеней, не в концах брёвен
     yk = oy - (Gk["ay"] + Gk["r"])
     # рамы — между выпусками углов клети (не в концах брёвен), шкура натянута до жердей рамы (держится на ней)
     hide_frame(rng, wood, info, props, (xk - 0.53, yk - 0.42), yaw_deg=0.0, w=0.75)
     hide_frame(rng, wood, info, props, (xk + 0.5, yk - 0.40), yaw_deg=-6.0, w=0.7, h=1.25)
     hide(props, rng, (xi - 0.55, face_y - 0.035, 1.0), (1, 0, 0), (0, 0, 1), a=0.36, b=0.44)  # шкура прибита к стене
-    info["facts"] = ("изба 2,6×4,4 м (8 венцов на 2,4 м, конёк %.1f м), сени-проход 1,4 м и клеть 2,6×4,4 м из тонкого "
-                     "леса (9 венцов на 1,95 м, конёк %.1f м); тёс; волоковые окна; рамы со шкурами, рога у сеней"
-                     % (info["ridge_m"], kl["ridge_m"]))
+    info["facts"] = ("изба 2,6×4,4 м (8 венцов на 2,4 м, конёк %.1f м), сени-проход 1,02 м и клеть 2,6×4,4 м "
+                     "из тонкого "
+                     "леса (%d венцов на %s м, конёк %.1f м); тёс; волоковые окна; рамы со шкурами, рога у сеней"
+                     % (info["ridge_m"], kc[0], ("%.2f" % kc[1]).replace(".", ","), kl["ridge_m"]))
     info.update(geom=G, srubs=[G, Gk], smoke_from=dict(at=(0.0, face_y + 0.3), normal=(0.0, -1.0)))   # дым из сеней
     info["figure"] = (-1.1, face_y - 1.45, -25.0)
     return info

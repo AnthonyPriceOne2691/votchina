@@ -139,6 +139,7 @@ public static class LoadCheckTests
     {
         static JsonObject P(double v, string unit) => new() { ["name"] = "x", ["v"] = v, ["unit"] = unit, ["st"] = "прикидка" };
         if (tracks) Tracks("", 0)(root);
+        else root.AsObject().Remove("tracks"); // в таблицах раздел есть с 02.12 (числа геймдизайнера) — «без tracks» снимаем явно
         var m = new JsonObject
         {
             ["stage"] = "1", ["ref"] = "механика 13.5",

@@ -131,7 +131,7 @@ public static partial class MeetTests
         g.W.Buildings.Add(new MapBuilding
         {
             Id = 9000, Settlement = 1, Type = "palisade", Shape = shape, Cells = cells, Support = cells,
-            BaseCm = g.W.Map.MidCm(cells), Entry = (12, y - 1),
+            BaseCm = TestWorld.MidCm(g.W.Map, cells), Entry = (12, y - 1),
         });
     }
 
@@ -221,6 +221,50 @@ public static partial class MeetTests
             Assert.True(soloA > 0 && soloB > 0, what + ": в одиночку оба доходят");
             Assert.Equal((soloA, soloB), (run.ArriveA, run.ArriveB), what + ": никто не ждёт — " + all);
             Assert.Equal(0, run.Events.Count(x => x.E.Kind is "уступил" or "встреча плечом" or "встреча скоро"), what + ": и события «встреча» нет — " + all);
+        }
+    }
+
+    /// <summary>Двое на стыке клеток 10 и 11 лицом к лицу, первый идёт на восток; события до первой уступки, не дольше 200 тиков.</summary>
+    static List<GameEvent> FaceToFace(Game g)
+    {
+        var (a, b) = Pair(g, 10, 11);
+        Assert.True(g.Submit($"cheat walk {a.Id} 19 {Row}").Ok, "первый");
+        Assert.True(g.Submit($"cheat walk {b.Id} 2 {Row}").Ok, "второй");
+        var events = new List<GameEvent>();
+        for (int t = 0; t < 200 && (a.X, a.Y) != (19, Row); t++)
+        {
+            g.Tick();
+            events.AddRange(g.DrainEvents());
+        }
+        return events;
+    }
+
+    [Probe("встречные: тело в клетке")]
+    [Test("13.5")]
+    public static void A_trunk_in_either_cell_makes_the_meeting_narrow_and_flat_items_do_not()
+    {
+        // механика 13.5 (решение геймдизайнера 02.12): ствол в клетке, по которой ходят, оставляет рядом проход 0,8 м; встреча
+        // там всегда «узко», при любой тропе, хоть ствол и в одной из двух клеток стыка. Прежде дерево на лугу было «свободно»,
+        // а широкая тропа под деревом — «плечом». Скала для ломки — во всю клетку, клетка закрыта: там не встречаются (RockTests)
+        static Action<MapData> Put(int x, Action<MapData, int> put) => m => put(m, m.Index(x, Row));
+        static void Tree(MapData m, int i) => m.TreeLayer[i] = (byte)TreeKind.Birch;
+        foreach (var (what, make) in new (string, Func<Game>)[]
+        {
+            ("луг, дерево в клетке первого", () => Trail(0, edit: Put(10, Tree))),
+            ("луг, дерево в клетке второго", () => Trail(0, edit: Put(11, Tree))),
+            ("широкая тропа, дерево", () => Trail(WideTrail, edit: Put(11, Tree))),
+        })
+        {
+            var events = FaceToFace(make());
+            string all = string.Join("; ", events);
+            Assert.Equal(1, events.Count(e => e.Kind == "уступил"), what + ": узко — одна уступка: " + all);
+            Assert.Equal(0, events.Count(e => e.Kind == "встреча плечом"), what + ": не плечом: " + all);
+        }
+        // не тело — плоское: глина, грибное место, ягодник, пепелище; на лугу по-прежнему свободно, и ровный луг тоже
+        foreach (var item in new[] { Item.None, Item.Clay, Item.Mushrooms, Item.Berries, Item.AshSite })
+        {
+            var events = FaceToFace(Trail(0, edit: Put(11, (m, i) => m.ItemLayer[i] = (byte)item)));
+            Assert.Equal(0, events.Count(e => e.Kind is "уступил" or "встреча плечом"), $"{item}: свободно — " + string.Join("; ", events));
         }
     }
 

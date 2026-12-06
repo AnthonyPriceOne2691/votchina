@@ -16,34 +16,16 @@ command -v dotnet >/dev/null 2>&1 || PATH="/usr/local/share/dotnet:$PATH"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 build() { dotnet build Votchina.slnx -c Release -nologo -v quiet -tl:off -clp:ErrorsOnly; }
 
-# Замок: сборка одна на всех сессии студии (docs/студия.md, «Сборка»). flock через /usr/bin/lockf, как у гейта (заявка
-# ведущего 30.11): замок держит сторож — lockf, а под ним цикл, что ждёт смерти этого скрипта. Скрипт вышел или убит, даже
-# kill -9, — сторож уходит, и замок снимает система: застрявших замков не бывает, чистить нечего. Дети сторожа замок не
-# держат (lockf не отдаёт его по наследству). Сигналы — самому скрипту, как раньше: Ctrl-C и kill останавливают прогон,
-# а не сторожа. Сторожа убили — замок потерян: held() перед каждым шагом, и прогон стоит. Проверка — StandScriptTests.
-lock="$PWD/.stand.flock"
-LOCKF=/usr/bin/lockf
-[ -x "$LOCKF" ] || { echo "стенд: нет $LOCKF (он из macOS) — замок не взять" >&2; exit 1; }
-flag="$lock.$$"
-rm -f "$flag"
-"$LOCKF" -k "$lock" /bin/sh -c 'touch "$1"; while kill -0 "$2" 2>/dev/null; do sleep 0.2; done' сторож "$flag" "$$" </dev/null >/dev/null 2>&1 &
-guard=$!
-release() { pkill -P "$guard" 2>/dev/null || true; kill "$guard" 2>/dev/null || true; wait "$guard" 2>/dev/null || true; rm -f "$flag"; }
+# Замок: сборка одна на всех сессии студии и на сборку окна (docs/студия.md, «Сборка») — tools/stand-lock.sh, его же
+# берёт game/godot.sh: оба собирают ядро в общий artifacts/. Замок держит сторож; скрипт вышел или убит, даже kill -9, —
+# замок снят, чистить нечего. Ctrl-C и kill останавливают прогон (замок снимает EXIT), а не идут дальше без замка;
+# сторожа убили или .stand.flock удалили — held() перед каждым шагом, и прогон стоит. Проверка — StandScriptTests.
+. ./tools/stand-lock.sh
+held() { stand_lock_held; }
+release() { stand_lock_release; }
 trap release EXIT
 trap 'exit 130' INT TERM # Ctrl-C — выход (замок снимет EXIT), а не дальше без замка
-waits=0
-while [ ! -e "$flag" ]; do
-  kill -0 "$guard" 2>/dev/null || { echo "стенд: замок $(basename "$lock") не взять" >&2; exit 1; }
-  waits=$((waits + 1))
-  if [ "$waits" = 3 ]; then
-    others=$(/usr/sbin/lsof -t -- "$lock" 2>/dev/null | grep -vx "$guard" | tr '\n' ' ' || true)
-    echo "стенд занят другим прогоном (pid ${others% }) — жду…" >&2
-  fi
-  sleep 0.1
-done
-rm -f "$flag"
-# Замок ещё наш: сторож жив и держит нынешний файл замка — его не убили, а .stand.flock не удаляли и не подменяли.
-held() { /usr/sbin/lsof -a -p "$guard" -- "$lock" >/dev/null 2>&1 || { echo "стенд: замок потерян (убит сторож или удалён $(basename "$lock")) — стоп" >&2; exit 1; }; }
+stand_lock_take "$PWD" "стенд" "стенд занят другим прогоном"
 case "${1:-help}" in
   check)
     held

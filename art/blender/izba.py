@@ -423,10 +423,12 @@ def build_izba(A, seed, mat, name):
         board("smoke", (xs, ycs, z_top - 0.10), (1, 0, 0), (0, 1, 0), (0, 0, 1), hb - 2 * th + 0.005,
               hb - 2 * th + 0.005, 0.01, 0.004, inter, inter, mat=False, piece="same")
 
-    # разметка: четыре колышка по углам (снаружи выпусков). Шнура нет: линия в 1–2 пикселя мерцает
-    # с камеры игры; границу площадки показывает голая земля (plot) — карта натоптанности земли
-    dm = a + 0.75
-    plot_half = dm + 0.6
+    # разметка: четыре колышка по углам, в 0,12 м от наружных плоскостей — мимо выпусков и углового камня; за участком
+    # не дальше 0,235 м (колышек вбит в землю — опора в участке, механика 14.9, 02.12; было a + 0,75 — снаружи
+    # выпусков, 0,61 м за участком). Шнура нет: линия в 1–2 пикселя мерцает с камеры игры; границу площадки показывает
+    # голая земля (plot) — карта натоптанности земли, её размер прежний
+    dm = a + r + 0.12
+    plot_half = a + 0.75 + 0.6
     stake = g.mixs(light, end, 0.35)
     for sx in (-1, 1):
         for sy in (-1, 1):
@@ -619,6 +621,9 @@ def build_izba(A, seed, mat, name):
                        for v in S[k].mb.V])]
     if "porch" in keys:
         fparts.append(("крыльцо", list(S["porch"].mb.V), True))
+    # всё, что ниже 1,8 м и не вошло в сруб и крыльцо (свесы кровли, причелины), — стена (механика §12, 02.12)
+    used = set(walls_k) | {"door", "window", "stones", "porch", "mark"}
+    fparts += vpiles.low_parts([np.array([tuple(v) for v in S[k].mb.V]) for k in keys if k not in used and S[k].mb.V])
     pparts = [pile_part({"logs": "куча брёвен", "planks": "куча тёса"}[k], piles[k]["pos"], pboxes[k]) for k in pboxes]
     foot = vbase.footprint(fparts + pparts)
     nm = len(foot["parts"]) - len(pparts)
@@ -644,12 +649,51 @@ def build_izba(A, seed, mat, name):
     plant_over = pile_over(vbase.footprint(fparts + [pile_part("куча-подсадка", far, pb_l)])["parts"])
     if over > 1e-6 or plant_over <= 0:
         raise SystemExit("мимо: %s — куча за своей полосой на %.3f м, подсадка %.3f" % (name, over, plant_over))
+    # готовая изба за участком (механика §12 «Проходы», геймдизайнер 02.12): сбоку и сзади не дальше 0,7 м, спереди —
+    # 2,2 м, по box_built_m; подсадки — изба сдвинута назад, вперёд и вбок на 0,1 м за предел
+    lot_ = (2 * half, 2 * half)
+    lot_over_m, lbad = vpiles.lot_over(foot, lot_)
+    lot_plants = vpiles.lot_over_plants(foot, lot_, fparts)
+    if lbad or not all(lot_plants.values()):
+        raise SystemExit("мимо: %s — %s; подсадки %s" % (name, "; ".join(lbad) or "выступ в пределе", lot_plants))
+    foot["lot_over_m"] = lot_over_m
+    vpiles.foot_rule(foot)
+    # опора в участке (механика 14.9, геймдизайнер 02.12) — как bld_game.py: ось стены и середины камней — внутри
+    # участка или на границе, всё на земле (ниже 0,1 м) — не дальше vpiles.GROUND_OVER_M, спереди — до 2,2 м; концы
+    # брёвен за наружной плоскостью стен висят; кучи не в счёт, колышки разметки — в счёт
+    axes_ = [("сруб", -a, a, -a, a)]
+    stones_ = [("камень", x, y) for x, y, _, _ in
+               vbase.plinth_specs([vroof.Box(-(a + r), a + r, -(a + r), a + r, 0.0, 0.0)], r, z0 - r)]
+    gnm = {"stones": "камень", "base": "нижний венец", "porch": "крыльцо", "mark": "колышек разметки"}
+    on_, hang_ = vpiles.ground_parts([(gnm.get(k, k), [tuple(v) for v in S[k].mb.V], k in walls_k) for k in keys
+                                      if S[k].mb.V], [(-(a + r), a + r, -(a + r), a + r)])
+    ground_doc, gbad = vpiles.ground_check(lot_, on_, axes_, stones_, hang_)
+    ground_doc["plants"] = vpiles.ground_plants(lot_, on_, axes_, stones_)
+    if gbad or not all(ground_doc["plants"].values()):
+        raise SystemExit("мимо: %s — %s; подсадки %s" % (name, "; ".join(gbad) or "опора в участке",
+                                                         ground_doc["plants"]))
+    # куча стройки не входит ни в один кусок избы (геймдизайнер 02.12): все куски, без разбора стадий; подсадка — куча
+    # брёвен серединой у ближайшей вершины избы
+    Vz, Fz = [], []
+    for k in keys:
+        off = len(Vz)
+        Vz += list(S[k].mb.V)
+        Fz += [tuple(i + off for i in f) for f in S[k].mb.F]
+    pmesh = {k: vpiles.pile_mesh(os.path.join(pdir, piles[k]["glb"]), piles[k]["pos"], piles[k]["yaw_deg"])
+             for k in pboxes}
+    into, ibad = vpiles.into_check(Vz, Fz, pmesh)
+    into_plants = vpiles.into_plants(Vz, Fz, pmesh)
+    if ibad or not all(into_plants.values()):
+        raise SystemExit("мимо: %s — %s; подсадки %s" % (name, "; ".join(ibad) or "кучи не в избе", into_plants))
     av = [v for k in keys if k != "mark" for v in S[k].mb.V]     # вся постройка на любой высоте: кровля, концы брёвен
     foot["box_any_height_m"] = {"-x": round(-min(v.x for v in av), 3), "+x": round(max(v.x for v in av), 3),
                                 "-z": round(max(v.y for v in av), 3), "+z": round(-min(v.y for v in av), 3)}
     foot["rule"] += (" box_any_height_m — вынос всей постройки на любой высоте (свесы кровли, концы верхних брёвен): "
                      "для зазора между соседними постройками.")
-    stats["footprint"] = dict(box_m=foot["box_m"], box_built_m=foot["box_built_m"], pile_strip_over_m=round(over, 3),
+    stats["footprint"] = dict(box_m=foot["box_m"], box_built_m=foot["box_built_m"], lot_over_m=lot_over_m,
+                              lot_over_plants=lot_plants, piles_into=into, piles_into_plants=into_plants,
+                              ground=ground_doc,
+                              pile_strip_over_m=round(over, 3),
                               plant_strip_over_m=round(plant_over, 3),
                               box_any_height_m=foot["box_any_height_m"], pile_gap_m=round(gap, 3),
                               plant_gap_m=round(gap_plant, 3))
