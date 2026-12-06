@@ -49,8 +49,10 @@ SINK_MAX_MM = 1.5         # подошва в земле не глубже
 FLIP_DEG_S = 1000.0       # ни одна кость не вертится быстрее
 SEAM_MM, SEAM_DEG = 3.0, 1.5    # начало и конец уступки против ходьбы той же фазы (ходьба в 0,55 с — между ключами)
 LATERAL_M = (0.40, 0.50)  # таз уходит вбок (заявка: «около 0,4–0,5 м»)
-LOST_TOL = 0.1            # уступка стоит против ровной ходьбы столько, сколько ядро держит уступающего (spec lost клипа):
-                          # налегке 1,5 с (15 тиков), с мешком перед ношей 2,2 с (22 тика, выбор геймдизайнера 02.12)
+LOST_TOL = 0.1            # уступка стоит против ровной ходьбы столько, сколько ядро держит уступающего — числом не из клипа:
+LOST_S = 1.5              # налегке и «на месте» — 15 тиков (механика 13.5; есть map.meet.yield_ticks — берётся оттуда)
+LOST_SACK_S = 2.2         # с мешком перед ношей — 22 тика (выбор геймдизайнера 02.12; поля в map.meet ещё нет). До 06.12
+                          # проверка сверяла с spec["lost"] самого клипа и порчу lost в meet.py не видела (досмотр)
 LEGS_MM, LEGS_DEG = 0.1, 0.05   # проход плечом: ноги и таз — ровно ходьба
 LOOP_SEAM = 1e-5          # петля: последний ключ равен первому (как в clips.py)
 HAND_MM = 5.0
@@ -313,6 +315,22 @@ def longest_run(flags):
     return best
 
 
+def lost_expect(load):
+    """Сколько уступка стоит против ходьбы по ядру (с): (секунды, откуда). Налегке — map.meet.yield_ticks × тик, если
+    поле есть, иначе LOST_S; с ношей — LOST_SACK_S (поле уступки с ношей в map.meet заведёт ядро)."""
+    if load:
+        return LOST_SACK_S, "LOST_SACK_S (22 тика)"
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        with open(os.path.join(root, "balance", "map.json"), encoding="utf-8") as f:
+            ticks = json.load(f)["meet"]["yield_ticks"]["v"]
+        with open(os.path.join(root, "balance", "time.json"), encoding="utf-8") as f:
+            tick = json.load(f)["clock"]["tick_seconds"]["v"]
+        return ticks * tick, "map.meet.yield_ticks"
+    except (OSError, KeyError, ValueError):
+        return LOST_S, "LOST_S (15 тиков)"
+
+
 def check_glb(path, clips):
     """Проверки моих клипов по готовому GLB (общему или пробному): в нём же ходьба anm_walk_field-loop и
     anm_walk_sack-loop — по ним шов и ноги прохода плечом. Ключ формы (вес 0) кожу не трогает."""
@@ -494,6 +512,7 @@ def check_glb(path, clips):
             dur = times[-1]
             fwd = car[-1][2] - car[0][2]
             lost = dur - fwd / P["v"]
+            lost_want, lost_ref = lost_expect(C["load"])
             ta = plan.ph0 * Tw
             tb = (plan.ph1 % 1.0) * Tw or Tw
             Wr0, Wr1 = R.world_mats(gl, ref, ta), R.world_mats(gl, ref, tb)
@@ -507,7 +526,8 @@ def check_glb(path, clips):
             j1 = max(float(np.linalg.norm((Wf[-1][i][:3, 3] - Wf[-2][i][:3, 3]) - (Wr1[i][:3, 3] - Wr1p[i][:3, 3])))
                      for i in bone_idx) * 1000
             r.update(lateral_hips_m=round(lat, 3), lateral_feet_m=round(float(np.max(-s * track[:, :, 0])), 3),
-                     forward_m=round(fwd, 4), lost_s=round(lost, 3), off_path_s=round(longest_run(off_path) / FPS, 3),
+                     forward_m=round(fwd, 4), lost_s=round(lost, 3), lost_expect_s=[round(lost_want, 3), lost_ref],
+                     off_path_s=round(longest_run(off_path) / FPS, 3),
                      seam_start_mm=round(s0[0], 3), seam_start_deg=round(s0[1], 3),
                      seam_end_mm=round(s1[0], 3), seam_end_deg=round(s1[1], 3),
                      seam_speed_jump_mm_per_frame=[round(j0, 2), round(j1, 2)],
@@ -521,7 +541,7 @@ def check_glb(path, clips):
                                        load=round(C["passer_load_x"] + hw_load, 3) if hw_load is not None else None))
             ok.update(walk_seam=max(s0[0], s1[0]) <= SEAM_MM and max(s0[1], s1[1]) <= SEAM_DEG,
                       lateral=LATERAL_M[0] <= lat <= LATERAL_M[1],
-                      lost_time=abs(lost - plan.spec["lost"]) <= LOST_TOL,
+                      lost_time=abs(lost - lost_want) <= LOST_TOL,
                       passer=gap_pass[C["passer_x"]][0] * 1000 >= PASSER_GAP_MM)
             if hw_load is not None:
                 ok.update(passer_load=gap_load[C["passer_load_x"]][0] * 1000 >= PASSER_GAP_MM)

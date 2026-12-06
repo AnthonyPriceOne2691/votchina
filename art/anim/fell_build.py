@@ -192,6 +192,14 @@ def map_b(pts, C, ang=180.0):
     return np.stack([C.x + ca * x + sa * z, pts[:, 1], C.z - sa * x + ca * z], 1)
 
 
+def hour_s():
+    """Игровой час на ×1, с: balance/time.json, clock — тиков в часе × тик (250 × 0,1 = 25 с; до 06.12 — число 25 в коде)."""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(root, "balance", "time.json"), encoding="utf-8") as f:
+        clock = json.load(f)["clock"]
+    return clock["hour_ticks"]["v"] * clock["tick_seconds"]["v"]
+
+
 def min_dist(a, b, where=False):
     """Наименьшее расстояние между облаками точек; where — ещё и номер ближайшей точки b (или None, если далеко)."""
     lo = np.maximum(a.min(0), b.min(0))
@@ -215,16 +223,22 @@ def check_fell(path, cl, probe_on):
     nodes = [names.index(n) for n in ("chr_body", "chr_hair", "chr_beard")]
     axn = names.index("prop_axe")
     W0 = R.world_mats(gl)
-    dom = []
+    dom, tri, off = [], [], 0
     for nd in nodes:
         sk = gl.js["skins"][gl.js["nodes"][nd]["skin"]]
         jn = [names[j] for j in sk["joints"]]
         _, _, J0, Wt0 = R.skinned_positions(gl, nd, W0)
         dom += [jn[J0[i, int(np.argmax(Wt0[i]))]] for i in range(len(J0))]
+        tri.append(R.mesh_data(gl, nd)["tri"] + off)
+        off += len(J0)
     dom = np.array(dom)
+    tri = np.concatenate(tri)
     hand_m = np.isin(dom, ["LeftHand", "RightHand"])
     sole_m = np.isin(dom, ["LeftFoot", "RightFoot", "LeftToes", "RightToes"])      # подошвы — их меряет sink
     keep_m = ~np.isin(dom, ["LeftHand", "RightHand", "LeftLowerArm", "RightLowerArm"])
+    keep_tri = tri[keep_m[tri].all(1)]
+    md_axe = R.mesh_data(gl, axn)
+    surf = FE.AxeSurf(md_axe["P"], md_axe["tri"])    # поверхность топора из его сетки в GLB: та же мера, что в сборке
     col = np.asarray(R.mesh_data(gl, axn)["C"])[:, :3]
     is_c = lambda h: np.abs(col - np.array(B.lin(h))[:3]).max(1) < 0.01      # noqa: E731
     wood, edge = is_c(FE.AXE_COL["wood"]), is_c(FE.AXE_COL["edge"])
@@ -272,7 +286,7 @@ def check_fell(path, cl, probe_on):
                  left_hand_to_grip_max_mm=round(1000 * lh, 2))
         ok["hands"] = grip_mm <= HAND_MM and grip_deg <= GRIP_DEG and lh * 1000 <= HAND_MM
         pen, near_body, pen_at, near_at = 9.0, 9.0, None, None
-        dom_h, dom_k = dom[hand_m], dom[keep_m]
+        dom_h = dom[hand_m]
         for fi, (W, body, axe) in enumerate(fr):
             Mi = np.linalg.inv(W[iRH])
             qh = (Mi[:3, :3] @ body[hand_m].T).T + Mi[:3, 3] - cen
@@ -282,9 +296,9 @@ def check_fell(path, cl, probe_on):
             i = int(np.argmin(rad - rr))
             if float(rad[i] - rr[i]) < pen:
                 pen, pen_at = float(rad[i] - rr[i]), [fi, str(dom_h[i]), round(float(s[i] - s_lo), 3)]
-            nb, j = min_dist(axe, body[keep_m], where=True)
+            nb, _, _, j = surf.gap(axe, body, keep_tri)     # поверхность до поверхности (до 06.12 — вершина до вершины)
             if nb < near_body:
-                near_body, near_at = nb, [fi, None if j is None else str(dom_k[j])]
+                near_body, near_at = nb, [fi, None if j is None else str(dom[j])]
         r.update(hand_to_handle_min_mm=round(1000 * pen, 2), hand_to_handle_where=pen_at,
                  axe_to_own_body_min_m=round(near_body, 4), axe_to_own_body_where=near_at)
         ok["hand_handle"] = pen * 1000 >= -HANDLE_PEN_MM
@@ -476,7 +490,7 @@ def section_json(W, probe_on=False):
         eb = t_fall + 0.2 + db / 1.26 + t_limb + buck.N / FPS + pad
         timeline[kind] = dict(chop_s=round(t_chop, 2), tree_down_s=round(t_fall, 2), walk_a_m=round(da, 2),
                               walk_b_m=round(db, 2), limb_s=round(t_limb, 2), buck_s=round(buck.N / FPS, 2),
-                              end_a_s=round(ea, 2), end_b_s=round(eb, 2), hour_s=25.0)
+                              end_a_s=round(ea, 2), end_b_s=round(eb, 2), hour_s=round(hour_s(), 3))
         place[kind].update(a_fall_end_xz=a_end, b_fall_end_xz=b_end, a_limb_start_xz=a_go, b_limb_start_xz=b_go,
                            limb_yaw_deg=0.0,
                            logs=dict(L1=dict(s_m=[0.0, 6.0], z_m=[round(z_butt, 3), round(z_butt + 6.0, 3)]),
@@ -506,10 +520,12 @@ def man_clips(ctx):
     t0 = time.perf_counter()
     probe_on = bool(ctx.get("probe"))
     parts = ctx["parts"]
-    sk = LB.LP.Skin([parts[k] for k in ("chr_body", "chr_hair", "chr_beard") if k in parts])
+    mbs = [parts[k] for k in ("chr_body", "chr_hair", "chr_beard") if k in parts]
+    sk = LB.LP.Skin(mbs)
+    sk.tri = FE.mesh_tris(mbs)                       # грани кожи: топор меряется до поверхности (FE.axe_gap)
     keep = sk.mask_not(("LeftHand", "RightHand", "LeftLowerArm", "RightLowerArm"))
     C, W, bal, bal_ok, rep = prepare(probe_on, (sk, keep))
-    gaps = {}                                        # зазор топор — кожа по позам (то же, что проверка по GLB)
+    gaps = {}                      # зазор топор — кожа по позам: тот же способ, что проверка по GLB (FE.AxeSurf)
     for k, c in C.items():
         g_ = [FE.axe_gap(ps, *inf["axe"], sk, keep)[0] for ps, inf in zip(c["poses"], c["info"])]
         push = max([v.length for v in W[k].push.values()] + [0.0])

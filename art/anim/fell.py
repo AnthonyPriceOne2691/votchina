@@ -19,6 +19,7 @@ import math
 
 import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 import body as B
 import gait as G
@@ -395,10 +396,12 @@ def reach_shift(balls, iters=40):
     return x
 
 
-def fit_pose(w, t, c, wrists, steps, axe=None, rounds=18):
+def fit_pose(w, t, c, wrists, steps, axe=None, rounds=18, more=()):
     """Таз и корпус к удару: каналы steps (имя -> начальный шаг) от c так, чтобы запястья wrists {сторона: (точка,
     поворот кисти)} были ближе к плечам, чем длина руки без FIT_M, центр масс тела с топором axe (O, A) — над опорой с
-    запасом FIT_BAL, а каналы — как можно ближе к заданным. Покоординатный спуск без случайности. -> {канал: поправка}."""
+    запасом FIT_BAL, топор и положения more (топор выходит, а тело ещё в позе удара) — не ближе AXE_CLEAR + 4 мм к
+    коже по зазору со знаком, а каналы — как можно ближе к заданным. Покоординатный спуск без случайности.
+    -> {канал: поправка}."""
     _, feet = w.chan(t)
     w.rig.set_feet(feet)
     rho = w.rig.A1 + w.rig.A2 - FIT_M
@@ -418,7 +421,8 @@ def fit_pose(w, t, c, wrists, steps, axe=None, rounds=18):
             com = L.total_com(ps, AxeMass, M)
             e += 1e5 * max(0.0, FIT_BAL - L.support_margin(sup, com.x, com.z)) ** 2
             if CLEAR is not None:                                  # топор в миг удара не у своего тела
-                e += 1e5 * max(0.0, AXE_CLEAR + 0.004 - axe_gap(ps, axe[0], axe[1], *CLEAR)[0]) ** 2
+                for Ox, Ax in (axe,) + tuple(more):
+                    e += 1e5 * max(0.0, AXE_CLEAR + 0.004 - axe_gap(ps, Ox, Ax, *CLEAR, signed=True)[4]) ** 2
         for n, st in steps.items():
             e += ((cc[n] - c[n]) / (2.0 * st)) ** 2
         return e
@@ -470,24 +474,6 @@ CLEAR_WIN = 5            # кадров: отвод топора нараста�
 YIELD = 0.7              # доля отвода по горизонтали, которую берёт тело: таз назад, наклон корпуса — плечи на месте
 
 
-def axe_points():
-    """Точки топора в его осях (s вдоль топорища, β к лезвию, ω поперёк) — кольца топорища и углы головы, как в сетке."""
-    pts = []
-    for s in np.arange(0.0, AXE["L"] + 1e-9, 0.02):
-        r = AXE["r_knob"] if s < 0.035 else AXE["r"]
-        pts += [(s, r * math.cos(a), r * math.sin(a)) for a in np.linspace(0.0, 2 * math.pi, 8, endpoint=False)]
-    for s0, sg, r in ((0.0, -1.0, AXE["r_knob"]), (AXE["L"], 1.0, AXE["r"])):      # колпаки на концах топорища
-        for th in (30.0, 60.0, 90.0):
-            rr, ds = r * math.cos(th * D2R), r * math.sin(th * D2R)
-            pts += [(s0 + sg * ds, rr * math.cos(a), rr * math.sin(a)) for a in np.linspace(0.0, 2 * math.pi, 8,
-                                                                                            endpoint=False)]
-    for (sv, be) in EYE:
-        pts += [(sv, be, T_EYE), (sv, be, -T_EYE)]
-    for (sv, be), th in zip(BLADE, (T_NECK, T_NECK, T_EDGE, T_EDGE)):
-        pts += [(sv, be, th), (sv, be, -th)]
-    return np.array(pts)
-
-
 CLEAR = None             # (logpair.Skin, маска без кистей и предплечий) — даёт сборка: поза удара с зазором до кожи
 
 
@@ -497,18 +483,151 @@ BONE_TO = dict(Hips="Spine", Spine="Chest", Chest="UpperChest", UpperChest="Neck
                LeftShoulder="LeftUpperArm", RightShoulder="RightUpperArm", LeftFoot="LeftToes", RightFoot="RightToes")
 
 
-def axe_gap(ps, O, A, skin, keep, loc=None):
-    """Наименьшее расстояние от точек топора до кожи -> (м, точка топора, точка кожи, кость ближайшей вершины)."""
-    loc = axe_points() if loc is None else loc
-    P = np.array(O) + loc @ np.array(A).T
-    Bp = skin.points(ps)[keep]
-    m = np.all((Bp >= P.min(0) - 0.05) & (Bp <= P.max(0) + 0.05), axis=1)
-    if not m.any():
-        return 9.0, None, None, None
-    Q = Bp[m]
-    d2 = ((P[:, None, :] - Q[None, :, :]) ** 2).sum(-1)
-    i, j = np.unravel_index(int(np.argmin(d2)), d2.shape)
-    return math.sqrt(float(d2[i, j])), P[i], Q[j], str(skin.dom[keep][m][j])
+# ---------------------------------------------------------------- топор — кожа: мера до поверхности (§16)
+# До 06.12 мера брала точки топора и вершины кожи (сборка) или вершины топора и вершины кожи (проверка по GLB): на бедре
+# вершины кожи редки, у топорища вершины только на концах — торец топорища за правой кистью касался бедра (0 мм), а мера
+# давала 8,6 и 21,3 мм (досмотр 06.12). Теперь и сборка, и проверка меряют поверхность до поверхности одним способом.
+def tri_split(T, maxe):
+    """Кусочки треугольника T (3, 3) делением длинной стороны пополам, пока стороны не короче maxe -> [барицентры (3, 3)]."""
+    out, stack = [], [np.eye(3)]
+    while stack:
+        b = stack.pop()
+        p = b @ T
+        e = [float(np.linalg.norm(p[(i + 1) % 3] - p[i])) for i in range(3)]
+        i = int(np.argmax(e))
+        if e[i] <= maxe:
+            out.append(b)
+            continue
+        m = 0.5 * (b[i] + b[(i + 1) % 3])
+        j = (i + 2) % 3
+        stack += [np.array([b[i], m, b[j]]), np.array([m, b[(i + 1) % 3], b[j]])]
+    return out
+
+
+def mesh_tris(mbs):
+    """Треугольники частей подряд (номера вершин — как в logpair.Skin из тех же частей): веер по каждой грани."""
+    out, off = [], 0
+    for mb in mbs:
+        for f in mb.F:
+            out += [(f[0] + off, f[k] + off, f[k + 1] + off) for k in range(1, len(f) - 1)]
+        off += len(mb.V)
+    return np.array(out, dtype=int)
+
+
+class AxeSurf:
+    """Поверхность топора частыми точками: участки не длиннее coarse (центр, радиус) и точки не дальше fine внутри.
+    Точка — барицентр в своей грани: топор жёсткий, в позе точка — b @ Va[грань], те же места, что на сетке GLB."""
+
+    def __init__(self, V, tris, coarse=0.03, fine=0.0025):
+        V, self.tris = np.asarray(V, float), np.asarray(tris, int)
+        self.V = V
+        pt, pb, pr, ft, fb, rng = [], [], [], [], [], []
+        for t, f in enumerate(self.tris):
+            T = V[f]
+            for b in tri_split(T, coarse):
+                c = b.mean(0)
+                pt.append(t)
+                pb.append(c)
+                pr.append(max(float(np.linalg.norm((bb - c) @ T)) for bb in b))
+                pts = []
+                for q in tri_split(b @ T, fine):
+                    pts += [row @ b for row in q] + [q.mean(0) @ b]
+                pts = np.unique(np.round(np.array(pts), 9), axis=0)
+                rng.append((len(fb), len(fb) + len(pts)))
+                fb += list(pts)
+                ft += [t] * len(pts)
+        self.pt, self.pb, self.pr = np.array(pt), np.array(pb), np.array(pr)
+        self.ft, self.fb, self.rng = np.array(ft), np.array(fb), rng
+
+    def gap(self, Va, Pb, tri_b, reach=0.12, signed=False):
+        """Наименьшее расстояние от поверхности топора (вершины в позе Va) до граней кожи tri_b (вершины Pb) и от вершин
+        кожи до граней топора -> (м, точка топора, точка кожи, номер вершины кожи у точки кожи) или (9, None, …).
+        signed — ещё (глубина самой глубокой точки внутри со знаком минус, нормаль кожи у неё): центр участка внутри
+        тела или под подолом, если ближайшая точка кожи — внутри грани (направление на неё вдоль нормали, SIGN_COS):
+        у ребра и вершины нормаль одной из граней знак не решает. Глубже DEEP_M не верим; не вошёл — (9, None)."""
+        lo, hi = Va.min(0) - reach, Va.max(0) + reach
+        near = np.all((Pb >= lo) & (Pb <= hi), axis=1)
+        kt = tri_b[near[tri_b].any(1)] if near.any() else tri_b[:0]
+        if not len(kt):
+            return (9.0, None, None, None) + (((9.0, None),) if signed else ())
+        used = np.unique(kt)
+        rm = np.full(len(Pb), -1)
+        rm[used] = np.arange(len(used))
+        bvh = BVHTree.FromPolygons(Pb[used].tolist(), rm[kt].tolist())
+        T = Va[self.tris]                                              # (грани, 3, 3)
+        C = np.einsum("pk,pkj->pj", self.pb, T[self.pt])
+        cand = []
+        deep = (9.0, None)
+        for i, c in enumerate(C):
+            loc, nor, _, d = bvh.find_nearest(c.tolist(), 1.0)
+            if loc is not None:
+                cand.append((d - self.pr[i], i))
+                if signed and 1e-4 < d < DEEP_M and -d < deep[0] and (Vector(c.tolist()) - loc).dot(nor) < -SIGN_COS * d:
+                    deep = (-d, np.array(nor))
+        cand.sort()
+        best = (9.0, None, None, None)
+        for lb, i in cand:
+            if lb >= best[0]:
+                break
+            a, b_ = self.rng[i]
+            F = np.einsum("pk,pkj->pj", self.fb[a:b_], T[self.ft[a:b_]])
+            for p in F:
+                loc, _, fi, d = bvh.find_nearest(p.tolist(), best[0])
+                if loc is not None and d < best[0]:
+                    f = kt[fi]
+                    vi = int(f[int(np.argmin(np.linalg.norm(Pb[f] - np.array(loc), axis=1)))])
+                    best = (d, p.copy(), np.array(loc), vi)
+        # вершины кожи — до граней топора (острые места кожи у плоской грани топора)
+        abvh = BVHTree.FromPolygons(Va.tolist(), self.tris.tolist())
+        for vi in used:
+            loc, _, _, d = abvh.find_nearest(Pb[vi].tolist(), best[0])
+            if loc is not None and d < best[0]:
+                best = (d, np.array(loc), Pb[vi].copy(), int(vi))
+        return best + ((deep,) if signed else ())
+
+
+_SURF = {}
+
+
+def axe_surf(height=S.REF_H):
+    """Поверхность топора в его осях (s вдоль топорища, β к лезвию, ω поперёк) — из той же сетки, что идёт в GLB."""
+    if height not in _SURF:
+        mb = axe_mesh(False, height)
+        M, gr, _ = hand_frame(-1)
+        RWi = S.rest_world(height)["RightHand"].inverted()
+        Mi = M.inverted()
+        V = np.array([tuple(Mi @ ((RWi @ Vector(p)) - gr)) for p in mb.V]) + np.array([AXE["s_r"], 0.0, 0.0])
+        _SURF[height] = AxeSurf(V, mesh_tris([mb]))
+    return _SURF[height]
+
+
+def skin_tris(skin, keep):
+    """Грани кожи без кистей и предплечий (все три вершины в keep): skin.tri ставит сборка (mesh_tris тех же частей)."""
+    key = id(keep)
+    if getattr(skin, "_tri_key", None) != key:
+        skin._tri_keep = skin.tri[keep[skin.tri].all(1)]
+        skin._tri_key = key
+    return skin._tri_keep
+
+
+DEEP_M = 0.10            # глубже по нормали ближайшей грани «внутри» не бывает: тело и подол тоньше — там знак врёт
+SIGN_COS = 0.9           # «внутри» — только если до кожи почти по нормали грани: ближайшая точка не на ребре
+
+
+def axe_gap(ps, O, A, skin, keep, signed=False):
+    """Наименьшее расстояние от поверхности топора до поверхности кожи (без кистей и предплечий) -> (м, точка топора,
+    точка кожи, кость ближайшей вершины кожи). signed — ещё зазор со знаком и нормаль кожи: вошедший в тело или под
+    подол топор — минус глубина самой глубокой точки, иначе то же расстояние. Беззнаковая мера у самой поверхности
+    глубины не знает — подбору позы и отводу без знака некуда идти (досмотр 06.12: торец под подолом, хвост в паху)."""
+    surf = axe_surf()
+    Va = np.array(O) + surf.V @ np.array(A).T
+    r = surf.gap(Va, skin.points(ps), skin_tris(skin, keep), signed=signed)
+    d, Pi, Qj, vi = r[:4]
+    bone = None if vi is None else str(skin.dom[vi])
+    if not signed:
+        return d, Pi, Qj, bone
+    sg, nrm = r[4]
+    return d, Pi, Qj, bone, (sg if nrm is not None else d), nrm
 
 
 def out_of_body(ps, Pi, Qj, bone, need):
@@ -624,9 +743,9 @@ class Worker:
 
     def clear_body(self, skin, keep, rounds=4):
         """Движущееся не входит в стоящее (§16): топор не ближе AXE_CLEAR к своей коже (skin — logpair.Skin, keep — без
-        кистей и предплечий). По кадрам — наименьшее расстояние от точек топора до кожи; недостача — сдвиг топора от тела,
-        по времени — плавно (окно CLEAR_WIN), руки берут топор там же. Несколько кругов: сдвиг меняет руки."""
-        loc = axe_points()
+        кистей и предплечий). По кадрам — наименьшее расстояние от поверхности топора до кожи (axe_gap); недостача — сдвиг
+        топора от тела, по времени — плавно (окно CLEAR_WIN), руки берут топор там же. В миг удара и пока лезвие в дереве
+        топор стоит: там поза удара (fit_pose). Несколько кругов: сдвиг меняет руки."""
         n = self.N + 1
         hits = [f for f, _, _ in self.targets]
 
@@ -637,9 +756,11 @@ class Worker:
             raw = []
             for f in range(n):
                 ps, inf = self.frame(f)
-                d, Pi, Qj, bone = axe_gap(ps, *inf["axe"], skin, keep, loc)
+                d, Pi, Qj, bone, sg, nrm = axe_gap(ps, *inf["axe"], skin, keep, signed=True)
                 v = Vector((0.0, 0.0, 0.0))
-                if d < AXE_CLEAR:
+                if nrm is not None:                 # вошёл в тело или под подол: наружу по нормали кожи
+                    v = Vector(nrm.tolist()) * (AXE_CLEAR - sg)
+                elif d < AXE_CLEAR:
                     v = out_of_body(ps, Pi, Qj, bone, AXE_CLEAR)
                 raw.append(v)
             if self.loop:
@@ -1061,7 +1182,11 @@ class Limb(Worker):
 
 BUCK_PSI = 65.0        # лицом к стволу: поворот стоп, градусы
 BUCK_D = 0.80          # от середины стоп до реза по взгляду, м: кисти в ударе впереди колен, топорище не между ног
-BUCK_PULL = (0.0, (0.0, 0.10, 0.0))   # из реза топор выходит прямо вверх: впереди колен, не вбок к бедру
+BUCK_PULL = (0.0, (0.08 * math.sin(BUCK_PSI * D2R), 0.10, 0.08 * math.cos(BUCK_PSI * D2R)))
+# из реза топор выходит вверх на 10 см и к резу на 8 см. До 06.12 — прямо вверх: торец за левой кистью в миг удара ниже
+# края подола между колен, а при выходе шёл под переднюю полу и сквозь неё (досмотр 06.12, мера до поверхности)
+BUCK_OUT_FIT = (0.5, 1.0)             # подбор позы удара смотрит и эти доли выхода из реза: корпус ещё в позе удара, таз
+                                      # отходит, передняя пола — за торцом
 BUCK_BACK2 = -142.0    # замах второго удара — от реза, а не из поднятого топора: короче на 8°, руки не быстрее предела
 BUCK_HOLD = 7          # кадров после удара корпус держит позу удара: лезвие в резе, топор выходит
 BUCK_DOWN = 16.0       # в миг удара топорище от рук вперёд-вниз, градусы: носок лезвия входит в бревно не глубже 4 см
@@ -1125,7 +1250,9 @@ class Buck(Worker):
             t = p(f)
             c, _ = self.chan(t)
             (wr, GR), (wl, GL) = self.grips(*st.hit())
-            d, e = fit_pose(self, t, c, {-1: (wr, GR), +1: (wl, GL)}, FIT_STEPS, axe=st.hit())
+            Oh, Ah = st.hit()
+            out = tuple((Oh + Vector(BUCK_PULL[1]) * k, Ah) for k in BUCK_OUT_FIT)   # выходит, корпус в позе удара
+            d, e = fit_pose(self, t, c, {-1: (wr, GR), +1: (wl, GL)}, FIT_STEPS, axe=(Oh, Ah), more=out)
             self.fit.append((f, {n: round(v, 3) for n, v in d.items()}, round(e, 3)))
             base, after = chan_from(self.ch, t), chan_from(self.ch, p(f + BUCK_HOLD))
             for n, dv in d.items():                  # и после удара: корпус не встаёт, пока лезвие в резе и топор выходит
