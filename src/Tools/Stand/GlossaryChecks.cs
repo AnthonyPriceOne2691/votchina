@@ -95,15 +95,20 @@ public static class GlossaryChecks
         public int Phrases { get; set; }
         public int StrictHits { get; set; }
         public int Hints { get; set; }
-        /// <summary>Места, которые погасил только оборот из ok_phrases (<see cref="Forgiven(Finding)"/>): К3 — оба шага, К5 — свой.</summary>
-        public int ForgivenK3 { get; set; }
+        /// <summary>
+        /// Места, которые погасил только оборот из ok_phrases (<see cref="Forgiven(Finding)"/>), — у каждого шага свой счёт: ушедшие
+        /// слова, слова «вместо» (оба — К3) и анахронизмы (К5). Один общий счёт К3 в строке «проверено» читался как часть
+        /// группы «вместо» (досмотр forgiven 06.12).
+        /// </summary>
+        public int ForgivenGone { get; set; }
+        public int ForgivenInstead { get; set; }
         public int ForgivenK5 { get; set; }
     }
 
     /// <summary>
     /// Прощённое оборотом (решение судьи 02.12, «узкие отметки анахронизмов»): место, которое без оборота из ok_phrases было
     /// бы находкой, — справочная запись с ключом «К3:прощено:…» или «К5:прощено:…». Счёт — «прощено оборотами: N» в сводке
-    /// К3 и К5 (строка «проверено»), места — разделом owner.md: новый оборот, погасивший находку, виден по счёту.
+    /// К3 (у каждого шага свой) и К5 (строка «проверено»), места — разделом owner.md: новый оборот, погасивший находку, виден по счёту.
     /// </summary>
     public static bool Forgiven(Finding x) =>
         x.Key.StartsWith("К3:прощено:", StringComparison.Ordinal) || x.Key.StartsWith("К5:прощено:", StringComparison.Ordinal);
@@ -230,7 +235,7 @@ public static class GlossaryChecks
                     if (hit is null)
                     {
                         if (open.Count == 0) continue;
-                        g.ForgivenK3++;
+                        g.ForgivenGone++;
                         f.Add(ForgivenPlace("К3", $"К3:прощено:{doc}:{i + 1}:{w.Word}", doc, i, shown, ok, open[0],
                             $"ушедшее слово, с {w.Since} вместо него — «{w.Replaced}»", lines[i]));
                         continue;
@@ -273,7 +278,7 @@ public static class GlossaryChecks
                     if (hit is null)
                     {
                         if (open.Count == 0) continue;
-                        g.ForgivenK3++;
+                        g.ForgivenInstead++;
                         f.Add(ForgivenPlace("К3", $"К3:прощено:вместо:{doc}:{i + 1}:{a.Word}", doc, i, shown, ok, open[0],
                             $"слово «вместо» — {advice}", lines[i]));
                         continue;
@@ -392,9 +397,9 @@ public static class GlossaryChecks
     /// <summary>Место находки в документе: К3 «вместо» и К5 считают его одной функцией, поэтому и сверяют одинаково.</summary>
     static (int Start, int End) At(int[] starts, int i, Match m) => (starts[i] + m.Index, starts[i] + m.Index + m.Length);
 
-    /// <summary>Строка «проверено» для К3: счёт мест обоих шагов и прощённых оборотами.</summary>
+    /// <summary>Строка «проверено» для К3: у каждого шага — счёт мест и прощённых оборотами, в своей группе.</summary>
     internal static Finding Summary(Glossary g) => new("К3", "К3", Verdict.Info, "0а", "сверка ушедших слов и слов «вместо»",
-        $"документов {g.Docs}, слов {g.Gone.Count}, мест {g.Hits}; «вместо» — слов {g.Phrases}, мест {g.StrictHits}, подсказок {g.Hints}; прощено оборотами: {g.ForgivenK3}");
+        $"документов {g.Docs}, слов {g.Gone.Count}, мест {g.Hits}, прощено оборотами: {g.ForgivenGone}; «вместо» — слов {g.Phrases}, мест {g.StrictHits}, подсказок {g.Hints}, прощено оборотами: {g.ForgivenInstead}");
 
     /// <summary>
     /// Слова «вместо» по терминам; одно слово у нескольких терминов — одна запись: строгое, если строго хоть у одного.
