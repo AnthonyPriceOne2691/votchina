@@ -2,16 +2,21 @@
 из двух волоковых окон и двери (поле smoke json стадий, vsmoke.izba_smoke) при трёх ветрах — штиль, лёгкий и
 сильный (по умолчанию 0,5, 3 и 8 м/с полевого ветра — у окна 0,13, 0,8 и 2,1 м/с) с запада на восток; камера игры
 с 28 и 14 м, свет «день». Наветренный проём в сильный ветер не дымит (ветер дует внутрь) — так и пишется.
+Утро (--look morning, 06.12): крышка инверсии и пелена под ней (vsmoke, LID_*), камера с 70 и 40 м — пелена в кадре.
 
 blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/smoke_probe.py -- --out art/out/smoke --previews art/previews
   --winds 0.5,3,8   полевой ветер, м/с;  --sheet smoke_probe.png   имя листа (для «до и после»)
+  --look day|morning|evening|winter   свет и дым (по умолчанию day);  --views 28,14   расстояния камеры игры, м
+  утро: --look morning --views 70,40 --sheet smoke_morning.png --out art/out/smoke_morning
 
 Изба — GLB главной команды izba.py (art/out/bld_izba_s1.glb), материал — цвет вершин × лист фактуры, как в
 density_probe. Свес кровли и стены — по кускам стадий из json (UV «Piece»).
 Лист — <previews>/<sheet>: сверху 28 м, снизу 14 м; слева направо штиль, лёгкий, сильный.
 Числа — <out>/smoke_probe.json: время рендера кадра с дымом и без, высота и длина шлейфа, доля кадра под дымом.
 Проверки («мимо» — выход 1): дым виден в каждом кадре; чем сильнее ветер, тем шлейф ниже и длиннее;
-одно зерно — тот же дым, другое зерно — другой; лист не больше 1,5 МБ.
+одно зерно — тот же дым, другое зерно — другой; лист не больше 1,5 МБ. Днём — наклон у двери: столбом в штиль,
+стелется в сильный ветер. Утром, вечером и зимой — пелена у двери в штиль: под крышкой видна не меньше VEIL_MIN_S
+и шире VEIL_MIN_W; подсадка — старое старение (без пелены: LID_AGE, LID_SLOW, LID_TMAX = 1) обязана дать «мимо».
 """
 import argparse
 import json
@@ -34,11 +39,14 @@ WINDS = (0.5, 3.0, 8.0)                     # м/с полевого ветра 
                                             # штиль, обычный день, сильный; у окна это 0,13 / 0,8 / 2,1 м/с (vsmoke.wind_at)
 LEAN_CALM_MAX, LEAN_STRONG_MIN = 20.0, 50.0  # наклон первых 2 м у двери: столб в штиль, стелется в сильный ветер (разведка)
 VIEWS = ((28.0, 1.99), (14.0, 2.5))         # расстояние камеры игры и высота точки взгляда (как density_probe)
+VIEW_Z = {28.0: 1.99, 14.0: 2.5}             # другие расстояния — взгляд на 6 м: пелена утра в кадре
+VEIL_MIN_S, VEIL_MIN_W = 5.0, 4.0           # пелена у двери в штиль: видна, с; ширина, м
 RES = (640, 360)
 SAMPLES = 32
 SEED = 1
 SHEET_MAX = 1.5e6
-KEYS = ("height_m", "top_m", "length_m", "path_m", "visible_s", "width_end_m", "lean_deg", "life_s", "puffs")
+KEYS = ("height_m", "top_m", "length_m", "path_m", "visible_s", "width_end_m", "lean_deg", "life_s", "puffs",
+        "lid_m", "veil_s", "veil_width_m")
 
 
 def rel(p):
@@ -61,6 +69,19 @@ def smoke_share(path, bare_path):
     return float(mask.mean()), "#%02X%02X%02X" % tuple(int(round(x * 255)) for x in col)
 
 
+def veil_plant(look, u):
+    """Подсадка пелены: дверь избы (SOURCE_LOOK) без тела постройки при старом старении — до крышки не доходит."""
+    src = vsmoke.SOURCE_LOOK["дверь"]
+    keep = (vsmoke.LID_AGE, vsmoke.LID_SLOW, vsmoke.LID_TMAX)
+    vsmoke.LID_AGE = vsmoke.LID_SLOW = vsmoke.LID_TMAX = 1.0
+    try:
+        pts, _ = vsmoke.plume_path((0.0, 0.0, 1.7), (u, 0.0), 1.0, src["height"], seed=SEED, look=look,
+                                   sig0=src["sig0"], w0=src.get("w0", vsmoke.W0), v0=(0.0, -src["push"], 0.0))
+    finally:
+        vsmoke.LID_AGE, vsmoke.LID_SLOW, vsmoke.LID_TMAX = keep
+    return vsmoke.path_stats(pts, (0.0, 0.0, 1.7), (u, 0.0), look, tau0=vsmoke.TAU0 * src["tau_k"])
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
@@ -69,8 +90,11 @@ def main():
     ap.add_argument("--previews", default=os.path.join(HERE, "..", "previews"))
     ap.add_argument("--winds", default=",".join("%g" % u for u in WINDS))
     ap.add_argument("--sheet", default="smoke_probe.png")
+    ap.add_argument("--look", default="day", choices=tuple(vlook.LOOKS))
+    ap.add_argument("--views", default=",".join("%g" % d for d, _ in VIEWS))
     A = ap.parse_args(argv)
     winds = tuple(float(x) for x in A.winds.split(","))
+    views = tuple((float(x), VIEW_Z.get(float(x), 6.0)) for x in A.views.split(","))
     os.makedirs(A.out, exist_ok=True)
     os.makedirs(A.previews, exist_ok=True)
     bad = []
@@ -96,9 +120,9 @@ def main():
     # земля, небо и солнце — крошечным кадром (как density_probe), потом свет «день»
     g.render_png(os.path.join(A.out, "_warm.png"), res=(64, 36), engine="eevee", samples=1,
                  game=dict(target=(0.0, 0.0, 2.0), dist=28.0))
-    vlook.apply("day")
+    vlook.apply(A.look)
     vol_cfg, bare = {}, {}
-    for dist, tz in VIEWS:
+    for dist, tz in views:
         vol_cfg["%d" % dist] = vsmoke.eevee_volumes(sc, dist)
         cam = dict(target=(0.0, 0.0, tz), dist=dist)
         pth = os.path.join(A.out, "bare_d%d.png" % dist)
@@ -110,13 +134,13 @@ def main():
     for wi, u in enumerate(winds):
         vsmoke.set_wind(u, 0.0)
         tag = ("%.1f" % u).replace(".", ",")
-        srcs = vsmoke.izba_smoke("smoke_%d" % wi, meshes, st, seed=SEED)
+        srcs = vsmoke.izba_smoke("smoke_%d" % wi, meshes, st, seed=SEED, look=A.look)
         objs = [o for _, _, ob in srcs for o in ob]
         row = dict(wind_ms=u, wind_at_window_ms=round(u * vsmoke.wind_at(2.0), 2),
                    sources=[dict(kind=k, at=[round(c, 2) for c in at], **{key: ob[0][key] for key in KEYS})
                             for k, at, ob in srcs if ob],
                    silent=[k for k, _, ob in srcs if not ob], frames={})
-        for dist, tz in VIEWS:
+        for dist, tz in views:
             vsmoke.eevee_volumes(sc, dist)
             cam = dict(target=(0.0, 0.0, tz), dist=dist)
             pth = os.path.join(A.out, "smoke_u%s_d%d.png" % (tag, dist))
@@ -148,34 +172,46 @@ def main():
     hs = [d["height_m"] for d in door]
     ls = [d["length_m"] for d in door]
     lean = [d["lean_deg"] for d in door]
-    if lean[0] > LEAN_CALM_MAX:
-        bad.append("в штиль дым из двери наклонён на %.0f° — не столбом" % lean[0])
-    if lean[-1] < LEAN_STRONG_MIN:
-        bad.append("в сильный ветер дым из двери наклонён на %.0f° — не стелется" % lean[-1])
+    if A.look == "day":                                     # пороги наклона — по дневному ветру у окна
+        if lean[0] > LEAN_CALM_MAX:
+            bad.append("в штиль дым из двери наклонён на %.0f° — не столбом" % lean[0])
+        if lean[-1] < LEAN_STRONG_MIN:
+            bad.append("в сильный ветер дым из двери наклонён на %.0f° — не стелется" % lean[-1])
     if not all(a_ <= b_ + 1.0 for a_, b_ in zip(lean, lean[1:])):
         bad.append("с ветром наклон не растёт: %s" % lean)
+    veil = None
+    if A.look in ("morning", "evening", "winter"):          # пелена под крышкой инверсии
+        d0 = door[0]
+        plant = veil_plant(A.look, winds[0])
+        veil = dict(door_calm=dict(lid_m=d0["lid_m"], veil_s=d0["veil_s"], veil_width_m=d0["veil_width_m"]),
+                    plant_old_aging=dict(veil_s=plant["veil_s"], veil_width_m=plant["veil_width_m"]),
+                    min_s=VEIL_MIN_S, min_width_m=VEIL_MIN_W)
+        if d0["veil_s"] < VEIL_MIN_S or d0["veil_width_m"] < VEIL_MIN_W:
+            bad.append("пелены у двери в штиль нет: %.1f с, %.1f м" % (d0["veil_s"], d0["veil_width_m"]))
+        if plant["veil_s"] >= VEIL_MIN_S and plant["veil_width_m"] >= VEIL_MIN_W:
+            bad.append("подсадка «старое старение» не поймана: пелена %.1f с" % plant["veil_s"])
     if not (hs[0] > hs[1] > hs[2]):
         bad.append("с ветром шлейф не ниже: высоты %s" % hs)
     if not (ls[0] < ls[1] < ls[2]):
         bad.append("с ветром шлейф не длиннее: длины %s" % ls)
 
     sheet = os.path.join(A.previews, A.sheet)
-    info = g.compose_png([shots[(u, VIEWS[0][0])] for u in winds] + [shots[(u, VIEWS[1][0])] for u in winds], 3,
-                         sheet, full=True)
+    info = g.compose_png([shots[(u, d)] for d, _ in views for u in winds], len(winds), sheet, full=True)
     size = os.path.getsize(sheet)
     if size > SHEET_MAX:
         bad.append("лист %d байт — больше 1,5 МБ" % size)
     verdict = "в порядке" if not bad else "мимо: " + "; ".join(bad)
     out = dict(
         what="дым по ветру: изба bld_izba_s1 по-чёрному — волоковые окна и дверь, art/blender/vsmoke.py",
-        izba=rel(os.path.join(A.izba, "bld_izba_s1.glb")), light="day", res=list(RES), taa_samples=SAMPLES,
+        izba=rel(os.path.join(A.izba, "bld_izba_s1.glb")), light=A.look, res=list(RES), taa_samples=SAMPLES,
         seed=SEED, wind_dir="с запада на восток (+x)", sources_json=st.get("smoke", []),
-        eevee_volume=vol_cfg, bare_render_s={"%d" % d: round(bare[d][1], 2) for d, _ in VIEWS},
-        winds=rows, seed_check=dict(same=same, other_seed_max_m=round(other, 2)),
+        eevee_volume=vol_cfg, bare_render_s={"%d" % d: round(bare[d][1], 2) for d, _ in views},
+        winds=rows, seed_check=dict(same=same, other_seed_max_m=round(other, 2)), veil=veil,
         numbers=("height_m — подъём оси видимой струи над проёмом; top_m — верхнего края (1,5 сигмы); "
                  "length_m — как далеко по ветру видно дым; видна, пока поперёк оси гасит не меньше %d %% света; "
                  "smoke_share — доля кадра, где дым меняет цвет больше чем на 3 %%" % round(vsmoke.VIS_TAU * 100)),
-        sheet=dict(path=rel(sheet), bytes=size, layout="сверху 28 м, снизу 14 м; слева направо %s м/с" % ", ".join("%g" % u for u in winds),
+        sheet=dict(path=rel(sheet), bytes=size, layout="строки — %s м; слева направо %s м/с" % (
+            ", ".join("%g" % d for d, _ in views), ", ".join("%g" % u for u in winds)),
                    info=info if isinstance(info, dict) else None),
         verdict=verdict)
     with open(os.path.join(A.out, "smoke_probe.json"), "w", encoding="utf-8") as fh:
