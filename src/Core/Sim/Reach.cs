@@ -50,9 +50,12 @@ internal static class Reach
         return blocked;
     }
 
-    /// <summary>По клетке можно пройти: суша без болота, а при ice — и лёд (вода зимней карты).</summary>
+    /// <summary>
+    /// По клетке можно пройти: суша без болота и без скалы, а при ice — и лёд (вода зимней карты), но не скала на льду: скала во
+    /// всю клетку — не ход и зимой (как в законе 15; генератор скалу на воду не кладёт, но ход решает клетка, а не генератор).
+    /// </summary>
     public static bool Passable(MapData map, int x, int y, bool ice) =>
-        map.In(x, y) && (map.Walkable(x, y) || (ice && map.LandAt(x, y) == Land.Water));
+        map.In(x, y) && (map.Walkable(x, y) || (ice && map.LandAt(x, y) == Land.Water && map.ItemAt(x, y) != Item.StoneDeposit));
 
     static void Visit(MapData map, bool[] blocked, bool[] seen, int[] queue, ref int tail, int x, int y, bool ice)
     {
