@@ -47,6 +47,7 @@ public static partial class MeetTests
                 ["stage"] = "1", ["ref"] = "механика 13.5",
                 ["abreast_from"] = P("двое проходят плечом от ширины", 1.2, "м"),
                 ["yield_ticks"] = P("уступка", Yield, "тик"),
+                ["yield_loaded_ticks"] = P("уступка с ношей перед ношей", 22, "тик"),
                 ["yield_wear"] = P("шаг в обочину — лишняя натоптанность", 1, "проход"),
             };
             return root.ToJsonString();

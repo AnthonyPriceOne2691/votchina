@@ -43,7 +43,7 @@ public sealed class TreesSection : Section
 
 /// <summary>
 /// Встречные (механика 13.5, заявка «ширина и встречные»): тропа от abreast_from — двое проходят плечом; уже — уступающий
-/// стоит yield_ticks тиков, а его клетке +yield_wear проходов (шаг в обочину).
+/// стоит yield_ticks тиков, а его клетке +yield_wear проходов (шаг в обочину); с ношей перед ношей — yield_loaded_ticks.
 /// </summary>
 public sealed class MeetSection : Section
 {
@@ -53,6 +53,13 @@ public sealed class MeetSection : Section
     /// <summary>Уступка — столько тиков: шаг в обочину, ждёт, шаг назад.</summary>
     [Whole]
     public required P YieldTicks { get; init; }
+    /// <summary>
+    /// Уступка с ношей перед ношей — столько тиков: отходит к краю и ждёт, пока встречный пройдёт весь (13.5; заявка
+    /// геймдизайнера 06.12). Правила по полю пока нет — ядро возьмёт его вместе с ношами; число в таблицах, чтобы аниматор
+    /// сверял с ним клип. Не меньше yield_ticks: с ношей уступающий стоит дольше.
+    /// </summary>
+    [Whole]
+    public required P YieldLoadedTicks { get; init; }
     /// <summary>Шаг в обочину — столько лишних проходов клетке уступающего (тысячные прохода — можно).</summary>
     public required P YieldWear { get; init; }
 }
