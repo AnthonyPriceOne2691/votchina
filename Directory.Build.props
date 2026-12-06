@@ -10,6 +10,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
+    <!--
+      Отпечаток кода у maps и speed (Runs.Code) — байты сборок, поэтому в них только код (проверка 06.12: ложное «устарело»
+      после коммитов одних документов). Без git: SDK вшивал номер коммита в версию («1.0.0+<коммит>») и через SourceLink —
+      в pdb, а сумма pdb лежит в dll. Без папки сборки: путь к pdb и к исходникам — от «/votchina/», где бы ни собирали
+      (главная папка, копия, гейт). Самопроверка — RunsTests.Code_print_has_no_commit_and_no_build_folder.
+    -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <PathMap>$(MSBuildThisFileDirectory)=/votchina/</PathMap>
     <InvariantGlobalization>true</InvariantGlobalization>
     <UseArtifactsOutput>true</UseArtifactsOutput>
     <NuGetAudit>false</NuGetAudit>
