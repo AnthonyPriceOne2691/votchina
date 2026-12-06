@@ -632,23 +632,15 @@ def build_izba(A, seed, mat, name):
     moved[0] -= left_x * (gap + 0.1)
     fp_plant = vbase.footprint(fparts + [pile_part("подсадка", moved, pb_l)])
     gap_plant = vbase.gap_check(fp_plant["parts"][:nm], fp_plant["parts"][nm:])
-    if gap < 0.03 or gap_plant >= 0.03:
+    if vpiles.gap_problems(gap) or not vpiles.gap_problems(gap_plant):     # одна мера и для кучи, и для подсадки
         raise SystemExit("мимо: %s — куча ближе 3 см к срубу или крыльцу (%.3f м), подсадка %.3f" % (name, gap, gap_plant))
-    # Кучи — в своей полосе зазора (механика 14.9, геймдизайнер 30.11): обвод со стройкой не дальше half + 1,5 м.
-    # Подсадка — куча брёвен, отодвинутая наружу на 0,1 м за край полосы.
-    lim = {"-x": half + 1.5, "+x": half + 1.5, "-z": half + 1.5, "+z": half + 3.0}   # перед дверью полоса 3 м
-
-    def pile_over(parts):
-        pts = [q for p_ in parts if p_["kind"].startswith(vbase.SITE_ONLY) for q in p_["poly"]]
-        ext_ = {"-x": -min(q[0] for q in pts), "+x": max(q[0] for q in pts),
-                "-z": -min(q[1] for q in pts), "+z": max(q[1] for q in pts)}
-        return max(ext_[k] - lim[k] for k in lim)
-    over = pile_over(foot["parts"])
-    far = list(piles["logs"]["pos"])
-    far[0] = left_x * (lim["+x"] - pb_l[0][0] + 0.1)
-    plant_over = pile_over(vbase.footprint(fparts + [pile_part("куча-подсадка", far, pb_l)])["parts"])
-    if over > 1e-6 or plant_over <= 0:
-        raise SystemExit("мимо: %s — куча за своей полосой на %.3f м, подсадка %.3f" % (name, over, plant_over))
+    # Кучи — в своей полосе (механика 14.9, геймдизайнер 30.11): мера и пары подсадок общие — vpiles.strip_over,
+    # vpiles.pin_plants (числами решения, а не от предела: досмотр ведущего 06.12)
+    over = vpiles.strip_over(foot["parts"], (2 * half, 2 * half))
+    pins = vpiles.pin_plants((2 * half, 2 * half))
+    if over > 1e-6 or not all(pins.values()):
+        raise SystemExit("мимо: %s — куча за своей полосой на %.3f м; подсадки порогов стройки: %s"
+                         % (name, over, [k for k, v in pins.items() if not v]))
     # готовая изба за участком (механика §12 «Проходы», геймдизайнер 02.12 и 06.12): сбоку и сзади не дальше 0,6 м,
     # спереди — 2,1 м, по box_built_m; подсадки — изба сдвинута назад, вперёд и вбок на 0,1 м за предел
     lot_ = (2 * half, 2 * half)
@@ -693,8 +685,7 @@ def build_izba(A, seed, mat, name):
     stats["footprint"] = dict(box_m=foot["box_m"], box_built_m=foot["box_built_m"], lot_over_m=lot_over_m,
                               lot_over_plants=lot_plants, piles_into=into, piles_into_plants=into_plants,
                               ground=ground_doc,
-                              pile_strip_over_m=round(over, 3),
-                              plant_strip_over_m=round(plant_over, 3),
+                              pile_strip_over_m=round(over, 3), pins=pins,
                               box_any_height_m=foot["box_any_height_m"], pile_gap_m=round(gap, 3),
                               plant_gap_m=round(gap_plant, 3))
     doc = dict(

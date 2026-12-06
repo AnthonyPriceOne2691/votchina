@@ -9,7 +9,7 @@
 
 Запуск из корня проекта (сначала шесть изб и кучи — кучи берутся из art/out после главной команды избы и piles.py):
   blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/izba.py -- --seeds 1,2,3,4,5,6 --out art/out/diorama --previews art/out/diorama --no-render --stages ""
-  cp art/out/bld_pile_logs.glb art/out/bld_pile_planks.glb art/out/diorama/
+  cp art/out/bld_pile_logs_8.glb art/out/bld_pile_planks_2.glb art/out/diorama/   (кучи избы — поле piles в json стадий)
   blender -b --python-exit-code 1 -P art/blender/diorama.py -- --seed 1 --out art/out/diorama --previews art/previews
 Превью: art/previews/diorama_4.png (утро, день, вечер, зима) и diorama_closeup.png; числа — <out>/diorama.json.
 """

@@ -127,6 +127,11 @@ def build_variant(seed, top, mat, path, name):
 
 def main():
     t0 = time.perf_counter()
+    if not A.no_render:                 # превью ставит фигурку аниматора: её нет в git — сказать сразу, до записи моделей
+        import vbuild
+        if not os.path.exists(vbuild.FIGURE_GLB):
+            raise SystemExit("нет фигурки аниматора %s — собрать командой аниматора (art/anim) или запустить с --no-render"
+                             % os.path.relpath(vbuild.FIGURE_GLB, ROOT))
     os.makedirs(A.out, exist_ok=True)
     g.fresh_scene()
     col, nrm = (os.path.join(GAME, t) for t in TEX)

@@ -11,9 +11,14 @@
 ещё кадр «средне» при солнце сбоку, 40°. Числа в art/out/ground_probe.json:
   - contrast: заметность шагов — (светлота рядом − светлота в следе) / разброс светлоты рядом,
     по альбедо и по готовой картинке (только шаги на траве; у зимы — на снегу);
-  - palette: светлота L* середины каждого слоя на картинке против палитры §4 (допуск ±10);
-  - sole: ровная мягкая подошва (справка, «Обувь»): пятка и носок одной глубины (до 3 %), дно без рисунка;
-    подсадки «каблук» и «плетёнка» обязаны дать «мимо» (vground.sole_guard; «мимо» — выход 1);
+  - palette: светлота L* середины каждого слоя на картинке против палитры §4 (допуск ±10); свежий шаг (поршни, 1 ч)
+    на траве «средне» по картинке — не ниже 1,5. «Мимо» у палитры или шага — выход 1 (после записи отчёта);
+    пары подсадок числами решения (verdict_plants): 9,5 L* — в порядке, 10,5 — мимо; шаг 1,55 — в порядке, 1,45 и
+    «не измерен» — мимо; судят те же palette_problems и fresh_problems, что и замер;
+  - sole: ровная мягкая подошва (справка, «Обувь») по следу, напечатанному Trails.stamp: пятка и носок одной
+    глубины (до 3 %), дно без рисунка по всей подошве (до 1 %), вдоль стопы три перегиба; подсадки — парами у
+    порогов числами решения и порча рисунком (vground.sole_guard; «мимо» — выход 1). Проверку зовёт сама карта
+    следов (Trails.__init__): после первой карты пустой vground.SOLE_REPORT — «мимо»;
   - previews: хэш пикселей, вес файла, уменьшенная копия для сверки снимков с допуском.
 
 Запуск из корня проекта:
@@ -172,6 +177,37 @@ def contrast_render(G, comp, sets, png):
     return out
 
 
+def palette_problems(name, diff):
+    """Светлота середины слоя на картинке против палитры: не дальше PALETTE_L_TOL. Пусто — в порядке."""
+    if abs(diff) <= PALETTE_L_TOL:
+        return []
+    return [("палитра: %s на %+.1f L* от палитры, допуск ±%g" % (name, diff, PALETTE_L_TOL)).replace(".", ",")]
+
+
+def fresh_problems(c):
+    """Свежий шаг (поршни, 1 ч) на траве «средне» читается: заметность по картинке не ниже CNR_MIN_FRESH.
+    None — шагов в кадре нет, не измерено. Пусто — в порядке."""
+    if c is None:
+        return ["свежий шаг: заметность не измерена — шагов в кадре нет"]
+    if c >= CNR_MIN_FRESH:
+        return []
+    return [("свежий шаг: заметность %.2f, нужно не ниже %g" % (c, CNR_MIN_FRESH)).replace(".", ",")]
+
+
+def verdict_plants():
+    """Пары подсадок палитры и свежего шага — числами решения (визуальный стиль: палитра ±10 L*, свежий шаг 1,5),
+    записанными прямо, а не от констант; судят те же palette_problems и fresh_problems, что и замер.
+    Возвращает {подсадка: повела себя как надо}."""
+    out = {}
+    for d, caught in ((9.5, False), (-9.5, False), (10.5, True), (-10.5, True)):
+        out["палитра %s L* — %s" % (("%+g" % d).replace(".", ","), "мимо" if caught else "в порядке")] = \
+            bool(palette_problems("подсадка", d)) == caught
+    for c, caught in ((1.55, False), (1.45, True), (None, True)):
+        out["свежий шаг %s — %s" % ("не измерен" if c is None else ("%g" % c).replace(".", ","),
+                                     "мимо" if caught else "в порядке")] = bool(fresh_problems(c)) == caught
+    return out
+
+
 def palette_render(G, comp, png, layers, rng, quiet):
     """Середина каждого слоя на картинке (медиана L* в точках, где слой почти один и следов нет)
     против светлоты цвета слоя в палитре."""
@@ -188,8 +224,9 @@ def palette_render(G, comp, png, layers, rng, quiet):
             continue
         med = float(np.median(L[r[k], c[k]]))
         ref = hex_l(hexcol)
+        bad = palette_problems(name, med - ref)
         out[name] = dict(render_L=round(med, 1), palette_L=round(ref, 1), diff=round(med - ref, 1),
-                         points=int(k.sum()), verdict="ok" if abs(med - ref) <= PALETTE_L_TOL else "мимо")
+                         points=int(k.sum()), verdict="мимо" if bad else "ok", problems=bad)
     return out
 
 
@@ -253,7 +290,8 @@ def summer(o, G, plot, base, cands, rep, tmp):
                 h, w, hh, fi, th = vg.stitch([pc], os.path.join(o["previews"], "ground_closeup.png"))
                 rep["previews"]["ground_closeup.png"] = dict(pixels_sha=h, size=[w, hh], file=fi, thumb=th)
                 fr = info["contrast_render"].get("поршни, 1 ч", {}).get("cnr")
-                info["fresh_step_verdict"] = "ok" if fr is not None and fr >= CNR_MIN_FRESH else "мимо"
+                info["fresh_step_problems"] = fresh_problems(fr)
+                info["fresh_step_verdict"] = "мимо" if info["fresh_step_problems"] else "ok"
         info["seconds"] = secs(t)
         rep["summer"]["levels"][lv] = info
         comp = None
@@ -341,9 +379,12 @@ def main():
     rep = dict(seed=o["seed"], blender=bpy.app.version_string, numpy=np.__version__,
                grid=dict(size_m=G.S, tex_px=G.T, px_per_m=round(G.px, 2), cm_per_px=round(100 / G.px, 3)),
                checks=dict(palette_L_tol=PALETTE_L_TOL, cnr_min_fresh=CNR_MIN_FRESH, panel_tol=round(PANEL_TOL, 4),
-                           sole_even=vg.SOLE_EVEN, sole_flat=vg.SOLE_FLAT),
+                           sole_even=vg.SOLE_EVEN, sole_flat=vg.SOLE_FLAT, sole_bends=vg.SOLE_BENDS),
                time_s={}, hashes={}, previews={})
-    rep["sole"] = vg.sole_guard()
+    vg.Trails(vg.Grid(0.5, 4))          # первая карта следов сама зовёт проверку подошвы (Trails.__init__)
+    if not vg.SOLE_REPORT:              # пришпилено: без вызова в Trails пробы города остались бы без проверки
+        raise SystemExit("мимо: подошва не проверена — Trails.__init__ не зовёт vground.sole_guard")
+    rep["sole"] = vg.SOLE_REPORT
     t = time.perf_counter()
     base = vg.base_fields(G, plot, o["seed"])
     rep["time_s"]["base"] = secs(t)
@@ -357,11 +398,26 @@ def main():
         winter(o, G, plot, base, cands, rep, tmp)
     if o["compare"]:
         rep["compare"] = compare(rep, o["compare"])
+    rep["verdict_plants"] = plants = verdict_plants()
+    bad = []
+    for lv, info in rep.get("summer", {}).get("levels", {}).items():
+        bad += ["лето, %s: %s" % (lv, m) for v in info.get("palette", {}).values() for m in v["problems"]]
+        bad += ["лето, %s: %s" % (lv, m) for m in info.get("fresh_step_problems", [])]
+    bad += ["зима: %s" % m for v in rep.get("winter", {}).get("build", {}).get("palette", {}).values()
+            for m in v["problems"]]
+    failed = [k for k, ok in plants.items() if not ok]
+    if failed:
+        bad.append("подсадки палитры и свежего шага повели себя не так: " + "; ".join(failed))
+    rep["problems"] = bad
     rep["time_s"]["total"] = secs(T0)
     path = os.path.join(o["out"], "ground_probe.json")
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(rep, fh, ensure_ascii=False, indent=1, default=float)
-    print("GROUND_PROBE", json.dumps(dict(time=rep["time_s"], hashes=rep["hashes"]), ensure_ascii=False))
+    print("GROUND_PROBE", json.dumps(dict(time=rep["time_s"], hashes=rep["hashes"], problems=bad,
+                                          plants="%d/%d" % (len(plants) - len(failed), len(plants))),
+                                     ensure_ascii=False))
+    if bad:                             # пробы зовут Blender с --python-exit-code 1: «мимо» — выход 1
+        raise SystemExit("мимо: " + "; ".join(bad))
 
 
 main()
