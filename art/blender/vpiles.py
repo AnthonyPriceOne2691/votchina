@@ -30,6 +30,7 @@ import os
 
 import numpy as np
 
+import vbase
 import vgeo as g
 
 BALANCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "balance", "buildings.json")
@@ -725,8 +726,9 @@ def _resize(k, size):
 
 
 def load_plants(mbs, parts, slotted=True):
-    """Подсадки load_check, обязаны дать «мимо»: доска и бревно 4 м, доска 0,30 м шириной (шире бревна), у кучи по
-    местам — три доски и два бревна на одном месте. Возвращает {подсадка: поймана}."""
+    """Подсадки load_check: доска и бревно 4 м — «мимо»; доска 0,24 м шириной — в порядке, 0,26 — мимо (не шире
+    бревна 0,25); у кучи по местам — три доски и два бревна на одном месте — «мимо». Возвращает {подсадка: повела
+    себя как надо}."""
     out = {}
     for kind in ("board", "log"):
         idx = [i for i, p in enumerate(parts) if p["kind"] == kind]
@@ -734,8 +736,11 @@ def load_plants(mbs, parts, slotted=True):
             continue
         i0 = idx[-1]
         out["%s 4 м" % WHAT[kind]] = bool(load_check(mbs, parts, slotted, {i0: _resize(0, 4.0)})[1])
-        if kind == "board":
-            out["доска 0,30 м шириной"] = bool(load_check(mbs, parts, slotted, {i0: _resize(1, 0.30)})[1])
+        if kind == "board":                      # доска не шире бревна (механика 13.6): пара числами, не от LOG_R
+            for w, caught in ((0.24, False), (0.26, True)):
+                hit = any(m.startswith("доска шире бревна")
+                          for m in load_check(mbs, parts, slotted, {i0: _resize(1, w)})[1])
+                out["доска %s м шириной — %s" % (_num(w), "мимо" if caught else "в порядке")] = hit == caught
         if slotted:
             name, n = ("три доски на место", 3) if kind == "board" else ("два бревна на место", 2)
             out[name] = bool(load_check(mbs, parts + [dict(parts[i0]) for _ in range(n - 1)], slotted)[1])
@@ -846,7 +851,8 @@ def lot_over_plants(foot, lot, fparts):
     выступ стороны на первое число обязан дать «мимо», на второе — «в порядке» (откат и сдвиг предела ловятся);
     «стреха охотников» — доска на высоте прежней стрехи охотников (EAVE_Z) с выступом слева идёт путём частей
     контура (low_parts → vbase.footprint): на 0,65 — «мимо», на 0,55 — «в порядке»; «свес на 1,9 м» — такая же доска
-    выше 1,8 м стеной не считается (выступ не вырос). fparts — части контура без куч."""
+    выше 1,8 м стеной не считается (выступ не вырос). fparts — части контура без куч. «Мимо» — по списку ошибок самой
+    lot_over, а не своим сравнением с LOT_OVER: так подсадка ловит и сдвиг предела, и порчу сравнения."""
     import vbase
     half = {"-x": lot[0] / 2, "+x": lot[0] / 2, "-z": lot[1] / 2, "+z": lot[1] / 2}
     box = solid_box(foot)
@@ -856,7 +862,7 @@ def lot_over_plants(foot, lot, fparts):
         for v, must in zip(pair, (True, False)):
             moved = dict(box)
             moved[k] = half[k] + v
-            hit = lot_over(foot, lot, moved)[0][k] > LOT_OVER[k] + 1e-6
+            hit = any(m.startswith("выступ за участок %s " % k) for m in lot_over(foot, lot, moved)[1])
             out["%s %s — %s" % (side[k], _num(v), "мимо" if must else "в порядке")] = hit == must
     base_x = lot_over(foot, lot)[0]["-x"]
     for name, z, v, must in (("стреха охотников", EAVE_Z, LOT_PIN["-x"][0], True),
@@ -864,11 +870,12 @@ def lot_over_plants(foot, lot, fparts):
                              ("свес на 1,9 м", 1.9, LOT_PIN["-x"][0], None)):
         x0, x1 = -(half["-x"] + v), -half["-x"] + 0.5
         slab = [(x, y, zz) for x in (x0, x1) for y in (-1.0, 1.0) for zz in (z - 0.05, z)]
-        ov = lot_over(vbase.footprint(list(fparts) + low_parts([slab])), lot)[0]["-x"]
+        ov, bad = lot_over(vbase.footprint(list(fparts) + low_parts([slab])), lot)
         if must is None:
-            out[name] = ov <= base_x + 1e-6
+            out[name] = ov["-x"] <= base_x + 1e-6
         else:
-            out["%s %s — %s" % (name, _num(v), "мимо" if must else "в порядке")] = (ov > LOT_OVER["-x"] + 1e-6) == must
+            hit = any(m.startswith("выступ за участок -x ") for m in bad)
+            out["%s %s — %s" % (name, _num(v), "мимо" if must else "в порядке")] = hit == must
     return out
 
 
@@ -1004,22 +1011,103 @@ def ground_check(lot, on, axes, stones, hang=()):
 
 
 def ground_plants(lot, on, axes, stones):
-    """Подсадки опоры. «Стена сзади на 0,5 м за участком» — всё сдвинуто назад: задняя ось (нет срубов — задняя точка
-    на земле) на 0,5 м за границей. «Камень серединой на 0,1 м за участком» — задний камень вынесен за границу."""
-    hz = lot[1] / 2
+    """Подсадки опоры. Пары числами решения (механика 14.9, геймдизайнер 02.12; спереди — 06.12), записанными прямо,
+    а не от констант (досмотр ведущего 06.12): на земле за участком сбоку и сзади 0,24 м — в порядке, 0,26 — мимо,
+    спереди 2,05 — в порядке, 2,15 — мимо; ось стены и середина камня за границей сзади на 0,8 мм — в порядке, на
+    1,2 мм — мимо. И порча: всё сдвинуто назад на 0,5 м. Возвращает {подсадка: повела себя как надо}."""
+    hx, hz = lot[0] / 2, lot[1] / 2
+    out = {}
+    spot = {"-x": lambda o: (-hx - o, 0.0), "+x": lambda o: (hx + o, 0.0), "-z": lambda o: (0.0, hz + o),
+            "+z": lambda o: (0.0, -hz - o)}
+    for side, pair in (("-x", (0.24, 0.26)), ("+x", (0.24, 0.26)), ("-z", (0.24, 0.26)), ("+z", (2.05, 2.15))):
+        for o, caught in zip(pair, (False, True)):
+            _, b = ground_check(lot, list(on) + [("колышек-подсадка", np.array([spot[side](o)]))], axes, stones)
+            hit = any(m.startswith("на земле") and "(%s)" % side in m for m in b)
+            out["на земле %s за участком на %s м — %s" % (SIDE_NAME[side], _num(o), "мимо" if caught else "в порядке")] \
+                = hit == caught
+    for what, pair in (("ось стены", (0.0008, 0.0012)), ("середина опоры", (0.0008, 0.0012))):
+        for o, caught in zip(pair, (False, True)):
+            if what == "ось стены":
+                _, b = ground_check(lot, on, list(axes) + [("ось-подсадка", -0.5, 0.5, hz + o, hz + o)], stones)
+            else:
+                _, b = ground_check(lot, on, axes, list(stones) + [("камень-подсадка", 0.0, hz + o)])
+            hit = any(m.startswith(what) and "(-z)" in m for m in b)
+            out["%s сзади за границей на %s мм — %s" % (what, _num(round(o * 1000, 3)), "мимо" if caught else
+                                                         "в порядке")] = hit == caught
     rear = max(a[4] for a in axes) if axes else max(float(np.asarray(P)[:, 1].max()) for _, P in on)
     d = hz + 0.5 - rear
     _, b1 = ground_check(lot, [(n, np.asarray(P) + np.array([0.0, d])) for n, P in on],
                          [(n, x0, x1, y0 + d, y1 + d) for n, x0, x1, y0, y1 in axes],
                          [(n, x, y + d) for n, x, y in stones])
-    st = list(stones)
-    if st:
-        k = max(range(len(st)), key=lambda i: st[i][2])
-        st[k] = (st[k][0] + " (подсадка)", st[k][1], hz + 0.1)
-    else:
-        st = [("камень-подсадка", 0.0, hz + 0.1)]
-    _, b2 = ground_check(lot, on, axes, st)
-    _, b3 = ground_check(lot, list(on) + [("колышек-подсадка", np.array([[0.0, hz + 0.3]]))], axes, stones)
-    return {"стена сзади на 0,5 м за участком": any("(-z)" in m for m in b1),
-            "камень серединой на 0,1 м за участком": any(m.startswith("середина опоры") and "(-z)" in m for m in b2),
-            "колышек на 0,3 м за участком сзади": any(m.startswith("на земле") and "(-z)" in m for m in b3)}
+    out["всё сдвинуто назад на 0,5 м — мимо"] = any(m.startswith("ось стены" if axes else "на земле") and "(-z)" in m
+                                                     for m in b1)
+    return out
+
+
+# ---- общие пороги стройки (механика §12, 14.9) и пары подсадок к ним: числами решения, записанными прямо, а не от
+# констант (досмотр ведущего 06.12). Судит подсадку та же функция, что и постройку, — не своя копия порога.
+SIDE_NAME = {"-x": "слева", "+x": "справа", "-z": "сзади", "+z": "спереди"}
+PASS_MIN = 0.8            # м: проход с ношей — пара с бревном гуськом (механика §12 «Размеры по физике»)
+PASS_PIN = (0.82, 0.78)   # в порядке, мимо
+STRIP = {"-x": 1.5, "+x": 1.5, "-z": 1.5, "+z": 3.0}    # полоса куч за участком: сбоку и сзади, перед дверью (14.9)
+STRIP_PIN = {"-x": (1.45, 1.55), "+x": (1.45, 1.55), "-z": (1.45, 1.55), "+z": (2.95, 3.05)}
+PILE_GAP = 0.03           # м: куча и штабель не ближе к стройке (своё: запас на сжатие вершин и шов)
+PILE_GAP_PIN = (0.035, 0.025)
+STACK_MAX_H = 1.6         # м: штабель запаса — до плеча (механика §12, амбар)
+STACK_PIN = (1.60, 1.61)
+
+
+def pass_problems(width, what="проход"):
+    """Проход с ношей не уже PASS_MIN. Пусто — в порядке."""
+    return [] if width >= PASS_MIN - 1e-9 else ["%s %.2f м, нужно %s" % (what, width, _num(PASS_MIN))]
+
+
+def gap_problems(gap, what="куча"):
+    """Куча и штабель не ближе PILE_GAP к стройке. Пусто — в порядке."""
+    return [] if gap >= PILE_GAP - 1e-9 else ["%s ближе %s см к стройке: %.3f м" % (what, _num(PILE_GAP * 100), gap)]
+
+
+def stack_problems(h, what="штабель"):
+    """Штабель запаса не выше плеча (STACK_MAX_H). Пусто — в порядке."""
+    return [] if h <= STACK_MAX_H + 1e-9 else ["%s %.3f м — выше плеча, %s м" % (what, h, _num(STACK_MAX_H))]
+
+
+def strip_over(parts, lot):
+    """На сколько кучи стройки (части vbase.SITE_ONLY) выходят за свою полосу (механика 14.9); ≤ 0 — в полосе.
+    parts — части vbase.footprint (план: x, z; +z — перёд), lot — (ширина, глубина) участка."""
+    lim = {k: lot[0 if k in ("-x", "+x") else 1] / 2 + STRIP[k] for k in STRIP}
+    pts = [q for p in parts if p["kind"].startswith(vbase.SITE_ONLY) for q in p["poly"]]
+    if not pts:
+        return -9.9
+    ext = {"-x": -min(q[0] for q in pts), "+x": max(q[0] for q in pts),
+           "-z": -min(q[1] for q in pts), "+z": max(q[1] for q in pts)}
+    return max(ext[k] - lim[k] for k in lim)
+
+
+def pin_plants(lot, stack=False):
+    """Пары подсадок общих порогов стройки для участка lot (stack — и штабель запаса до плеча). Каждую судит та же
+    функция, что и постройку. Возвращает {подсадка: повела себя как надо}."""
+    def verdict(caught):
+        return "мимо" if caught else "в порядке"
+    out = {}
+    for w, caught in zip(PASS_PIN, (False, True)):
+        out["проход %s м — %s" % (_num(w), verdict(caught))] = bool(pass_problems(w)) == caught
+    for gp, caught in zip(PILE_GAP_PIN, (False, True)):
+        out["куча в %s см от стройки — %s" % (_num(round(gp * 100, 3)), verdict(caught))] = \
+            bool(gap_problems(gp)) == caught
+    if stack:
+        for h, caught in zip(STACK_PIN, (False, True)):
+            out["штабель %s м — %s" % (_num(h), verdict(caught))] = bool(stack_problems(h)) == caught
+    hx, hz = lot[0] / 2, lot[1] / 2
+    for side, pair in STRIP_PIN.items():
+        for o, caught in zip(pair, (False, True)):
+            e = (hx if side in ("-x", "+x") else hz) + o              # внешний край кучи-подсадки 1 × 1 м
+            sg = -1.0 if side in ("-x", "-z") else 1.0
+            if side in ("-x", "+x"):
+                poly = [(sg * e, -0.5), (sg * (e - 1.0), -0.5), (sg * (e - 1.0), 0.5), (sg * e, 0.5)]
+            else:
+                poly = [(-0.5, sg * e), (0.5, sg * e), (0.5, sg * (e - 1.0)), (-0.5, sg * (e - 1.0))]
+            over = strip_over([dict(kind=vbase.SITE_ONLY[0] + " — подсадка", poly=poly)], lot)
+            out["куча %s за участком на %s м — %s" % (SIDE_NAME[side], _num(o), verdict(caught))] = \
+                (over > 1e-6) == caught
+    return out

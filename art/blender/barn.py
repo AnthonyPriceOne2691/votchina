@@ -298,7 +298,7 @@ def main():
                      radius=(0.105, 0.12))                # поток случайностей — как до 02.12: запас тёса прежний
     ys_p, top_p, lag_p = lags_of(yb0, yb1)
     ys_l, top_l, lag_l = lags_of(ya0, ya1)
-    stock_p, info_sp, parts_p = vpiles.site_planks(rs, A.seed, STOCK_PLANKS, per_layer=6, bat_every=5,
+    stock_p, info_sp, parts_p = vpiles.site_planks(rs, A.seed, STOCK_PLANKS, per_layer=6, bat_every=7,
                                                    lags=(ys_p, top_p))
     stock_l, info_sl, parts_l = vpiles.stock_logs(random.Random(A.seed * 7919 + 78), A.seed, STOCK_LOGS,
                                                   lags=(ys_l, top_l, lag_l))
@@ -377,7 +377,7 @@ def main():
     stock_h = max(stock_box["logs"][1][1], stock_box["planks"][1][1])
     lot_y = bld_barn.LOT[1] / 2
     roof_back = bld_barn.SHED["y_back"] + bld_barn.SHED["overhang"]
-    # подсадки: куча, сдвинутая к столбу навеса; штабель, раздвинутый в проход; навес за краем участка
+    # подсадки: куча, сдвинутая к столбу навеса; штабель тёса, придвинутый в проход
     fp_bad = vbase.footprint(fparts + [pile_part("подсадка", [piles["logs"]["pos"][0], 0.0,
                                                                -(sh["y"][0] + 0.05)], pb_l, 90.0)])
     plant_gap = vbase.gap_check([p_ for p_ in fp_bad["parts"][:-1] if not p_["walk"]], fp_bad["parts"][-1:])
@@ -385,27 +385,22 @@ def main():
     fp_pass = vbase.footprint([sparts[0], pile_part("штабель тёса", [0.0, 0.0, -(yb0 + yb1) / 2 + passage - 0.7],
                                                     stock_box["planks"], 90.0)])
     plant_pass = vbase.gap_check([fp_pass["parts"][0]], [fp_pass["parts"][1]])
-    if gap_piles < 0.03 or gap_stock < 0.03 or passage < 0.8 or roof_back > lot_y + 1e-6 or stock_h > 1.65:
-        bad.append("физика: зазор куч %.3f, штабелей %.3f, проход %.2f, кровля навеса до %.2f при участке %.1f, "
-                   "штабель %.2f м (до плеча 1,6)" % (gap_piles, gap_stock, passage, roof_back, lot_y, stock_h))
-    if plant_gap >= 0.03 or plant_pass >= 0.8:
+    # меры общие с другими постройками (vpiles): зазор, проход с ношей, штабель до плеча — ими же судятся подсадки
+    phys = (vpiles.gap_problems(gap_piles, "куча") + vpiles.gap_problems(gap_stock, "штабель")
+            + vpiles.pass_problems(passage, "проход между штабелями") + vpiles.stack_problems(stock_h))
+    if roof_back > lot_y + 1e-6:
+        phys.append("кровля навеса до %.2f при участке %.1f" % (roof_back, lot_y))
+    bad += ["физика: " + x for x in phys]
+    if not vpiles.gap_problems(plant_gap) or not vpiles.pass_problems(plant_pass):
         bad.append("подсадки физики не пойманы: куча у столба %.3f, проход %.2f" % (plant_gap, plant_pass))
-    # кучи — в своей полосе (механика 14.9, геймдизайнер 30.11): сбоку и сзади не дальше половины участка + 1,5 м,
-    # спереди (+z) + 3 м; подсадка — куча брёвен, вынесенная вбок на 0,1 м за край полосы
-    lim = {"-x": bld_barn.LOT[0] / 2 + 1.5, "+x": bld_barn.LOT[0] / 2 + 1.5, "-z": lot_y + 1.5, "+z": lot_y + 3.0}
-
-    def pile_over(parts):
-        pts = [q for p_ in parts if p_["kind"].startswith(vbase.SITE_ONLY) for q in p_["poly"]]
-        return max(e - lim[k] for k, e in (("-x", -min(q[0] for q in pts)), ("+x", max(q[0] for q in pts)),
-                                           ("-z", -min(q[1] for q in pts)), ("+z", max(q[1] for q in pts))))
-    strip_over = pile_over(foot["parts"])
-    hx_l = (pb_l[1][2] - pb_l[0][2]) / 2                      # yaw 90: длина кучи — по x
-    plant_strip = pile_over(vbase.footprint([pile_part("куча-подсадка", [lim["+x"] + hx_l + 0.1, 0.0,
-                                                                          piles["logs"]["pos"][2]], pb_l, 90.0)])["parts"])
+    # кучи — в своей полосе (механика 14.9, геймдизайнер 30.11): мера и пары подсадок общие — vpiles.strip_over,
+    # vpiles.pin_plants (с парой штабеля до плеча: 1,60 — в порядке, 1,61 — мимо)
+    strip_over = vpiles.strip_over(foot["parts"], bld_barn.LOT)
     if strip_over > 1e-6:
         bad.append("физика: куча за своей полосой на %.3f м" % strip_over)
-    if plant_strip <= 0:
-        bad.append("подсадка «куча за полосой» не поймана (%.3f)" % plant_strip)
+    pins = vpiles.pin_plants(bld_barn.LOT, stack=True)
+    if not all(pins.values()):
+        bad.append("подсадки порогов стройки повели себя не так: %s" % [k for k, v in pins.items() if not v])
     # готовая постройка за участком (механика §12 «Проходы», геймдизайнер 02.12 и 06.12): сбоку и сзади не дальше 0,6 м,
     # спереди — 2,1 м, по box_built_m; подсадки — амбар сдвинут назад, вперёд и вбок на 0,1 м за предел
     lot_over_m, lbad = vpiles.lot_over(foot, bld_barn.LOT)
@@ -453,8 +448,8 @@ def main():
         rule=("Запас длинного в амбаре: штабели под навесом, места 0 … k−1 открывает шейдер стройки (pieces_open = k); "
               "pos — середина низа штабеля в осях амбара Godot, yaw_deg 90 — штабель лежит вдоль x. Место — одна ноша "
               "(balance/goods.json): брёвна «в замок» — бревно 6 м; тёс — доска 6 м × 0,22 × 0,05, слой из 6 досок, "
-              "бруски через 5 слоёв, лежит на лагах навеса. long_loads — нош длинного всего. Высота — до плеча, около "
-              "1,6 м. Видны у готового амбара."),
+              "бруски через 7 слоёв, лежит на лагах навеса. long_loads — нош длинного всего. Высота — до плеча, не "
+              "выше 1,6 м. Видны у готового амбара."),
         long_loads=STOCK_LOGS + STOCK_PLANKS,
         logs=dict(glb=name + "_stock_logs.glb", slots=STOCK_LOGS, per_slot=vpiles.per_slot_text("logs"),
                   pos=[0.0, 0.0, round(-(ya0 + ya1) / 2, 3)], yaw_deg=90.0),
@@ -493,8 +488,8 @@ def main():
                              box_any_height_m=foot["box_any_height_m"], gap_piles_m=round(gap_piles, 3),
                              gap_stock_m=round(gap_stock, 3), passage_m=round(passage, 2),
                              stock_h_m=round(stock_h, 2), pile_strip_over_m=round(strip_over, 3),
-                             plants=dict(pile_at_post_m=round(plant_gap, 3), passage_m=round(plant_pass, 2),
-                                         pile_strip_over_m=round(plant_strip, 3))),
+                             plants=dict(pile_at_post_m=round(plant_gap, 3), passage_m=round(plant_pass, 2)),
+                             pins=pins),
               stock=dict(glb={k: v["bytes"] for k, v in stock_glbs.items()},
                          triangles={k: v["triangles"] for k, v in stock_glbs.items()}, seconds=stock_s,
                          planks=dict(info_sp), checks=stock_chk, height_m=round(stock_h, 3)),
