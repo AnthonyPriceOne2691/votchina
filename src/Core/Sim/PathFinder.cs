@@ -22,11 +22,27 @@ internal sealed class PathFinder
     /// <summary>Ход, обратный ходу k.</summary>
     internal static int Back(int k) => k switch { 0 => 1, 1 => 0, 2 => 3, 3 => 2, 4 => 7, 7 => 4, 5 => 6, _ => 5 };
 
+    /// <summary>
+    /// Закрытый ход по коду <see cref="MapBuilding.Shut"/> (клетка × 8 + номер соседа) — в таблицу ходов карты n × n с обеих
+    /// сторон: обвод один на двоих, и ход, закрытый с одной стороны, закрыт и с другой. Ядро пишет коды парами (Outline.Shut), но
+    /// читает не мягче закона 15: код, записанный с одной стороны, путь и достижимость не наследуют. Сосед за краем карты — только
+    /// своя сторона. Одна функция на поиск пути и на достижимость (<see cref="Reach"/>).
+    /// </summary>
+    internal static void MarkShut(byte[] shut, int n, int code)
+    {
+        int c = code >> 3, k = code & 7, x = c % n + Dx[k], y = c / n + Dy[k];
+        shut[c] |= (byte)(1 << k);
+        if (x >= 0 && y >= 0 && x < n && y < n) shut[y * n + x] |= (byte)(1 << Back(k));
+    }
+
     int n;
     long[] g = [];
     int[] parent = [], seen = [], done = [], goal = [], area = [], queue = [];
     bool[] blocked = [];
-    /// <summary>Закрытые ходы у обводов (физика: проход впускает тело): бит k — ход к соседу k (<see cref="Dx"/>).</summary>
+    /// <summary>
+    /// Закрытые ходы у обводов (физика: проход впускает тело): бит k — ход к соседу k (<see cref="Dx"/>); отметка — с обеих
+    /// сторон хода (<see cref="MarkShut"/>).
+    /// </summary>
     byte[] shut = [];
     long[] heapF = [], heapG = [];
     int[] heapCell = [];
@@ -70,7 +86,7 @@ internal sealed class PathFinder
         foreach (var b in game.W.Buildings)
         {
             foreach (int i in b.Cells) blocked[i] = true;
-            foreach (int code in b.Shut) shut[code >> 3] |= (byte)(1 << (code & 7));
+            foreach (int code in b.Shut) MarkShut(shut, n, code);
         }
         Array.Clear(area);
         int id = 0;

@@ -5,7 +5,8 @@ namespace Votchina.Core.Sim;
 /// <summary>
 /// Достижимость по суше: заливка от клетки по клеткам, где можно пройти (не вода, не болото — <see cref="MapData.Walkable"/>;
 /// на зимней карте и лёд — механика 13.7, 14.5) и где нет постройки; деревья не мешают (лес замедляет, а не запирает).
-/// Ход, закрытый у обвода постройки (ближе 0,3 м — физика: проход впускает тело), — не ход: та же связность, что у поиска пути.
+/// Ход, закрытый у обвода постройки (ближе 0,3 м — физика: проход впускает тело), — не ход в обе стороны, с какой бы стороны ни
+/// стоял код (<see cref="PathFinder.MarkShut"/>): та же связность, что у поиска пути.
 /// Четыре соседа, очередь по порядку — одна карта и одни постройки дают один результат.
 /// </summary>
 internal static class Reach
@@ -19,9 +20,9 @@ internal static class Reach
         var blocked = Blocked(map, buildings, extra?.Cells);
         var shut = new byte[map.Cells];
         foreach (var b in buildings)
-            foreach (int code in b.Shut) shut[code >> 3] |= (byte)(1 << (code & 7));
+            foreach (int code in b.Shut) PathFinder.MarkShut(shut, map.Size, code);
         if (extra is not null)
-            foreach (int code in extra.Shut) shut[code >> 3] |= (byte)(1 << (code & 7));
+            foreach (int code in extra.Shut) PathFinder.MarkShut(shut, map.Size, code);
         var seen = new bool[map.Cells];
         if (!Open(map, blocked, start.X, start.Y, ice)) return seen;
         var queue = new int[map.Cells];

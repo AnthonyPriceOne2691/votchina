@@ -110,15 +110,15 @@ public static class EntryLawTests
 
     /// <summary>
     /// Коды закрытых ходов (клетка × 8 + номер соседа, как у MapBuilding.Shut) между клетками прохода и соседями снаружи: полной
-    /// парой — с обеих сторон, как пишет ядро; половиной — только изнутри.
+    /// парой — с обеих сторон, как пишет ядро; половиной — только изнутри, а с outside — только снаружи.
     /// </summary>
-    static int[] GapShut(MapData m, ((int X, int Y)[] Cells, int Dx, int Dy, int Out, int In, string Name) side, bool half)
+    static int[] GapShut(MapData m, ((int X, int Y)[] Cells, int Dx, int Dy, int Out, int In, string Name) side, bool half, bool outside = false)
     {
         var codes = new List<int>();
         foreach (var (x, y) in side.Cells)
         {
-            codes.Add(m.Index(x, y) * 8 + side.Out);
-            if (!half) codes.Add(m.Index(x + side.Dx, y + side.Dy) * 8 + side.In);
+            if (!half || !outside) codes.Add(m.Index(x, y) * 8 + side.Out);
+            if (!half || outside) codes.Add(m.Index(x + side.Dx, y + side.Dy) * 8 + side.In);
         }
         return [.. codes];
     }
@@ -278,6 +278,33 @@ public static class EntryLawTests
                 OnlyMiss(g, $"{EntryLaw.Check}:область:{old.Id}", what + ": изба в кармане отрезана — ход закрыт в обе стороны");
                 if (!half)
                     Assert.Equal("unreachable", g.Submit($"cheat walk {walker.Id} {old.Entry.X} {old.Entry.Y}").Code, what + ": ядро — в карман не дойти, закон и ядро согласны");
+            }
+    }
+
+    [Probe("путь: закрытый ход")]
+    [Test("§12: ход, закрытый у обвода, ядро закрывает в обе стороны, с какой бы стороны ни стоял код, — путь жителя туда и обратно и достижимость закладки, как закон 15")]
+    public static void Core_shuts_a_passage_both_ways_whichever_side_holds_the_code()
+    {
+        // ядро пишет коды парами (Outline.Shut), но читать их должно не мягче закона: код с одной стороны — тоже закрытый ход.
+        // Изнутри — бит у клетки прохода, снаружи — у соседа за кольцом; житель идёт в карман и из кармана, закладка в кармане
+        // спрашивает достижимость от амбара (Reach) — снаружи внутрь
+        foreach (var side in Sides)
+            foreach (var (half, outside, how) in new[] { (false, false, "коды с обеих сторон"), (true, false, "код только изнутри"), (true, true, "код только снаружи") })
+            {
+                string what = $"проход {side.Name}, {how}";
+                var g = Fresh(Pocket(gap: side.Cells));
+                var old = Build(g, "house", 5, 13);
+                var walker = g.W.Residents[0];
+                var (ox, oy) = (side.Cells[0].X + side.Dx, side.Cells[0].Y + side.Dy); // за проходом, снаружи кольца
+                var before = g.Submit($"cheat walk {walker.Id} {old.Entry.X} {old.Entry.Y}");
+                Assert.True(before.Ok, what + ": до подсадки в карман дойти можно — " + before.Text);
+                Bypass(g, "house", 12, 4, OnFreeMeadow(g), GapShut(g.W.Map, side, half, outside));
+                Assert.Equal("unreachable", g.Submit($"cheat walk {walker.Id} {old.Entry.X} {old.Entry.Y}").Code, what + ": путь в карман");
+                (walker.X, walker.Y) = (4, 16); // в кармане, мимо избы и её входа
+                Assert.Equal("unreachable", g.Submit($"cheat walk {walker.Id} {ox} {oy}").Code, what + ": путь из кармана");
+                var empty = Fresh(Pocket(gap: side.Cells));
+                Bypass(empty, "house", 12, 4, OnFreeMeadow(empty), GapShut(empty.W.Map, side, half, outside));
+                Assert.Equal("unreachable", empty.Submit(TestWorld.Build("house", 4, 13)).Code, what + ": закладка в кармане — вход недостижим");
             }
     }
 
