@@ -92,7 +92,7 @@ public static class WorldTests
     [Test("закон 6")]
     public static void Refused_commands_change_nothing()
     {
-        var g = TestWorld.New();
+        var g = TestWorld.New(b: TestWorld.Gap3); // коды отказов посчитаны под прежнюю избу — без обвода (тест держит «отказ ничего не меняет»)
         g.Submit(TestWorld.Build("house", 16, 26));
         string before = g.Hash();
         (string Cmd, string Code)[] cases =
@@ -182,9 +182,11 @@ public static class WorldTests
     [Test("14.5")]
     public static void Rule_14_5_entry_cell_must_be_dry_and_free()
     {
+        // места посчитаны под прежнюю избу: с обводом её концы брёвен у озера легли бы на воду раньше, чем дойдёт до входа
+        var old = TestWorld.New(b: TestWorld.Gap3);
+        Assert.Equal("entry_blocked", old.Submit(TestWorld.Build("house", 1, 6, 180)).Code, "вход на север, а там озеро");
+        Assert.Equal("entry_blocked", old.Submit("build house 5550 1500 270").Code, "дверь на восток: точка входа — клетка (20, 5) в ельнике");
         var g = TestWorld.New();
-        Assert.Equal("entry_blocked", g.Submit(TestWorld.Build("house", 1, 6, 180)).Code, "вход на север, а там озеро");
-        Assert.Equal("entry_blocked", g.Submit("build house 5550 1500 270").Code, "дверь на восток: точка входа — клетка (20, 5) в ельнике");
         foreach (var b in g.W.Buildings.Where(x => x.Built))
             Assert.True(g.W.Map.Walkable(b.Entry.X, b.Entry.Y), $"у постройки старта №{b.Id} перед входом суша");
     }

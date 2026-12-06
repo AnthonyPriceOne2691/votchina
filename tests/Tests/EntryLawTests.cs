@@ -50,8 +50,9 @@ public static class EntryLawTests
     /// <summary>
     /// Постройка в обход закладки (подсадка «закладку пропустили»): клетки и вход — по правилам 14.5, как у ядра, а проверки
     /// места нет. Угол — первый из 0, 90, 180, 270°, при котором вход годится для entry: подсадка не зависит от сдвига двери.
+    /// shut — закрытые ходы у её обвода (MapBuilding.Shut), коды подсадки; без них — пусто.
     /// </summary>
-    static MapBuilding Bypass(Game g, string type, int x, int y, Func<(int X, int Y), bool> entry)
+    static MapBuilding Bypass(Game g, string type, int x, int y, Func<(int X, int Y), bool> entry, int[]? shut = null)
     {
         var def = TestWorld.B.BuildingOrThrow(type);
         var c = TestWorld.B.Buildings.Construction;
@@ -67,7 +68,7 @@ public static class EntryLawTests
             var b = new MapBuilding
             {
                 Id = g.W.Buildings.Select(o => o.Id).DefaultIfEmpty(0).Max() + 100, Settlement = 1, Type = type, Shape = shape, Cells = cells,
-                Support = support, BaseCm = g.W.Map.MidCm(support), Entry = e,
+                Support = support, BaseCm = TestWorld.MidCm(g.W.Map, support), Entry = e, Shut = shut ?? [],
             };
             g.W.Buildings.Add(b);
             return b;
@@ -81,6 +82,44 @@ public static class EntryLawTests
         && !g.W.Buildings.Exists(b => b.Covers(g.W.Map.Index(e.X, e.Y)));
 
     static List<Finding> Misses(Game g) => [.. EntryLaw.Run(g).Where(f => f.Verdict == Verdict.Miss)];
+
+    /// <summary>Скала для ломки на клетках — во всю клетку, без дерева (как кладёт генератор, решение 02.12).</summary>
+    static void Rock(MapData m, params (int X, int Y)[] cells)
+    {
+        foreach (var (x, y) in cells)
+        {
+            int i = m.Index(x, y);
+            m.ItemLayer[i] = (byte)Item.StoneDeposit;
+            m.TreeLayer[i] = 0;
+        }
+    }
+
+    /// <summary>
+    /// Проходы в карман на каждой стороне кольца: клетки прохода, шаг наружу и номера хода у ядра — наружу и обратно (0 — к +x,
+    /// 1 — к −x, 2 — к +y, 3 — к −y). Заливка от амбара входит в карман через каждый в своём направлении — все четыре.
+    /// </summary>
+    static readonly ((int X, int Y)[] Cells, int Dx, int Dy, int Out, int In, string Name)[] Sides =
+    [
+        (Gap, 1, 0, 0, 1, "с востока"),
+        ([(3, 13), (3, 14)], -1, 0, 1, 0, "с запада"),
+        ([(5, 17), (6, 17)], 0, 1, 2, 3, "с юга"),
+        ([(5, 11), (6, 11)], 0, -1, 3, 2, "с севера"),
+    ];
+
+    /// <summary>
+    /// Коды закрытых ходов (клетка × 8 + номер соседа, как у MapBuilding.Shut) между клетками прохода и соседями снаружи: полной
+    /// парой — с обеих сторон, как пишет ядро; половиной — только изнутри.
+    /// </summary>
+    static int[] GapShut(MapData m, ((int X, int Y)[] Cells, int Dx, int Dy, int Out, int In, string Name) side, bool half)
+    {
+        var codes = new List<int>();
+        foreach (var (x, y) in side.Cells)
+        {
+            codes.Add(m.Index(x, y) * 8 + side.Out);
+            if (!half) codes.Add(m.Index(x + side.Dx, y + side.Dy) * 8 + side.In);
+        }
+        return [.. codes];
+    }
 
     /// <summary>Находки закона одной строкой — для сообщений тестов.</summary>
     static string Show(List<Finding> all) => string.Join(" | ", all.Select(f => $"{f.Verdict} {f.Key}: {f.Title}"));
@@ -193,7 +232,78 @@ public static class EntryLawTests
         OnlyMiss(g, $"{EntryLaw.Check}:область:{house.Id}", "тын запирает, ворот нет");
     }
 
+    [Probe("закон 15")]
+    [Test("закон 15, подсадка «вход на скале»: избу поставили входом на скалу для ломки — закладку пропустили")]
+    public static void Law15_entry_on_rock()
+    {
+        var m = TestWorld.Map();
+        Rock(m, (9, 8), (10, 8), (11, 8), (12, 8)); // ряд скалы перед избой в (10, 6): вход под 0° — на y = 8
+        Assert.False(Fresh(m).Submit(TestWorld.Build("house", 10, 6)).Ok, "ядро: вход на скале — закладка отказывает");
+        var g = Fresh(m);
+        var b = Bypass(g, "house", 10, 6, e => g.W.Map.In(e.X, e.Y) && g.W.Map.ItemAt(e.X, e.Y) == Item.StoneDeposit);
+        OnlyMiss(g, $"{EntryLaw.Check}:вход:{b.Id}", "вход на скале");
+        Assert.Contains("на скале", Misses(g)[0].Title, "сказано, чем не годен вход");
+    }
+
+    [Probe("закон 15")]
+    [Test("закон 15, подсадка «скала в проходе»: проход в карман — скала, избу за ней поставили в обход закладки")]
+    public static void Law15_rock_in_the_gap()
+    {
+        var m = Pocket(gap: Gap);
+        Rock(m, Gap);
+        var g = Fresh(m);
+        Assert.Equal("unreachable", g.Submit(TestWorld.Build("house", 4, 13)).Code, "ядро: скала — закрытая клетка, в карман не пройти");
+        var b = Bypass(g, "house", 4, 13, OnFreeMeadow(g));
+        OnlyMiss(g, $"{EntryLaw.Check}:область:{b.Id}", "закон: скала в проходе отрезает избу в кармане");
+    }
+
+    [Probe("закон 15")]
+    [Test("закон 15, подсадка «ход у обвода»: закрытые ходы новой постройки (ближе 0,3 м к обводу) заперли проход в карман — закладку пропустили; код с одной стороны — ход закрыт в обе")]
+    public static void Law15_shut_passages_lock_the_pocket()
+    {
+        foreach (var side in Sides)
+            foreach (bool half in new[] { false, true })
+            {
+                string what = $"проход {side.Name}, " + (half ? "код только изнутри" : "коды с обеих сторон");
+                var g = Fresh(Pocket(gap: side.Cells));
+                var old = Build(g, "house", 5, 13); // посреди кармана: к входу (5, 15) ведёт каждый из четырёх проходов
+                Quiet(g, what + ": до подсадки входы связаны");
+                var walker = g.W.Residents[0];
+                var before = g.Submit($"cheat walk {walker.Id} {old.Entry.X} {old.Entry.Y}");
+                Assert.True(before.Ok, what + ": ядро — до подсадки ко входу избы в кармане дойти можно: " + before.Text);
+                // чьи это коды, закону всё равно: обвод любой постройки телом закрывает ход; клетки прохода свободны
+                Bypass(g, "house", 12, 4, OnFreeMeadow(g), GapShut(g.W.Map, side, half));
+                OnlyMiss(g, $"{EntryLaw.Check}:область:{old.Id}", what + ": изба в кармане отрезана — ход закрыт в обе стороны");
+                if (!half)
+                    Assert.Equal("unreachable", g.Submit($"cheat walk {walker.Id} {old.Entry.X} {old.Entry.Y}").Code, what + ": ядро — в карман не дойти, закон и ядро согласны");
+            }
+    }
+
     // ---------- где закон молчит (quiet) ----------
+
+    [Test("закон 15 молчит: скала в одной клетке прохода в карман, вторая — луг: изба в кармане, ядро до неё доходит")]
+    public static void Law15_quiet_past_rock_in_half_the_gap()
+    {
+        // порча судьи M2 «скала закрывает и соседние клетки» здесь красит всегда, а не на случайном снимке обстрела
+        var m = Pocket(gap: Gap);
+        Rock(m, (8, 13));
+        var g = Fresh(m);
+        var house = Build(g, "house", 4, 13); // ядро пустило: до входа дошло через (8, 14)
+        Quiet(g, "скала — в одной клетке прохода, вторая открыта");
+        var walk = g.Submit($"cheat walk {g.W.Residents[0].Id} {house.Entry.X} {house.Entry.Y}");
+        Assert.True(walk.Ok, "ядро: житель дойдёт до входа избы — " + walk.Text);
+    }
+
+    [Test("закон 15 молчит: ход у обвода закрыт у одной клетки прохода в карман, у второй открыт")]
+    public static void Law15_quiet_past_a_half_shut_gap()
+    {
+        var g = Fresh(Pocket(gap: Gap));
+        var house = Build(g, "house", 4, 13);
+        Bypass(g, "house", 12, 4, OnFreeMeadow(g), GapShut(g.W.Map, ([(8, 13)], 1, 0, 0, 1, "с востока, у одной клетки"), half: false));
+        Quiet(g, "ход закрыт у (8, 13) с обеих сторон, у (8, 14) открыт");
+        var walk = g.Submit($"cheat walk {g.W.Residents[0].Id} {house.Entry.X} {house.Entry.Y}");
+        Assert.True(walk.Ok, "ядро: житель дойдёт до входа избы — " + walk.Text);
+    }
 
     [Test("закон 15 молчит: ворота в кольце тына и разрыв — проход")]
     public static void Law15_gate_and_gap_let_people_through()
@@ -247,6 +357,77 @@ public static class EntryLawTests
         Quiet(g, "до стройки — по лесу, тропы нет");
     }
 
+    [Test("закон 15: скала на льду — всё равно скала: зимой кольцо воды под скалой отрезает карман, без скалы — лёд пускает")]
+    public static void Law15_rock_on_ice_is_still_rock()
+    {
+        var m = Pocket();
+        for (int y = 11; y <= 17; y++)
+            for (int x = 3; x <= 8; x++)
+                if (x == 3 || x == 8 || y == 11 || y == 17) Rock(m, (x, y));
+        var g = Fresh(m, Season.Winter);
+        var b = Bypass(g, "house", 4, 13, OnFreeMeadow(g));
+        OnlyMiss(g, $"{EntryLaw.Check}:область:{b.Id}", "зима, кольцо — скала на льду: в карман не пройти");
+    }
+
+    [Test("закон 15: вход избы обнесли скалой или болотом — «мимо» одной находкой (проба досмотра 06.12: скалой закон молчал)")]
+    public static void Law15_entry_ringed_by_rock_or_bog()
+    {
+        foreach (bool rock in new[] { true, false })
+        {
+            var g = Fresh(TestWorld.Map());
+            var house = Build(g, "house", 10, 4);
+            var m = g.W.Map;
+            var (ex, ey) = house.Entry;
+            int ringed = 0;
+            foreach (var (x, y) in new[] { (ex + 1, ey), (ex - 1, ey), (ex, ey + 1), (ex, ey - 1) })
+            {
+                if (house.Covers(m.Index(x, y))) continue; // сзади — сама изба
+                if (rock) Rock(m, (x, y));
+                else m.LandLayer[m.Index(x, y)] = (byte)Land.Bog;
+                ringed++;
+            }
+            Assert.Equal(3, ringed, "обнесли три стороны входа, четвёртая — изба");
+            OnlyMiss(g, $"{EntryLaw.Check}:область:{house.Id}", rock ? "вход за скалой" : "вход за болотом");
+        }
+    }
+
+    [Test("закон 15: номер хода — как у ядра: коды обвода избы и амбара под углами через 15° и со сдвигом внутри клетки на открытом лугу — парами по таблице закона, мимо клеток постройки, все восемь номеров")]
+    public static void Law15_passage_numbers_match_the_core()
+    {
+        var m = new MapData(64) { StartX = 32, StartY = 32 }; // луг без воды и леса
+        for (int i = 0; i < m.Cells; i++) m.Height[i] = 100;
+        var g = Fresh(m);
+        var numbers = new HashSet<int>();
+        var codes = new Dictionary<string, int>();
+        foreach (string type in new[] { "house", "barn" })
+            foreach (int shift in new[] { 0, 70, 150, 230 }) // середина — в см: сдвиг внутри клетки меняет, какие ходы рядом с обводом
+                for (int angle = 0; angle < 360; angle += 15)
+                {
+                    string what = $"{type} под {angle}°, сдвиг {shift} см";
+                    var o = g.Submit(new Command.Build(type, 12 * g.CellCm + shift, 12 * g.CellCm + shift, angle));
+                    Assert.True(o.Ok, $"{what}: {o.Text}");
+                    var b = g.FindBuilding(o.Id)!;
+                    codes[type] = codes.GetValueOrDefault(type) + b.Shut.Length; // под иными углами обвод дальше 0,3 м от всех ходов
+                    var pairs = new HashSet<(int From, int To)>();
+                    foreach (int code in b.Shut)
+                    {
+                        var e = EntryLaw.Edge(g.W.Map, code);
+                        Assert.True(e is not null, $"{what}: код {code} — ход внутри карты");
+                        Assert.False(b.Covers(e!.Value.From) || b.Covers(e.Value.To), $"{what}: ход {code} — между открытыми клетками, мимо клеток постройки");
+                        pairs.Add(e.Value);
+                        numbers.Add(code & 7);
+                    }
+                    foreach (var (from, to) in pairs)
+                        Assert.True(pairs.Contains((to, from)), $"{what}: ход {from} → {to} без пары — по таблице закона ядро пишет другой ход");
+                    Assert.True(g.Submit(new Command.Cancel(o.Id)).Ok, "сняли стройку");
+                }
+        Assert.True(codes.Values.Sum() > 0, "у обводов есть закрытые ходы — договору есть что сверять: " + string.Join(", ", codes.Select(c => $"{c.Key} {c.Value}")));
+        Assert.Equal("0 1 2 3 4 5 6 7", string.Join(" ", numbers.Order()), "все восемь номеров встретились; кодов: " + string.Join(", ", codes.Select(c => $"{c.Key} {c.Value}")));
+        Assert.Equal(null, EntryLaw.Edge(g.W.Map, -1), "код меньше нуля — не ход");
+        Assert.Equal(null, EntryLaw.Edge(g.W.Map, g.W.Map.Cells * 8), "клетка за картой — не ход");
+        Assert.Equal(null, EntryLaw.Edge(g.W.Map, (g.W.Map.Size - 1) * 8 + 0), "сосед за краем — не ход");
+    }
+
     // ---------- клетка входа: каждое «не годна» ----------
 
     [Test("закон 15: клетка входа — в карте, суша и не под постройкой; болото и вне карты — тоже «мимо»")]
@@ -276,7 +457,7 @@ public static class EntryLawTests
         var laterShape = new Footprint(e.X * order.CellCm + order.CellCm / 2, e.Y * order.CellCm + order.CellCm / 2, 0, 1, 1);
         int[] laterSupport = laterShape.Touched(order.W.Map, order.CellCm);
         var later = new MapBuilding { Id = first.Id - 50, Settlement = 1, Type = "palisade", Shape = laterShape,
-            Cells = [order.W.Map.Index(e.X, e.Y)], Support = laterSupport, BaseCm = order.W.Map.MidCm(laterSupport), Entry = (e.X, e.Y + 1) };
+            Cells = [order.W.Map.Index(e.X, e.Y)], Support = laterSupport, BaseCm = TestWorld.MidCm(order.W.Map, laterSupport), Entry = (e.X, e.Y + 1) };
         order.W.Buildings.Add(later);
         Assert.True(Misses(order).Any(f => f.Key == $"{EntryLaw.Check}:вход:{first.Id}" && f.Title.Contains($"№{later.Id}", StringComparison.Ordinal)),
             "вход под постройкой с номером вне порядка — «мимо» с её номером: " + Show(EntryLaw.Run(order)));
@@ -386,7 +567,7 @@ public static class EntryLawTests
                     Quiet(g, $"зерно {seed}, {season.Ru()}, {what}");
                 }
                 Snap("старт");
-                for (int k = 0; k < 150; k++)
+                for (int k = 0; k < 200; k++) // 150 → 200 (02.12, со стендом): перепад по кольцу вокруг обвода (14.9) срезал закладки
                 {
                     if (k == 75 && seed % 2 == 0)
                     {
