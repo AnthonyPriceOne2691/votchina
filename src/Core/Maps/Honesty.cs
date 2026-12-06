@@ -87,16 +87,16 @@ public static class Honesty
     }
 
     /// <summary>
-    /// Изба 2×2 с углом в клетке i (угол в столбце не у правого края и не в нижней строке): достижимая суша под стройку и ровно —
-    /// то же правило места, что у стройки (<see cref="BuildGround"/>).
+    /// Изба 2×2 с углом в клетке i (угол в столбце не у правого края и не в нижней строке): достижимая суша под стройку, а
+    /// перепад по кольцу вокруг неё (4 × 4 клетки) не больше slope_max — то же правило места, что у стройки (<see cref="BuildGround"/>).
     /// </summary>
     internal static bool HouseFits(MapData map, bool[] reach, int i, int slopeCm)
     {
         int n = map.Size;
         ReadOnlySpan<int> house = [i, i + 1, i + n, i + n + 1];
         foreach (int j in house)
-            if (!reach[j] || !BuildGround.Buildable((Land)map.LandLayer[j])) return false;
-        return BuildGround.Spread(map, house) <= slopeCm;
+            if (!reach[j] || !BuildGround.Buildable(map, j)) return false;
+        return BuildGround.RingSpread(map, i % n, i / n, 2, 2) <= slopeCm; // slopeCm — BuildGround.SlopeCm, та же мера, что SpreadFits
     }
 
     /// <summary>Пашня (3.5): места под клин, когда в таблицах есть farm_plots, — они заменяют строку клеток; иначе клетки пашни.</summary>
@@ -163,12 +163,16 @@ public static class Honesty
                 if (d2 > r2) continue;
                 bool tree = map.TreeLayer[i] != 0;
                 if (tree && d2 <= clear2) t.Clearing++;
-                if (!reach[i]) continue;
+                if (!reach[i])
+                {
+                    if (map.ItemLayer[i] == (byte)Item.StoneDeposit && Beside(map, reach, i)) t.ClayStone++; // скалу бьют с соседней клетки
+                    continue;
+                }
                 if (tree) t.Trees++;
                 if (map.LandLayer[i] == (byte)Land.Arable && map.Fertility[i] >= goodSoil) t.Farm++;
                 switch ((Item)map.ItemLayer[i])
                 {
-                    case Item.Clay or Item.StoneDeposit: t.ClayStone++; break;
+                    case Item.Clay: t.ClayStone++; break;
                     case Item.Berries or Item.Mushrooms: t.Forage++; break;
                     case Item.BeeTree when tree: t.Bees++; break;
                 }
@@ -176,7 +180,18 @@ public static class Honesty
         return t;
     }
 
-    /// <summary>Достижимая суша: заливка от середины старта по проходимым клеткам, 4 соседа.</summary>
+    /// <summary>Хоть одна из четырёх соседних клеток достижима: оттуда камнетёс бьёт скалу (решение геймдизайнера 02.12).</summary>
+    static bool Beside(MapData map, bool[] reach, int i)
+    {
+        for (int k = 0; k < 4; k++)
+        {
+            int j = Grid.Side(map.Size, i, k);
+            if (j >= 0 && reach[j]) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Достижимая суша: заливка от середины старта по проходимым клеткам (<see cref="MapData.WalkableAt"/>: скала закрыта), 4 соседа.</summary>
     internal static bool[] Reach(MapData map)
     {
         int n = map.Size;
@@ -192,7 +207,7 @@ public static class Honesty
             for (int k = 0; k < 4; k++)
             {
                 int j = Grid.Side(n, i, k);
-                if (j < 0 || reach[j] || map.LandLayer[j] is (byte)Land.Water or (byte)Land.Bog) continue;
+                if (j < 0 || reach[j] || !map.WalkableAt(j)) continue;
                 reach[j] = true;
                 queue[tail++] = j;
             }

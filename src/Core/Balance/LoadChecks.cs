@@ -137,16 +137,22 @@ internal static class LoadChecks
     /// </summary>
     public static void Construction(BalanceData data, List<LoadError> errors)
     {
+        Metres(data, data.Buildings.Construction, "buildings.json", "buildings.construction.", errors);
+        if (data.Map.Trees is { } trees) Metres(data, trees, "map.json", "map.trees.", errors);
+    }
+
+    /// <summary>Поля раздела в метрах (пометка [Whole(100)]): от нуля и меньше стороны самой малой карты.</summary>
+    static void Metres(BalanceData data, object section, string file, string prefix, List<LoadError> errors)
+    {
         var size = data.Map.Size;
         Fx? side = size.Small.V is { } cells && size.CellM.V is { } cell ? cells * cell : null;
-        foreach (var (name, value, whole) in Fields(data.Buildings.Construction))
+        foreach (var (name, value, whole) in Fields(section))
         {
             if (whole is not { Scale: 100 } || value is not P { V: { } v }) continue;
-            string at = "buildings.construction." + name;
             if (v.Raw < 0)
-                errors.Add(new("buildings.json", at, null, $"{v} м — меньше нуля: метры закладки (14.5, 14.9) — от нуля"));
+                errors.Add(new(file, prefix + name, null, $"{v} м — меньше нуля: метры у построек (14.5, 14.9) — от нуля"));
             else if (side is { } s && v >= s)
-                errors.Add(new("buildings.json", at, null, $"{v} м — не меньше стороны самой малой карты, {s} м: с таким числом закладка не встанет нигде"));
+                errors.Add(new(file, prefix + name, null, $"{v} м — не меньше стороны самой малой карты, {s} м: с таким числом закладка не встанет нигде"));
         }
     }
 

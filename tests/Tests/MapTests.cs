@@ -12,7 +12,7 @@ public static class MapTests
 {
     public static BalanceData Data { get; } = BalanceLoader.LoadDir(Repo.Balance).Data!;
     public const string North = "north";
-    /// <summary>Площадка старта: амбар 3×2 и две избы 2×2 (заявка к генератору, 29.11).</summary>
+    /// <summary>Площадка старта: амбар 3×4 и две избы 2×2 (заявка к генератору, 29.11; амбар 3×4 — с 02.12).</summary>
     const int Pad = 5;
 
     public static int[] Sizes(BalanceData b) =>
@@ -69,7 +69,9 @@ public static class MapTests
         // тестах). Таблицы карты и края — замороженные копии 30.11 (Fixtures/reference-*.json): числа геймдизайнера эталон
         // не роняют, его роняет только код генератора. Эталон меняется только намеренно — правкой генератора, с записью
         // в журнал баланса: что поменялось и на скольких картах. Сменён 30.11: холм отошёл от воды на 5 клеток и берег без
-        // обрывов (суша у воды не выше 1,3 м) — разошлись все 1200 карт (зёрна 1–400 × 64/96/128).
+        // обрывов (суша у воды не выше 1,3 м) — разошлись все 1200 карт (зёрна 1–400 × 64/96/128). Сменён 02.12: скала для
+        // ломки во всю клетку — закрыта для заливки честности, под деревом её нет, лес для дичи на неё не растёт (решение
+        // геймдизайнера 02.12) — разошлись 1130 из 1200, все честны с первой попытки.
         var r = BalanceLoader.Load(n => n is "map" or "regions"
             ? File.ReadAllText(Path.Combine(Repo.Root, "tests", "Tests", "Fixtures", $"reference-{n}.json"))
             : Repo.ReadBalance(n));
@@ -78,9 +80,9 @@ public static class MapTests
         Assert.True(b.Map.Honest.BuildCells is null && b.Map.Honest.FarmPlots is null, "в таблицах эталона необязательных полей нет");
         (int Size, ulong Seed, string Hash)[] reference =
         [
-            (64, 1, "5632A037CA20E044"), (64, 2, "230314BBC6460A30"),
-            (96, 1, "5B3495FA6BE4E8BF"), (96, 2, "C045881E66A01890"),
-            (128, 1, "C444CA3F83543DE1"), (128, 2, "2DBB530F4D52DFA7"),
+            (64, 1, "424DCC4257649583"), (64, 2, "3BB361A49159F5F9"),
+            (96, 1, "14215F2E5A22538B"), (96, 2, "A74D46AC24EF7E21"),
+            (128, 1, "75CA20FFEF3BC9C1"), (128, 2, "DBC63ACCC742B72D"),
         ];
         var wrong = new List<string>();
         foreach (var (size, seed, hash) in reference)
@@ -89,6 +91,27 @@ public static class MapTests
             if (got != hash) wrong.Add($"карта {size}, зерно {seed}: эталон {hash}, вышло {got}");
         }
         Assert.True(wrong.Count == 0, "карты разошлись с эталоном: " + string.Join("; ", wrong));
+    }
+
+    [Probe("карта: скала без дерева")]
+    [Test("3.3")]
+    public static void No_rock_shares_a_cell_with_a_tree()
+    {
+        // скала для ломки — во всю клетку (решение геймдизайнера 02.12): дерева в её клетке нет ни после раскладки, ни после
+        // починки. До 02.12 камень на склоне холма ложился и под дерево (около 7 клеток на карту 64), а лес для дичи рос на скалы
+        int rocks = 0;
+        foreach (int size in Sizes(Data))
+            for (ulong seed = 1; seed <= 40; seed++)
+            {
+                var m = Make(seed, size);
+                for (int i = 0; i < m.Cells; i++)
+                {
+                    if (m.ItemLayer[i] != (byte)Item.StoneDeposit) continue;
+                    rocks++;
+                    Assert.True(m.TreeLayer[i] == 0, $"карта {size}, зерно {seed}: скала и дерево в клетке ({i % size}, {i / size})");
+                }
+            }
+        Assert.True(rocks > 1000, $"скал на картах {rocks} — проверять было что");
     }
 
     [Test("3.4")]

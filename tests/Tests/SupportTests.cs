@@ -49,16 +49,15 @@ public static class SupportTests
     [Test("14.9")]
     public static void Slope_counts_the_cell_under_the_edge()
     {
-        // изба (2700–3300, 2700–3300) — клетки 9–10 по пяти точкам; клетка (8, 9) — только под краем стены в 2690…2700? нет:
-        // сдвиг на 50 см западнее — стена в 2650, клетка 8 под краем. Опустим её на 1,5 м — перепад по опоре больше slope_max
+        // перепад — по кольцу: клетки, чьи середины ближе клетки (3 м по осям, включительно) к стенам (14.9; земля окна под
+        // стенами — между их высотами). Столбец 8 (середины в x = 2550) опущен: изба со стеной в 2650 — под краем, в 2850 —
+        // ровно в 3 м от середин, ещё в кольце; в 2860 — уже нет
         var m = TestWorld.Map();
-        for (int y = 8; y <= 11; y++) m.Height[m.Index(8, y)] = (short)(100 - 150);
-        var low = Fresh(m).Submit("build house 2950 3000");
-        Assert.Equal("slope", low.Code, "клетка под краем стены на 1,5 м ниже: " + low.Text);
-        for (int y = 8; y <= 11; y++) m.Height[m.Index(8, y)] = (short)(100 - 100);
+        for (int y = 7; y <= 12; y++) m.Height[m.Index(8, y)] = (short)(100 - 150);
+        foreach (var (cx, code) in new[] { (2950, "slope"), (3150, "slope"), (3160, "ok") })
+            Assert.Equal(code, Fresh(m).Submit($"build house {cx} 3000").Code, $"столбец 8 на 1,5 м ниже, западная стена в {cx - 300}");
+        for (int y = 7; y <= 12; y++) m.Height[m.Index(8, y)] = (short)(100 - 100);
         Assert.Equal("ok", Fresh(m).Submit("build house 2950 3000").Code, "на 1 м ниже — ровно slope_max: можно");
-        for (int y = 8; y <= 11; y++) m.Height[m.Index(8, y)] = (short)(100 - 150);
-        Assert.Equal("ok", Fresh(m).Submit("build house 3000 3000").Code, "стена по границе клетки 8 — её не касается");
     }
 
     [Probe("закладка: опора")]
@@ -106,7 +105,7 @@ public static class SupportTests
             c["gap"] = new JsonObject { ["name"] = "прежний зазор", ["v"] = 3, ["unit"] = "м", ["st"] = "прикидка" };
             c["slope_max"]!["v"] = 2;
             c["level_max"] = new JsonObject { ["name"] = "срезать и подсыпать под контуром не больше", ["v"] = 0.5, ["unit"] = "м", ["st"] = "прикидка" };
-            foreach (var b in r["buildings"]!.AsArray()) b!.AsObject().Remove("door_offset");
+            TestWorld.Plain(r);
         });
         foreach (var (drop, code) in new[] { (99, "ok"), (100, "ok"), (101, "level"), (140, "level") })
         {

@@ -56,7 +56,8 @@ internal sealed partial class MapBuilder
         {
             if (Dist2Start(i) <= pad2) continue;
             int roll = Roll(i, SaltItem, 10_000);
-            var item = OnHillSlope(i) && roll < HillStoneOdds ? Item.StoneDeposit : (Land)Map.LandLayer[i] switch
+            // скала — во всю клетку: на клетку с деревом её не кладём (физика: ничто не проходит сквозь другое; решение 02.12)
+            var item = OnHillSlope(i) && roll < HillStoneOdds && Map.TreeLayer[i] == 0 ? Item.StoneDeposit : (Land)Map.LandLayer[i] switch
             {
                 Land.Forest => WoodItem(i, roll, clump[i], inWood[i]),
                 Land.Meadow or Land.Sand => OpenItem(i, roll, clump[i], toWood[i]),

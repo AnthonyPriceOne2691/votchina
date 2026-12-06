@@ -256,8 +256,11 @@ public static class MapHonestyTests
     [Test("3.5")]
     public static void Each_line_passes_at_the_norm_and_misses_one_below()
     {
-        // строка «место под город» — с нормой из map.json, а нет там поля — с порогом геймдизайнера (MapTownTests.WithTown)
-        var b = MapTownTests.WithTown;
+        // строка «место под город» — с нормой из map.json; нет там поля — с нормой, равной месту на этой карте: заглушку
+        // порога (MapTownTests.DesignerNorm, до слова геймдизайнера о кольце) камнями в круге не достать — кольцо 30.11
+        var b = Data.Map.Honest.BuildCells is null
+            ? Norms(("build_cells", (int)TownHave(AtNorm().Map, MapTownTests.WithTown)))
+            : MapTownTests.WithTown;
         var stones = TownStones(b);
         int r = Data.Map.Honest.Radius.Value.Whole32;
         Plot Fresh()
@@ -369,6 +372,38 @@ public static class MapHonestyTests
         var line = Line(m, Honesty.Fish);
         Assert.Equal(0L, line.Have, "рыба за болотом не в счёт");
         Assert.False(line.Ok, "вода с рыбой за болотом — «мимо»");
+    }
+
+    [Probe("карта: честность")]
+    [Test("3.5")]
+    public static void Rock_counts_from_a_reachable_neighbour_and_walls_off_what_lies_behind()
+    {
+        // скала для ломки — во всю клетку, клетка закрыта (решение геймдизайнера 02.12): камнетёс бьёт её с соседней клетки —
+        // место камня в счёт, если до соседней дойти; а сама скала — препятствие, как болото у рыбы
+        var p = AtNorm();
+        p.Map.ItemLayer[p.Clay[^1]] = 0; // место глины — скалой в стороне от остальных мест
+        int spot = p.Map.Index(S + 12, S + 12);
+        Assert.True(p.Map.LandLayer[spot] == (byte)Land.Meadow && p.Map.ItemLayer[spot] == 0 && Line(p.Map, Honesty.ClayStone).Have == Line(p.Map, Honesty.ClayStone).Need - 1,
+            "клетка (S + 12, S + 12) — свободный луг, мест глины на одно меньше нормы");
+        p.Map.ItemLayer[spot] = (byte)Item.StoneDeposit;
+        var line = Line(p.Map, Honesty.ClayStone);
+        Assert.Equal(line.Need, line.Have, "скала — в счёт: до соседних клеток дойти можно");
+        foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+            p.Map.LandLayer[p.Map.Index(spot % Size + dx, spot / Size + dy)] = (byte)Land.Bog;
+        line = Line(p.Map, Honesty.ClayStone);
+        Assert.Equal(line.Need - 1, line.Have, "скала среди болота — не в счёт: встать рядом негде");
+        // берег озера — скалы: до воды не дойти, рыба не в счёт
+        var q = AtNorm();
+        var m = q.Map;
+        foreach (int i in q.Lake)
+            foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+            {
+                int j = m.Index(i % Size + dx, i / Size + dy);
+                if (m.LandLayer[j] != (byte)Land.Water) m.ItemLayer[j] = (byte)Item.StoneDeposit;
+            }
+        var fish = Line(m, Honesty.Fish);
+        Assert.Equal(0L, fish.Have, "рыба за стеной скал не в счёт");
+        Assert.False(fish.Ok, "вода с рыбой за скалами — «мимо»");
     }
 
     [Probe("карта: честность")]

@@ -33,7 +33,7 @@ public static class TracksTests
             if (n == "buildings")
             {
                 var bs = JsonNode.Parse(text)!;
-                foreach (var b in bs["buildings"]!.AsArray()) b!.AsObject().Remove("door_offset");
+                TestWorld.Plain(bs); // двери посередине, обводов нет — тесты держат тропы и встречи, а не числа физики
                 return bs.ToJsonString();
             }
             if (n == "start" && houses > 0)
