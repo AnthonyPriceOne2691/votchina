@@ -172,6 +172,14 @@ public static class ThresholdTests
         Assert.True(Get(Run(new() { ["questions"] = Question, ["checks"] = root => Current(root, "0а") }), "К2:due:q-probe") is null, "на этапе 0а вопрос «до 0б» ещё не срочный");
         Assert.Equal(Verdict.Miss, Get(Run(new() { ["questions"] = Question, ["checks"] = root => Current(root, "0б") }), "К2:due:q-probe")?.Verdict,
             "проект перешёл на 0б — вопрос «до 0б» держит этап");
+        // сводка К2 — целиком, со сверкой сроков и без неё (досмотр forgiven 06.12: формулировку не держал ни один тест)
+        var registry = JsonNode.Parse(Stand("questions"))!["questions"]!.AsArray();
+        int all = registry.Count + 1, open = registry.Count(x => (string?)x!["status"] != "решён") + 1;
+        Assert.Equal($"вопросов {all}, открыто {open}, сроки сверены с этапом 0б",
+            Get(Run(new() { ["questions"] = Question, ["checks"] = root => Current(root, "0б") }), "К2")?.Text, "сводка К2: сроки сверены с этапом проекта");
+        Assert.Equal($"вопросов {all}, открыто {open}, сроки не сверены — этап проекта не прочитан (stand/checks.json)",
+            Get(Run(new() { ["questions"] = Question, ["checks"] = root => { root["stage_gate"]!.AsObject().Remove("current"); return root; } }), "К2")?.Text,
+            "сводка К2: этапа проекта нет — сроки не сверены, и сказано почему");
     }
 
     [Test("решение судьи 29.11: носильщики при занятости 50–80 %, а не 100 %")]
