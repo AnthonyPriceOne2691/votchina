@@ -274,81 +274,193 @@ SOLE = {
     "sapog": (0.255, 0.094, 0.30, 0.16, 0.29, 0.29, 2.4),    # мягкий сапог: чуть уже, носок мягкий
 }
 SOLE_EVEN = 0.03    # пятка и носок одной глубины: пики вмятины расходятся не больше чем на 3 %
-SOLE_FLAT = 0.01    # дно без рисунка: поперёк стопы ровно до 1 % глубины, вдоль — только пятка, свод и носок
-SOLE_REPORT = {}    # итог sole_guard: проверка идёт один раз, при первой карте следов
+SOLE_FLAT = 0.01    # дно без рисунка: по всей подошве, у края тоже, след отходит от ровного не больше 1 % глубины
+SOLE_BENDS = 3      # вдоль стопы только пятка, свод и носок: три перегиба глубины
+SOLE_STEP = 0.002   # м: сетка замера свежего следа
+SOLE_REPORT = {}    # итог sole_guard: проверка идёт один раз, при первой карте следов (Trails.__init__)
+_SOLE_BUSY = []     # идёт замер: карта следов самого замера проверку не зовёт
+
+
+def sole_halfwidth(sole, t):
+    """Полуширина подошвы в точке t (−1 пятка … +1 носок), м."""
+    L, W, tp, wa = sole[:4]
+    tt = np.clip((t + 1) / 2, 0, 1)
+    hw = (W / 2) * (0.80 + 0.20 * tt) * (1 - wa * np.exp(-((t + 0.1) / 0.28) ** 2))
+    return np.maximum(hw * (1 - tp * np.clip((t - 0.35) / 0.65, 0, 1) ** 1.5), 0.004)
 
 
 def sole_frame(sole, u, v):
     """Координаты подошвы: t — вдоль стопы (−1 пятка … +1 носок), d — доля пути от середины к краю (1 — край)."""
-    L, W, tp, wa, _, _, pw = sole
-    t = u / (L / 2)
-    tt = np.clip((t + 1) / 2, 0, 1)
-    hw = (W / 2) * (0.80 + 0.20 * tt) * (1 - wa * np.exp(-((t + 0.1) / 0.28) ** 2))
-    hw = np.maximum(hw * (1 - tp * np.clip((t - 0.35) / 0.65, 0, 1) ** 1.5), 0.004)
+    t = u / (sole[0] / 2)
+    hw = sole_halfwidth(sole, t)
+    pw = sole[6]
     return t, (np.abs(t) ** pw + np.abs(v / hw) ** pw) ** (1.0 / pw)
 
 
-def shape_sole(kind, u, v, soften=0.0, sole=None):
-    """soften 0..1 — насколько след затянулся: край шире и мягче. sole — свои числа вместо SOLE[kind] (подсадки)."""
-    sole = sole or SOLE[kind]
+def sole_edge(d, soften=0.0):
+    """Край подошвы: 1 на дне (d ≤ 0,8), плавно к 0 у края (d = 1); затянутый след — шире и мягче."""
+    return sstep(1.0 + 0.30 * soften, 0.8 - 0.45 * soften, d)
+
+
+def sole_pads(sole, t):
+    """Глубина вдоль стопы: пятка, свод, носок (sole[4], sole[5] — пятка и носок)."""
     hp, bp = sole[4], sole[5]
+    return np.minimum(0.62 + hp * np.exp(-((t + 0.62) / 0.28) ** 2) + bp * np.exp(-((t - 0.42) / 0.32) ** 2), 1.0)
+
+
+def shape_sole(kind, u, v, soften=0.0, sole=None):
+    """soften 0..1 — насколько след затянулся: край шире и мягче. sole — свои числа вместо SOLE[kind].
+    Ровная подошва — край × глубина вдоль стопы: sole_check мерит напечатанный след против этого произведения."""
+    sole = sole or SOLE[kind]
     t, d = sole_frame(sole, u, v)
-    pads = np.minimum(0.62 + hp * np.exp(-((t + 0.62) / 0.28) ** 2) + bp * np.exp(-((t - 0.42) / 0.32) ** 2), 1.0)
-    prof = sstep(1.0 + 0.30 * soften, 0.8 - 0.45 * soften, d) * pads
+    prof = sole_edge(d, soften) * sole_pads(sole, t)
     ring = np.exp(-((d - 1.12 - 0.10 * soften) / (0.13 + 0.15 * soften)) ** 2) * (d > 0.92)
     return prof, ring
 
 
 def weave(u, v, wv=0.3):
-    """Плетёнка лаптя — только для подсадки sole_check: в игре лаптей нет."""
+    """Плетёнка лаптя — только для подсадок sole_guard: в игре лаптей нет."""
     k = TAU / 0.036
     return 1 - wv * (0.5 + 0.5 * np.sin((u + v) * k)) * (0.5 + 0.5 * np.sin((u - v) * k))
 
 
-def sole_check(kind, sole=None, pattern=None, step=0.002):
-    """Ровная мягкая подошва (справка, «Обувь») по свежему следу на сетке 2 мм:
-    even — пятка против носка: пик вмятины в задней трети стопы против пика в передней, доля от большего;
-    across — рябь поперёк стопы, где край не влияет (d < 0,75): у ровной подошвы дно зависит только от t;
-    bends — перегибы дна вдоль середины стопы: пятка, свод, носок — три, рисунок даёт больше.
-    sole — свои числа (подсадка «каблук»), pattern(u, v) — множитель рисунка (подсадка «плетёнка»)."""
-    sole = sole or SOLE[kind]
-    L, W = sole[0], sole[1]
-    u = np.arange(-L / 2, L / 2 + step / 2, step)[:, None]
-    v = np.arange(-W / 2, W / 2 + step / 2, step)[None, :]
-    prof, _ = shape_sole(kind, u, v, 0.0, sole)
+def sole_print(kind, pattern=None, depth=0.02, step=SOLE_STEP):
+    """Свежий след одного шага, напечатанный Trails.stamp на малой сетке (2 мм): вмятина P[вдоль, поперёк] и рамка
+    подошвы t, d тех же точек. pattern(u, v, t, d) — множитель напечатанного следа (подсадки)."""
+    sole = SOLE[kind]
+    n = int(round((sole[0] + 0.5) / step))           # окно штампа — 0,2 м вокруг точки
+    G = Grid(n * step, n)
+    _SOLE_BUSY.append(kind)
+    try:
+        tr = Trails(G)
+    finally:
+        _SOLE_BUSY.pop()
+    x = y = float(G.c[n // 2])                        # середина пикселя: замер поперёк симметричен
+    tr.stamp(kind, x, y, 0.0, depth)                  # курс 0: вдоль стопы — x, поперёк — y
+    u32, v32 = G.c - np.float32(x), G.c - np.float32(y)
+    t, d = sole_frame(sole, u32[:, None], v32[None, :])   # те же числа, что у штампа
+    P = tr.dent.T.astype(np.float64)
+    t = np.broadcast_to(t, P.shape).astype(np.float64)
+    d = d.astype(np.float64)
     if pattern is not None:
-        prof = prof * pattern(u, v)
-    t, d = sole_frame(sole, u, v)
-    t = t[:, 0]
-    top = float(prof.max())
-    heel, toe = float(prof[t < -1 / 3].max()), float(prof[t > 1 / 3].max())
-    inner = d < 0.75
-    across = max(float(r[m].max() - r[m].min()) for r, m in zip(prof, inner) if m.sum() >= 3) / top
-    mid = prof[np.abs(t) < 0.75, int(np.argmin(np.abs(v[0])))]
-    dm = np.diff(mid)
-    s = np.sign(dm[np.abs(dm) > 1e-6 * top])
-    bends = int((s[1:] != s[:-1]).sum())
+        P = P * pattern(u32.astype(np.float64)[:, None], v32.astype(np.float64)[None, :], t, d)
+    return P, t, d
+
+
+def sole_measure(P, t, d):
+    """Замер напечатанного следа (см. sole_check): пятка, носок, even, flat, bends."""
+    E = np.broadcast_to(sole_edge(d), P.shape)
+    top = float(P.max())
+    heel, toe = float(P[t < -1 / 3].max()), float(P[t > 1 / 3].max())
     even = abs(heel - toe) / max(heel, toe)
-    ok = even <= SOLE_EVEN and across <= SOLE_FLAT and bends <= 3
-    return dict(heel=round(heel, 4), toe=round(toe, 4), even=round(even, 4), across=round(across, 4),
-                bends=bends, verdict="ok" if ok else "мимо")
+    w = (E * E).sum(1)
+    rows = w > 1e-9 * w.max()                         # ряды поперёк стопы, где есть дно
+    A = (P[rows] * E[rows]).sum(1) / w[rows]          # глубина ряда: лучшая A · край
+    R = P[rows] - A[:, None] * E[rows]                # чего ровная подошва не объясняет: рисунок, перекос, гвозди
+    flat = float((R.max(1) - R.min(1)).max()) / top
+    dA = np.diff(A)
+    s = np.sign(dA[np.abs(dA) > 1e-6 * top])
+    bends = int((s[1:] != s[:-1]).sum())
+    return heel, toe, even, flat, bends
+
+
+def sole_check(kind, pattern=None):
+    """Ровная мягкая подошва (справка, «Обувь») по свежему следу, напечатанному Trails.stamp на сетке 2 мм:
+    even — пятка против носка: пик вмятины в задней трети стопы против пика в передней, доля от большего;
+    flat — по всей подошве, край тоже: след за вычетом ровной подошвы (в каждом ряду поперёк стопы — лучшая
+    глубина × край sole_edge), размах остатка в ряду — доля глубины: ловит рисунок, гвозди, рубчики, перекос;
+    bends — перегибы глубины рядов вдоль всей стопы: пятка, свод, носок — три, рябь и рубчики дают больше.
+    pattern(u, v, t, d) — множитель напечатанного следа (подсадки)."""
+    P, t, d = sole_print(kind, pattern)
+    heel, toe, even, flat, bends = sole_measure(P, t, d)
+    bad = [k for k, b in (("even", even > SOLE_EVEN), ("flat", flat > SOLE_FLAT), ("bends", bends > SOLE_BENDS)) if b]
+    return dict(heel_mm=round(heel * 1000, 3), toe_mm=round(toe * 1000, 3), even=round(even, 4), flat=round(flat, 4),
+                bends=bends, bad=bad, verdict="ok" if not bad else "мимо")
+
+
+def edge_check(edge=None):
+    """Край без рисунка: дно ровное (1 до d = 0,75), к краю только вниз, за краем 0. Замер берёт край за образец
+    ровной подошвы, поэтому чашу или рубец в самом крае он бы не увидел — их ловит эта проверка. Скат края
+    (d 0,75–1) — форма края: любой, лишь бы вниз без бугров."""
+    dd = np.linspace(0.0, 1.3, 1301)
+    e = np.asarray((edge or sole_edge)(dd), np.float64)
+    return bool(np.abs(e[dd <= 0.75] - 1.0).max() < 1e-9 and abs(e[-1]) < 1e-9 and (np.diff(e) <= 1e-12).all())
+
+
+def sole_plants(sole):
+    """Подсадки числами решения (справка, «Обувь»; 06.12), записанными прямо, а не от порогов: у каждого порога
+    пара — чуть внутри «в порядке», чуть снаружи «мимо»; и порча рисунком. (имя, что обязано поймать, множитель);
+    None — след обязан пройти чисто."""
+    def heel(a):                                      # пятка глубже на долю a, носок как был
+        return lambda u, v, t, d: 1.0 + a * sstep(1 / 3, -1 / 3, t)
+
+    def tilt(a):                                      # перекос поперёк: от края до края на долю a
+        return lambda u, v, t, d: 1.0 + 0.5 * a * v / sole_halfwidth(sole, t)
+
+    return (
+        ("пятка глубже носка на 2,5 % — в порядке", None, heel(0.025)),
+        ("пятка глубже носка на 3,2 % — мимо", "even", heel(0.032)),
+        ("перекос поперёк 1 % от края до края — в порядке", None, tilt(0.01)),
+        ("перекос поперёк 1,5 % от края до края — мимо", "flat", tilt(0.015)),
+        ("рябь только вдоль: 1 см, 0,5 % — мимо", "bends",
+         lambda u, v, t, d: 1.0 + 0.005 * np.sin(TAU * u / 0.01)),
+        ("бугорок в своде 1 % — мимо", "bends",
+         lambda u, v, t, d: 1.0 + 0.01 * np.exp(-((t + 0.12) / 0.04) ** 2)),
+        ("задник пятки вдавлен: четвёртый перегиб — мимо", "bends",
+         lambda u, v, t, d: 1.0 + 2.0 * sstep(-0.85, -1.0, t)),
+        ("плетёнка 2 % — мимо", "flat", lambda u, v, t, d: weave(u, v, 0.02)),
+        ("гвозди по краю 3 % — мимо", "flat",
+         lambda u, v, t, d: 1.0 + 0.03 * np.exp(-((d - 0.9) / 0.03) ** 2) * np.maximum(np.cos(TAU * u / 0.025), 0) ** 16),
+        ("рубчики по краю: шаг 3,6 см, 4 % — мимо", "flat",
+         lambda u, v, t, d: 1.0 + 0.04 * sstep(0.7, 0.8, d) * np.sin(TAU * u / 0.036)),
+    )
+
+
+def _stamp_weave_check(kind):
+    """Подсадка в сам штамп: Trails.stamp дописывает плетёнку 2 % — замер обязан её увидеть (он мерит след штампа)."""
+    orig = Trails.stamp
+
+    def stamp(self, kind_, x, y, hd, depth, *a, **kw):
+        orig(self, kind_, x, y, hd, depth, *a, **kw)
+        self.dent *= weave(self.G.X - np.float32(x), self.G.Y - np.float32(y), 0.02).astype(np.float32)
+
+    Trails.stamp = stamp
+    try:
+        return sole_check(kind)
+    finally:
+        Trails.stamp = orig
 
 
 def sole_guard():
-    """Ровная подошва у каждого штампа обуви — до первого следа; подсадки «каблук» (пятка на 0,1 глубже) и
-    «плетёнка» обязаны дать «мимо». Не так — выход с «мимо» (пробы зовут Blender с --python-exit-code 1)."""
-    if SOLE_REPORT:
+    """Ровная подошва у каждого штампа обуви — до первого шага (зовёт Trails.__init__; ground_probe пришпиливает
+    это пустым SOLE_REPORT после первой карты следов). Замер — по следу Trails.stamp; подсадки — sole_plants у
+    каждого вида, плетёнка в самом штампе и рубец в крае. Не так — выход с «мимо» (пробы зовут Blender
+    с --python-exit-code 1)."""
+    if SOLE_REPORT or _SOLE_BUSY:
         return SOLE_REPORT
-    kinds = {k: sole_check(k) for k in SOLE}
-    plants = {}
-    for k, s in SOLE.items():
-        plants[k + ": каблук"] = sole_check(k, sole=s[:4] + (s[4] + 0.1,) + s[5:])["verdict"] == "мимо"
-        plants[k + ": плетёнка"] = sole_check(k, pattern=weave)["verdict"] == "мимо"
-    bad = ["%s %s" % (k, r) for k, r in kinds.items() if r["verdict"] != "ok"]
-    bad += ["подсадка «%s» не поймана" % k for k, caught in plants.items() if not caught]
+    _SOLE_BUSY.append("guard")
+    try:
+        kinds = {k: sole_check(k) for k in SOLE}
+        plants = {}
+        for k, sole in SOLE.items():
+            for name, key, pat in sole_plants(sole):
+                r = sole_check(k, pat)
+                plants[k + ": " + name] = (not r["bad"]) if key is None else (key in r["bad"])
+            plants[k + ": плетёнка 2 % в самом штампе — мимо"] = "flat" in _stamp_weave_check(k)["bad"]
+        edge_ok = edge_check()
+        plants["край: рубец 3 % на дне у ската (d = 0,7) — мимо"] = not edge_check(
+            lambda d: sole_edge(d) * (1 + 0.03 * np.exp(-((d - 0.7) / 0.02) ** 2)))
+        plants["край: чаша — середина глубже на 1 % — мимо"] = not edge_check(
+            lambda d: sole_edge(d) * (1 - 0.01 * d * d))
+    finally:
+        _SOLE_BUSY.pop()
+    bad = ["%s: %s" % (k, ", ".join(r["bad"])) for k, r in kinds.items() if r["bad"]]
+    bad += [] if edge_ok else ["край подошвы: дно не ровное или скат с буграми"]
+    bad += ["подсадка «%s» повела себя не так" % k for k, ok in plants.items() if not ok]
     if bad:
         raise SystemExit("мимо: подошва — " + "; ".join(bad))
-    SOLE_REPORT.update(kinds=kinds, plants=plants, even_max=SOLE_EVEN, flat_max=SOLE_FLAT)
+    SOLE_REPORT.update(kinds=kinds, plants=plants, edge="ok", even_max=SOLE_EVEN, flat_max=SOLE_FLAT,
+                       bends_max=SOLE_BENDS, step_m=SOLE_STEP)
     return SOLE_REPORT
 
 

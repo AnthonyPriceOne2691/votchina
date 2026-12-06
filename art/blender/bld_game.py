@@ -70,7 +70,11 @@ FOOT_KIND = dict(porch="крыльцо", floor="вымостка", vymostka="в�
                  frames="рамы для шкур", poles="жерди", kozly="козлы", yama="яма", beds="грядка")
 WHAT = {"log": "бревно", "board": "доска", "stake": "колышек", "stone": "камень", "hole": "окошко"}
 MATERIAL = ("log", "board")
-GAP_SIDE, GAP_FRONT = 1.5, 3.0      # полоса зазора у края участка (механика 14.9): с боков и сзади, перед дверью
+GAP_SIDE, GAP_FRONT = vpiles.STRIP["-x"], vpiles.STRIP["+z"]   # полоса зазора у края участка (механика 14.9)
+ROOF_GAP = 0.05                     # м: кровли срубов врозь (своё)
+FENCE_GAP = 0.05                    # м: изгородь не ближе к брёвнам срубов и кладям (своё)
+FLAIL_PIN = (2.12, 2.08)            # м: цепы друг от друга — 2,1 (механика §12, гумно: размах 1,05): в порядке, мимо
+STAGE_PIN = (0.025, 0.035)          # м: кусок над землёй на стадии — опора до 3 см: в порядке, мимо
 
 GROUND_NAME = dict(stones="камень", wall="нижний венец", post="столб", stulya="стул", mark="колышек разметки")
 WALK_KEYS = ("porch", "floor", "vymostka")    # ходовые части контура (walk): крыльцо со ступенями, вымостка, пол сеней
@@ -529,13 +533,6 @@ def stage_support(seq, by, bvh, face_piece, tol=0.03):
     return bad
 
 
-def floating(points, bvh, n, face_piece, tol=0.03):
-    """Подсадка опоры: точки куска с номером n (выше всех) — висят ли они (нет ни земли, ни кусков рядом)."""
-    if min(p[2] for p in points) <= tol:
-        return False
-    return not any(face_piece[h[2]] < n for p in points for h in bvh.find_nearest_range(Vector(tuple(p)), tol))
-
-
 def plan_gap(A, B):
     """Зазор в плане между выпуклыми многоугольниками [(x, y)] (меньше 0 — входят друг в друга)."""
     best = -1e9
@@ -597,11 +594,12 @@ def passage(rect, along, pts, lot):
     return round(float(a), 3), round(float(b), 3)
 
 
-def straight_entry(rect, along, pts, lot, ab, w=0.8):
+def straight_entry(rect, along, pts, lot, ab, w=None):
     """Заход гуськом (решение геймдизайнера 30.11 по плотникам: «пара заходит с бревном вдоль»): вдоль длинной стороны
     штабеля или козел, где проход не уже w, полоса шириной w тянется от их торца до края участка и в полосу зазора без
     препятствий ниже 1,8 м — пара с бревном 6 м входит прямо, не поворачивая его. Возвращает открытые ходы
     («сторона прохода + конец»); пусто — хода нет."""
+    w = vpiles.PASS_MIN if w is None else w
     x0, x1, y0, y1 = rect
     W, D = lot
     P = pts[pts[:, 2] < 1.8] if len(pts) else np.zeros((0, 3))
@@ -979,8 +977,17 @@ def make_one(bid, seed, out, ao_samples):
     log_fake = [(C1[0] + t, C1[1] + 0.12 * math.cos(u), 0.32 + 0.12 * math.sin(u)) for t in (-0.5, 0.0, 0.5)
                 for u in np.linspace(0, 2 * math.pi, 12, endpoint=False)]
     pole_fake = [(C1[0] + t, C1[1] + 0.3, 1.45) for t in np.linspace(-1.0, 1.0, 21)]
-    if not floating(log_fake, wood_bvh, len(seq), face_piece) or not floating(pole_fake, wood_bvh, len(seq), face_piece):
+    # подсадки идут через саму stage_support (досмотр ведущего 06.12: раньше их судила floating): кусок-подсадка с
+    # номером больше всех — на опоре может лежать на любом
+    nf = len(seq) + 10
+    fakes = {nf: [Vector(p) for p in log_fake], nf + 1: [Vector(p) for p in pole_fake]}
+    if len(stage_support([dict(n=nf, kind="log"), dict(n=nf + 1, kind="log")], fakes, wood_bvh, face_piece)) != 2:
         bad.append("подсадка «бревно на 0,2 м выше опоры» или «висящая жердь» не поймана")
+    fx_ = mod.LOT[0] / 2 + 1.0                       # пара у допуска опоры: камень за участком, над землёй
+    for hz_, caught in zip(STAGE_PIN, (False, True)):
+        cube = [Vector((fx_ + dx, dy, hz_ + dz)) for dx in (-0.1, 0.1) for dy in (-0.1, 0.1) for dz in (0.0, 0.2)]
+        if bool(stage_support([dict(n=nf + 2, kind="stone")], {nf + 2: cube}, wood_bvh, face_piece)) != caught:
+            bad.append("подсадка «камень на %s см над землёй» повела себя не так" % vpiles._num(round(hz_ * 100, 3)))
     cover = [it for it in items if it["hi"][2] - it["lo"][2] < 0.05 and it["hi"][2] < 0.07]   # пятна на земле
     solid = [it for it in items if not any(it is c_ for c_ in cover)]
     thr = [(items.index(solid[k]), n_, dv) for k, n_, dv in through_items(solid, logs)]
@@ -1059,11 +1066,10 @@ def make_one(bid, seed, out, ao_samples):
         m = ~((obst[:, 0] > x0 - 0.06) & (obst[:, 0] < x1 + 0.06) & (obst[:, 1] > y0 - 0.06) & (obst[:, 1] < y1 + 0.06))
         a, b = passage(y["rect"], y["along"], obst[m], mod.LOT)
         yard_doc.append(dict(kind=y["kind"], rect_m=[round(v, 2) for v in y["rect"]], passage_m=[a, b]))
-        if max(a, b) < 0.8:
-            bad.append("%s: проход %.2f и %.2f м, нужно 0,8" % (y["kind"], a, b))
+        bad += ["%s: %s (другой — %.2f)" % (y["kind"], x, min(a, b)) for x in vpiles.pass_problems(max(a, b))]
         fake_pts = np.array([((x0 + x1) / 2, y0 - 0.3, 0.5), ((x0 + x1) / 2, y1 + 0.3, 0.5),
                              (x0 - 0.3, (y0 + y1) / 2, 0.5), (x1 + 0.3, (y0 + y1) / 2, 0.5)])
-        if max(passage(y["rect"], y["along"], fake_pts, mod.LOT)) >= 0.8:
+        if not vpiles.pass_problems(max(passage(y["rect"], y["along"], fake_pts, mod.LOT))):
             bad.append("подсадка «тесный проход» не поймана")
         if info.get("stacks") is None:               # заход гуськом и концы козел — у дворов с честными штабелями
             continue
@@ -1073,6 +1079,9 @@ def make_one(bid, seed, out, ao_samples):
             bad.append("%s: к проходу не зайти с бревном вдоль — нет прямого хода 0,8 м от края участка" % y["kind"])
         if straight_entry(y["rect"], y["along"], entry_plant(y["rect"], y["along"], mod.LOT), mod.LOT, (a, b)):
             bad.append("подсадка «проход заперт с обоих концов» не поймана")
+        for wd, caught in zip(vpiles.PASS_PIN, (False, True)):     # пара у порога ширины: та же straight_entry
+            if bool(straight_entry(y["rect"], y["along"], np.zeros((0, 3)), mod.LOT, (wd, wd))) == caught:
+                bad.append("подсадка «заход гуськом, проход %s м» повела себя не так" % vpiles._num(wd))
         if y.get("ends"):
             busy = end_zones(y["rect"], y["along"], y["ends"], obst)
             yard_doc[-1]["ends_m"] = y["ends"]
@@ -1095,7 +1104,7 @@ def make_one(bid, seed, out, ao_samples):
         caught = in_corridor(np.array([(ye["at"][0], (ye["at"][1] + ye["depth_to"]) / 2, 0.4)])) > 0
         entry_chk = dict(width_m=round(ye["width"], 3), depth_to_m=round(ye["depth_to"], 3), busy_points=busy,
                          plant_caught=caught)
-        if busy or ye["width"] < 0.8:
+        if busy or vpiles.pass_problems(ye["width"]):
             bad.append("вход во двор: коридор %.2f м, препятствий в нём %d" % (ye["width"], busy))
         if not caught:
             bad.append("подсадка «чурбак во входе во двор» не поймана")
@@ -1122,13 +1131,18 @@ def make_one(bid, seed, out, ao_samples):
             bad.append("%s: подсадки не пойманы: %s" % (st["kind"], [k for k, v in plants.items() if not v]))
     # кровли срубов не лежат одна на другой
     n_roofs, roof_gap = roofs_apart(roof_faces)
-    if n_roofs > 1 and roof_gap < 0.05:
+    def roofs_touch(gap_):                           # одна мера и для постройки, и для подсадок
+        return gap_ < ROOF_GAP - 1e-9
+    if n_roofs > 1 and roofs_touch(roof_gap):
         bad.append("кровли срубов лежат одна на другой: зазор %.3f м" % roof_gap)
     if roof_faces:
         f0 = roof_faces[0]
         twin = vroof.Face([p + Vector((0.1, 0.0, 0.6)) for p in f0.pts], f0.n, f0.d + f0.n.z * 0.6, f0.t)
-        if roofs_apart([f0, twin])[1] >= 0.05:
+        if not roofs_touch(roofs_apart([f0, twin])[1]):
             bad.append("подсадка «кровля на кровле» не поймана")
+    for gg, caught in ((0.055, False), (0.045, True)):
+        if roofs_touch(gg) != caught:
+            bad.append("подсадка «кровли врозь на %s см» повела себя не так" % vpiles._num(gg * 100))
     # изгородь не ближе 5 см к брёвнам срубов (с концами и выпусками) и к кладям (сводка дыр физики, гумно)
     fence_doc = None
     fv = A[stage_of[Pn] == "fence"]
@@ -1140,12 +1154,17 @@ def make_one(bid, seed, out, ao_samples):
             return dw, dk
         dw, dk = fence_gaps(fv)
         fence_doc = dict(to_walls_m=round(dw, 3), to_klads_m=round(dk, 3))
-        if dw < 0.05 or dk < 0.05:
+        def fence_near(dw_, dk_):                    # одна мера и для изгороди, и для подсадок
+            return min(dw_, dk_) < FENCE_GAP - 1e-9
+        if fence_near(dw, dk):
             bad.append("изгородь ближе 5 см: к срубу %.3f м, к кладям %.3f м" % (dw, dk))
         q0 = wcaps[0]
         tip = q0["c"] + q0["a"] * (q0["h"] + 0.01)
-        if min(fence_gaps(np.vstack([fv, tip[None, :]]))) >= 0.05:
+        if not fence_near(*fence_gaps(np.vstack([fv, tip[None, :]]))):
             bad.append("подсадка «изгородь у конца бревна» не поймана")
+        for gg, caught in ((0.055, False), (0.045, True)):
+            if fence_near(gg, 9.9) != caught or fence_near(9.9, gg) != caught:
+                bad.append("подсадка «изгородь в %s см» повела себя не так" % vpiles._num(gg * 100))
     fl_doc = None
     if info.get("flails"):
         fl = info["flails"]
@@ -1154,6 +1173,10 @@ def make_one(bid, seed, out, ao_samples):
         bad += fbad
         if not flails_ok(dict(fl, at=[fl["at"][0], (fl["at"][0][0] + 1.0, fl["at"][0][1])]), ob):
             bad.append("подсадка «цепы рядом» не поймана")
+        p0 = fl["at"][0]
+        for dd, caught in zip(FLAIL_PIN, (False, True)):          # пара у порога 2,1 м — та же flails_ok
+            if bool(flails_ok(dict(fl, at=[p0, (p0[0] + dd, p0[1])], klads=[]), np.zeros((0, 2)))) != caught:
+                bad.append("подсадка «цепы в %s м» повела себя не так" % vpiles._num(dd))
         fl_doc = dict(center=list(fl["center"]), tok_d_m=2 * fl["tok_r"], reach_m=fl["reach"], at=fl["at"],
                       rule="четверо с цепами: размах reach_m не задевает соседа, изгородь и клади")
     t2 = time.perf_counter()
@@ -1265,23 +1288,16 @@ def make_one(bid, seed, out, ao_samples):
     moved[0] += (min(sx_) - max(px_)) + 0.1
     fp_plant = vbase.footprint(fparts + [pile_part("куча подсадка", moved, pb_l)])
     gap_plant = vbase.gap_check(fp_plant["parts"][:nb_], fp_plant["parts"][nb_:])
-    if gap < 0.03:
-        bad.append("куча ближе 3 см к стройке: %.3f м" % gap)
-    if gap_plant >= 0.03:
+    bad += vpiles.gap_problems(gap)
+    if not vpiles.gap_problems(gap_plant):
         bad.append("подсадка «куча у сруба» не поймана (%.3f)" % gap_plant)
-
-    def pile_over(parts):                            # на сколько кучи выходят за свою полосу (меньше 0 — в полосе)
-        pts = [q for p_ in parts if p_["kind"].startswith(vbase.SITE_ONLY) for q in p_["poly"]]
-        return max(e - lim[k] for k, e in (("-x", -min(q[0] for q in pts)), ("+x", max(q[0] for q in pts)),
-                                           ("-z", -min(q[1] for q in pts)), ("+z", max(q[1] for q in pts))))
-    strip_over = pile_over(foot["parts"])
-    far = list(piles["logs"]["pos"])                 # подсадка: куча брёвен на 0,1 м за краем полосы
-    far[0] = -(lim["-x"] + pb_l[1][0] + 0.1)
-    plant_strip = pile_over(vbase.footprint([pile_part("куча-подсадка", far, pb_l)])["parts"])
+    # кучи в своей полосе (механика 14.9): мера и пары подсадок — общие, vpiles.strip_over и vpiles.pin_plants
+    strip_over = vpiles.strip_over(foot["parts"], mod.LOT)
     if strip_over > 1e-6:
         bad.append("куча за своей полосой на %.3f м" % strip_over)
-    if plant_strip <= 0.0:
-        bad.append("подсадка «куча за полосой» не поймана (%.3f)" % plant_strip)
+    pins = vpiles.pin_plants(mod.LOT)
+    if not all(pins.values()):
+        bad.append("подсадки порогов стройки повели себя не так: %s" % [k for k, v in pins.items() if not v])
     # готовая постройка за участком (механика §12 «Проходы», геймдизайнер 02.12 и 06.12): сбоку и сзади не дальше 0,6 м,
     # спереди — 2,1 м, по box_built_m; подсадки — постройка сдвинута назад, вперёд и вбок на 0,1 м за предел
     lot_over_m, lbad = vpiles.lot_over(foot, mod.LOT)
@@ -1436,7 +1452,7 @@ def make_one(bid, seed, out, ao_samples):
                      [dict(what="без опоры", item=items[k]["kind"], at=[round(float(x), 2) for x in items[k]["lo"]])
                       for k in unsup[:3]],
                piles_gap_m=round(gap, 3), plant_gap_m=round(gap_plant, 3), piles_strip_over_m=round(strip_over, 3),
-               plant_strip_over_m=round(plant_strip, 3), yard=yard_doc, roofs=n_roofs, fence=fence_doc,
+               pins=pins, yard=yard_doc, roofs=n_roofs, fence=fence_doc,
                roof_gap_m=round(roof_gap, 3) if n_roofs > 1 else None, footprint=dict(
                    box_m=foot["box_m"], box_built_m=foot["box_built_m"], box_any_height_m=foot["box_any_height_m"],
                    lot_over_m=foot["lot_over_m"], lot_over_plants=lot_plants), ground=ground_doc, yard_entry=entry_chk,

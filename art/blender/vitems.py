@@ -56,6 +56,7 @@ TOP_RANGE = (0.6, 1.6)          # §13; на 1,6 м держится «свес�
 SPAN_RANGE = (2.4, 3.0)         # §13: поперечник
 TOL = 0.001                     # м: низ на верху — допуск
 PEN = 0.005                     # м: глубже — «входит»
+OVERLAP_GRID = 0.05             # м: шаг точек внутри глыбы для проверки «входят друг в друга»
 SUPPORT_MIN = 0.60              # доля низа глыбы на опоре
 BOULDER_SUPPORT_MIN = 0.75      # доля низа валуна на опоре
 TILE_M = 2.4                    # м на лист фактуры камня
@@ -644,6 +645,22 @@ def _support(B, rings, step=0.05):
     return float(ok.mean()), bool(ok.sum() >= 3 and in_hull(centroid(B), hull(G[ok])))
 
 
+def _bsupport(V, rings, step=0.02):
+    """Опора валуна: пятно низа (вершины не выше низа + TOL) — выпуклая оболочка, сетка через 2 см; доля точек над
+    кольцами rings и стоит ли середина валуна над опёртыми точками. Сетка, а не вершины: по вершинам доля шла
+    ступенями в 6–8 %, и пара подсадок у порога его не держала."""
+    zb = float(V[:, 2].min())
+    C = V[V[:, 2] <= zb + TOL][:, :2]
+    H = hull(C)
+    G = grid_in(H, step) if len(H) >= 3 else C
+    if len(G) < 3:
+        G = C
+    ok = np.zeros(len(G), bool)
+    for T in rings:
+        ok |= inside(G, T)
+    return float(ok.mean()), bool(ok.sum() >= 3 and in_hull(V[:, :2].mean(0), hull(G[ok])))
+
+
 def rock_check(model):
     """Самопроверки скалы по вершинам сеток. Возвращает (числа, [(код, текст)])."""
     bad = []
@@ -660,7 +677,9 @@ def rock_check(model):
     span = (float(np.ptp(gp[:, 0])), float(np.ptp(gp[:, 1])))
     if not all(SPAN_RANGE[0] <= s <= SPAN_RANGE[1] for s in span):
         bad.append(("span", "поперечник у земли %.2f × %.2f м вне %.1f–%.1f" % (*span, *SPAN_RANGE)))
-    skirt = max(float(_xyz(p["mb"])[:, 2].min()) for p in base)
+    # низ в земле — по самой высокой точке кольца низа каждой глыбы: наклонённый низ (одна вершина глубоко, остальные
+    # мелко) не проходит (досмотр ведущего 06.12)
+    skirt = max(float(_xyz(p["mb"], p["bot"])[:, 2].max()) for p in base)
     if skirt > -SKIRT_MIN:
         bad.append(("skirt", "нижний пласт в земле только до %.3f м (нужно ≤ −%.1f)" % (skirt, SKIRT_MIN)))
     # опора глыб
@@ -693,17 +712,13 @@ def rock_check(model):
             bad.append(("boulder", "валун: низ %.3f м не на верху пласта — висит или в камне" % zb))
             continue
         k = cands[0]
-        C = V[V[:, 2] <= zb + TOL][:, :2]
-        ok = np.zeros(len(C), bool)
-        for T, t in tops2[k]:
-            if abs(zb - t) <= TOL:
-                ok |= inside(C, T)
-        frac = float(ok.mean())
+        frac, centred = _bsupport(V, [T for T, t in tops2[k] if abs(zb - t) <= TOL])
         bsup_min = min(bsup_min, frac)
-        if frac < BOULDER_SUPPORT_MIN or not in_hull(V[:, :2].mean(0), hull(C[ok]) if ok.sum() >= 3 else np.zeros((0, 2))):
+        if frac < BOULDER_SUPPORT_MIN or not centred:
             bad.append(("boulder", "валун опёрт на %.0f %% низа или середина за опорой" % (100 * frac)))
     # глыбы одного пласта не входят друг в друга: контур глыбы через 5 мм (не только вершины — у двух выпуклых глыб,
-    # надвинутых краем, вершины могут остаться снаружи) не заходит в соседку глубже PEN
+    # надвинутых краем, вершины могут остаться снаружи) и точки внутри неё через 5 см (глыба-дубль на том же месте
+    # своим контуром ложится на контур соседки — досмотр ведущего 06.12) не заходят в соседку глубже PEN
     overlap = 0.0
     for k in layers:
         ring = [(_xyz(p["mb"], p["bot"])[:, :2]) for p in blocks if p["layer"] == k]
@@ -714,7 +729,7 @@ def rock_check(model):
                 A, B = ring[i], ring[j]
                 if (A.min(0) > B.max(0)).any() or (B.min(0) > A.max(0)).any():
                     continue
-                S = resample(A, PEN)
+                S = np.vstack([resample(A, PEN), grid_in(A, OVERLAP_GRID)])
                 hit = inside(S, inset(B, PEN))
                 if hit.any():
                     depth = float(edge_dist(S[hit], B).max())
@@ -767,13 +782,18 @@ def _move(piece, d):
 
 
 def rock_plants(model):
-    """Подсадки: каждая портит копию скалы и обязана дать «мимо» своей проверки. Возвращает {подсадка: поймана}."""
+    """Подсадки: каждая портит копию скалы. У каждого порога пара числами решения, записанными прямо, а не от
+    констант (досмотр ведущего 06.12): чуть внутри — проверка обязана промолчать, чуть снаружи — сказать «мимо»;
+    плюс порча формы (наклонённый низ, дубль, снятая грань). Возвращает {подсадка: повела себя как надо}."""
     out = {}
 
-    def run(name, code, spoil):
+    def run(name, code, spoil, caught=True):
         m = copy.deepcopy(model)
         spoil(m)
-        out[name] = any(c == code for c, _ in rock_check(m)[1])
+        out[name] = any(c == code for c, _ in rock_check(m)[1]) == caught
+
+    def pieces(m):
+        return m["blocks"] + m["boulders"]
 
     def far_block(m):
         return max((p for p in m["blocks"] if p["layer"] == 0), key=lambda p: _xyz(p["mb"])[:, 0].max())
@@ -782,27 +802,112 @@ def rock_plants(model):
         n = max(p["layer"] for p in m["blocks"])
         return max((p for p in m["blocks"] if p["layer"] == n), key=lambda p: area(_xyz(p["mb"], p["bot"])[:, :2]))
 
-    def taller(m):
-        top = max(float(_xyz(p["mb"])[:, 2].max()) for p in m["blocks"] + m["boulders"])
-        f = 1.8 / top
-        for p in m["blocks"] + m["boulders"]:
+    def scale(m, fx=1.0, fy=1.0, fz=1.0, above=False):
+        """Растяжение от середины клетки; above — по высоте только то, что над землёй (низ в земле на месте)."""
+        for p in pieces(m):
             for i, v in enumerate(p["mb"].V):
-                if v.z > 0:
-                    p["mb"].V[i] = Vector((v.x, v.y, v.z * f))
+                p["mb"].V[i] = Vector((v.x * fx, v.y * fy, v.z * fz if (v.z > 0 or not above) else v.z))
 
-    def narrower(m):
-        gp = np.vstack([_xyz(p["mb"], p["bot"])[:, :2] for p in m["blocks"] if p["layer"] == 0])
-        f = 2.2 / float(max(np.ptp(gp[:, 0]), np.ptp(gp[:, 1])))
-        for p in m["blocks"] + m["boulders"]:
-            for i, v in enumerate(p["mb"].V):
-                p["mb"].V[i] = Vector((v.x * f, v.y * f, v.z))
+    def reach_to(r):                                  # дальняя вершина — в r м от середины клетки
+        def f(m):
+            k = r / float(np.abs(np.vstack([_xyz(p["mb"]) for p in pieces(m)])[:, :2]).max())
+            scale(m, k, k)
+        return f
 
-    def shallow(m):
-        for p in m["blocks"]:
-            if p["layer"] == 0:
-                for i, v in enumerate(p["mb"].V):
-                    if v.z < -0.1:
-                        p["mb"].V[i] = Vector((v.x, v.y, -0.1))
+    def top_to(h):                                    # верх скалы — на h м
+        def f(m):
+            scale(m, fz=h / max(float(_xyz(p["mb"])[:, 2].max()) for p in pieces(m)), above=True)
+        return f
+
+    def span_to(w, wide):                             # поперечник у земли по узкой (или широкой) оси — w м
+        def f(m):
+            sp = np.ptp(np.vstack([_xyz(p["mb"], p["bot"])[:, :2] for p in m["blocks"] if p["layer"] == 0]), axis=0)
+            ax = int(np.argmax(sp) if wide else np.argmin(sp))
+            k = w / float(sp[ax])
+            scale(m, *((k, 1.0) if ax == 0 else (1.0, k)))
+        return f
+
+    def skirt_to(dz):                                 # низ всех глыб нижнего пласта — на dz м в земле
+        def f(m):
+            for p in m["blocks"]:
+                if p["layer"] == 0:
+                    for i in p["bot"]:
+                        v = p["mb"].V[i]
+                        p["mb"].V[i] = Vector((v.x, v.y, -dz))
+        return f
+
+    def lift(pick, dz):
+        return lambda m: _move(pick(m), (0.0, 0.0, dz))
+
+    def slide(p, d, measure, target, falls, ok_side, reach=1.5):
+        """Сдвиг p в плане по d до перехода measure через target (деление пополам); falls — measure убывает со
+        сдвигом; ok_side — встать по ту сторону target, где проверка молчит, иначе — по другую."""
+        V0 = _xyz(p["mb"])
+
+        def put(s):
+            for i, (x, y, z) in enumerate(V0):
+                p["mb"].V[i] = Vector((x + d[0] * s, y + d[1] * s, z))
+        lo, hi = 0.0, reach
+        for _ in range(40):
+            mid = 0.5 * (lo + hi)
+            put(mid)
+            if (measure() > target) == falls:
+                lo = mid
+            else:
+                hi = mid
+        put(lo if ok_side else hi)
+
+    def outward(m, P):
+        d = P.mean(0) - m["c"]
+        return d / max(np.linalg.norm(d), 1e-9)
+
+    def support_to(frac, ok_side):                    # верхняя глыба наружу, пока опёрта на frac
+        def f(m):
+            p = top_block(m)
+            z0 = float(_xyz(p["mb"])[:, 2].min())
+            rings = [_xyz(q["mb"], q["top"])[:, :2] for q in m["blocks"] if q["layer"] == p["layer"] - 1
+                     and abs(z0 - float(_xyz(q["mb"], q["top"])[:, 2].max())) <= TOL]
+            slide(p, outward(m, _xyz(p["mb"], p["bot"])[:, :2]),
+                  lambda: _support(_xyz(p["mb"], p["bot"])[:, :2], rings)[0], frac, True, ok_side)
+        return f
+
+    def bsupport_to(frac, ok_side):                   # валун наружу, пока опёрт на frac низа
+        def f(m):
+            b = m["boulders"][0]
+            V = _xyz(b["mb"])
+            zb = float(V[:, 2].min())
+            rings = [_xyz(q["mb"], q["top"])[:, :2] for q in m["blocks"]
+                     if abs(zb - float(_xyz(q["mb"], q["top"])[:, 2].max())) <= TOL]
+
+            slide(b, outward(m, V[:, :2]), lambda: _bsupport(_xyz(b["mb"]), rings)[0], frac, True, ok_side)
+        return f
+
+    def press_to(depth, ok_side):                     # глыба к ближней соседке своего пласта, пока не войдёт на depth
+        def f(m):
+            k = min(k for k in {p["layer"] for p in m["blocks"]}
+                    if sum(p["layer"] == k for p in m["blocks"]) >= 2)
+            ps = [p for p in m["blocks"] if p["layer"] == k]
+            a = ps[0]
+            ca = centroid(_xyz(a["mb"], a["bot"])[:, :2])
+            near = min(ps[1:], key=lambda q: np.linalg.norm(centroid(_xyz(q["mb"], q["bot"])[:, :2]) - ca))
+            d = centroid(_xyz(near["mb"], near["bot"])[:, :2]) - ca
+            d = d / max(np.linalg.norm(d), 1e-9)
+
+            def meas():
+                A = _xyz(a["mb"], a["bot"])[:, :2]
+                best = 0.0
+                for q in ps:
+                    if q is a:
+                        continue
+                    Q = _xyz(q["mb"], q["bot"])[:, :2]
+                    for X, Y in ((A, Q), (Q, A)):
+                        S = np.vstack([resample(X, PEN), grid_in(X, OVERLAP_GRID)])
+                        hit = inside(S, Y)
+                        if hit.any():
+                            best = max(best, float(edge_dist(S[hit], Y).max()))
+                return best
+            slide(a, d, meas, depth, False, ok_side, reach=0.6)
+        return f
 
     def overhang(m):
         """Верхняя глыба — наружу от середины горки, пока её середина не выйдет за пласт ниже (в клетке, если можно)."""
@@ -820,20 +925,15 @@ def rock_plants(model):
         shift = d * step * (i + 2)
         _move(p, (float(shift[0]), float(shift[1]), 0.0))
 
-    def overlap(m):
-        for k in sorted({p["layer"] for p in m["blocks"]}):
-            ps = [p for p in m["blocks"] if p["layer"] == k]
-            if len(ps) < 2:
-                continue
-            a, b = ps[0], ps[1]
-            ca = centroid(_xyz(a["mb"], a["bot"])[:, :2])
-            cb = centroid(_xyz(b["mb"], b["bot"])[:, :2])
-            dd = cb - ca
-            near = min(ps[1:], key=lambda q: np.linalg.norm(centroid(_xyz(q["mb"], q["bot"])[:, :2]) - ca))
-            dd = centroid(_xyz(near["mb"], near["bot"])[:, :2]) - ca
-            dd = dd / max(np.linalg.norm(dd), 1e-9) * (m["gap"] + 0.05)
-            _move(a, (float(dd[0]), float(dd[1]), 0.0))
-            return
+    def tilted(m):
+        """Низ одной глыбы нижнего пласта наклонён: самая глубокая вершина кольца низа на месте, остальные — на −0,3 м."""
+        p = far_block(m)
+        bot = list(p["bot"])
+        deep = min(bot, key=lambda i: p["mb"].V[i].z)
+        for i in bot:
+            if i != deep:
+                v = p["mb"].V[i]
+                p["mb"].V[i] = Vector((v.x, v.y, -0.3))
 
     def hole(m):
         p = top_block(m)
@@ -841,21 +941,42 @@ def rock_plants(model):
         p["mb"].S.pop()
         p["mb"].UV.pop()
 
-    def out_of_cell(m):
-        p = far_block(m)
-        _move(p, (HALF + 0.1 - float(_xyz(p["mb"])[:, 0].max()), 0.0, 0.0))
-
-    run("глыба вылезла за край клетки на 0,1 м", "cell", out_of_cell)
-    run("скала вытянута до 1,8 м", "height", taller)
-    run("скала ужата до 2,2 м", "span", narrower)
-    run("низ нижнего пласта поднят до −0,1 м", "skirt", shallow)
-    run("верхняя глыба поднята на 5 см", "support", lambda m: _move(top_block(m), (0.0, 0.0, 0.05)))
+    # клетка 3 м, до края 3 см (§13, EDGE_GAP): предел 1,47 м от середины
+    run("край скалы в 1,465 м от середины клетки — в порядке", "cell", reach_to(1.465), False)
+    run("край скалы в 1,475 м от середины клетки — мимо", "cell", reach_to(1.475))
+    # верх 0,6–1,6 м (§13; 14.9)
+    run("верх 1,58 м — в порядке", "height", top_to(1.58), False)
+    run("верх 1,62 м — мимо", "height", top_to(1.62))
+    run("верх 0,62 м — в порядке", "height", top_to(0.62), False)
+    run("верх 0,58 м — мимо", "height", top_to(0.58))
+    # поперечник у земли 2,4–3,0 м (§13)
+    run("поперечник 2,42 м — в порядке", "span", span_to(2.42, False), False)
+    run("поперечник 2,38 м — мимо", "span", span_to(2.38, False))
+    run("поперечник 2,98 м — в порядке", "span", span_to(2.98, True), False)
+    run("поперечник 3,02 м — мимо", "span", span_to(3.02, True))
+    # низ в земле не меньше 0,5 м (14.9)
+    run("низ в земле на 0,52 м — в порядке", "skirt", skirt_to(0.52), False)
+    run("низ в земле на 0,48 м — мимо", "skirt", skirt_to(0.48))
+    run("низ глыбы наклонён: одна вершина глубоко, остальные на −0,3 м", "skirt", tilted)
+    # опора глыбы: низ на верху пласта ±1 мм, опёрто не меньше 60 %, середина над опорой
+    run("верхняя глыба выше опоры на 0,8 мм — в порядке", "support", lift(top_block, 0.0008), False)
+    run("верхняя глыба выше опоры на 1,2 мм — мимо", "support", lift(top_block, 0.0012))
+    run("верхняя глыба опёрта на 63 % — в порядке", "support", support_to(0.63, True), False)
+    run("верхняя глыба опёрта на 57 % — мимо", "support", support_to(0.57, False))
     run("верхняя глыба сдвинута за край пласта", "support", overhang)
-    run("глыба надвинута на соседку", "overlap", overlap)
+    # глыбы одного пласта не входят друг в друга глубже 5 мм
+    run("глыба вошла в соседку на 4 мм — в порядке", "overlap", press_to(0.004, True), False)
+    run("глыба вошла в соседку на 6 мм — мимо", "overlap", press_to(0.006, False))
+    run("дубль глыбы на том же месте", "overlap", lambda m: m["blocks"].append(copy.deepcopy(top_block(m))))
     run("у глыбы снята грань", "mesh", hole)
     if model["boulders"]:
-        run("валун поднят на 5 см", "boulder", lambda m: _move(m["boulders"][0], (0.0, 0.0, 0.05)))
-        run("валун опущен в пласт на 0,1 м", "pen", lambda m: _move(m["boulders"][0], (0.0, 0.0, -0.1)))
+        # валун: низ на верху пласта ±1 мм, опёрт не меньше 75 % низа; в камень не глубже 5 мм
+        run("валун выше опоры на 0,8 мм — в порядке", "boulder", lift(lambda m: m["boulders"][0], 0.0008), False)
+        run("валун выше опоры на 1,2 мм — мимо", "boulder", lift(lambda m: m["boulders"][0], 0.0012))
+        run("валун опёрт на 78 % низа — в порядке", "boulder", bsupport_to(0.78, True), False)
+        run("валун опёрт на 72 % низа — мимо", "boulder", bsupport_to(0.72, False))
+        run("валун в пласте на 4 мм — в порядке", "pen", lift(lambda m: m["boulders"][0], -0.004), False)
+        run("валун в пласте на 6 мм — мимо", "pen", lift(lambda m: m["boulders"][0], -0.006))
     return out
 
 
