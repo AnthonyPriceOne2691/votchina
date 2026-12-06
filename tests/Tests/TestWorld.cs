@@ -23,6 +23,19 @@ public static class TestWorld
     }
 
     /// <summary>
+    /// Настоящие таблицы без куч стройки в обводах (Building.Outline, куски pile). Кучи клеток не занимают, ходов не закрывают
+    /// и входа не двигают — с ними и без них у постройки те же клетки, ходы и вход (OutlineTests); они только просят сушу под
+    /// собой (14.9). На этих таблицах — сценарии с картой впритык к воде, где куча брёвен слева от входа легла бы в воду: так
+    /// они проверяют своё правило, а не место кучи. Кучи держат OutlineTests, RockTests и место под город (MapTownTests).
+    /// </summary>
+    public static BalanceData NoPiles { get; } = Patched("buildings", root =>
+    {
+        foreach (var b in root["buildings"]!.AsArray())
+            if (b!["outline"] is JsonArray parts)
+                foreach (var pile in parts.Where(q => q!["pile"] is not null).ToList()) parts.Remove(pile);
+    });
+
+    /// <summary>
     /// Таблицы с прежней полосой: gap 3 м — по 1,5 м со всех сторон, без front_margin, side_margin, сдвига двери и обводов у
     /// всех построек; размеры — как в таблицах. На них — тесты мест и входов, чьи клетки посчитаны до полос 14.9, сдвига двери 14.5 и
     /// размеров по физике: числа — прикидка геймдизайнера и будут двигаться, а эти тесты держат правила, а не числа. Полосы и

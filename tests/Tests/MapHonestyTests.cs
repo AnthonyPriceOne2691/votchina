@@ -115,11 +115,14 @@ public static class MapHonestyTests
     /// Пашня — клетками (farm_cells), если вызов сам не назвал farm_plots: здесь тесты своих строк, и строка пашни у них одна,
     /// что бы ни лежало в map.json; места под клин проверяет MapPlotTests.
     /// </summary>
-    internal static BalanceData Norms(params (string Key, int? V)[] norms)
+    internal static BalanceData Norms(params (string Key, int? V)[] norms) => NormsOn(Repo.ReadBalance, norms);
+
+    /// <summary>То же на своих таблицах: read — текст файла по имени (например, постройки без обводов).</summary>
+    internal static BalanceData NormsOn(Func<string, string> read, params (string Key, int? V)[] norms)
     {
         var r = BalanceLoader.Load(n =>
         {
-            string text = Repo.ReadBalance(n);
+            string text = read(n);
             if (n != "map") return text;
             var root = JsonNode.Parse(text)!;
             var honest = root["honest"]!.AsObject();

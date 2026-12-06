@@ -68,35 +68,62 @@ public static class Honesty
             new HonestyLine(Clearing, t.Clearing, 0, t.Clearing == 0),
         ];
         // поле необязательное: пока геймдизайнер не внёс его в map.json, строки нет
-        if (h.BuildCells is { } town) lines.Add(AtLeast(Town, TownCells(map, reach, r * r, BuildGround.SlopeCm(b)), town));
+        if (h.BuildCells is { } town) lines.Add(AtLeast(Town, TownCells(map, reach, r * r, BuildGround.SlopeCm(b), BuildGround.House(b)), town));
         return new HonestyReport(lines);
     }
 
     /// <summary>
-    /// Место под город (3.5): клетки-углы в радиусе, от которых встала бы изба 2×2 — угол и клетки справа и снизу.
-    /// Все четыре — достижимая суша под стройку (не вода, не болото, не камень), перепад по ним не больше slopeCm.
-    /// Деревья не в счёт: их срубят.
+    /// Место под город (3.5): клетки-углы в радиусе, от которых встала бы изба хоть под одним прямым углом — 0, 90, 180 или 270°
+    /// (решение геймдизайнера 06.12: игрок избу поворачивает). Участок — достижимая суша под стройку (не вода, не болото, не
+    /// камень), перепад по кольцу не больше slopeCm; под обводом избы скалы нет, перед участком и под кучами стройки — суша
+    /// (house). Деревья не в счёт: их срубят.
     /// </summary>
-    internal static int TownCells(MapData map, bool[] reach, int r2, int slopeCm)
+    internal static int TownCells(MapData map, bool[] reach, int r2, int slopeCm, IReadOnlyList<BuildGround.HouseShape> house)
     {
         int n = map.Size, sx = map.StartX, sy = map.StartY, r = Noise.Sqrt(r2), count = 0;
-        for (int y = Math.Max(0, sy - r); y <= Math.Min(n - 2, sy + r); y++)
-            for (int x = Math.Max(0, sx - r); x <= Math.Min(n - 2, sx + r); x++)
-                if (MapData.Dist2(x, y, sx, sy) <= r2 && HouseFits(map, reach, y * n + x, slopeCm)) count++;
+        for (int y = Math.Max(0, sy - r); y <= Math.Min(n - 1, sy + r); y++)
+            for (int x = Math.Max(0, sx - r); x <= Math.Min(n - 1, sx + r); x++)
+            {
+                if (MapData.Dist2(x, y, sx, sy) > r2) continue;
+                foreach (var shape in house)
+                    if (HouseFits(map, reach, x, y, slopeCm, shape))
+                    {
+                        count++;
+                        break;
+                    }
+            }
         return count;
     }
 
     /// <summary>
-    /// Изба 2×2 с углом в клетке i (угол в столбце не у правого края и не в нижней строке): достижимая суша под стройку, а
-    /// перепад по кольцу вокруг неё (4 × 4 клетки) не больше slope_max — то же правило места, что у стройки (<see cref="BuildGround"/>).
+    /// Изба под одним углом (house) с углом участка в клетке (x, y): участок на карте, достижимая суша под стройку, а перепад по
+    /// кольцу вокруг него не больше slope_max — то же правило места, что у стройки (<see cref="BuildGround"/>). Как закладка избы
+    /// (решение геймдизайнера 06.12): под обводом нет скалы, перед участком и под кучами — суша; клетка за краем карты — не суша.
     /// </summary>
-    internal static bool HouseFits(MapData map, bool[] reach, int i, int slopeCm)
+    internal static bool HouseFits(MapData map, bool[] reach, int x, int y, int slopeCm, BuildGround.HouseShape house)
     {
         int n = map.Size;
-        ReadOnlySpan<int> house = [i, i + 1, i + n, i + n + 1];
-        foreach (int j in house)
-            if (!reach[j] || !BuildGround.Buildable(map, j)) return false;
-        return BuildGround.RingSpread(map, i % n, i / n, 2, 2) <= slopeCm; // slopeCm — BuildGround.SlopeCm, та же мера, что SpreadFits
+        if (!map.In(x + house.W - 1, y + house.H - 1)) return false;
+        for (int dy = 0; dy < house.H; dy++)
+            for (int dx = 0; dx < house.W; dx++)
+            {
+                int j = (y + dy) * n + x + dx;
+                if (!reach[j] || !BuildGround.Buildable(map, j)) return false;
+            }
+        foreach (var (dx, dy) in house.NoRock)
+            if (map.In(x + dx, y + dy) && map.ItemLayer[(y + dy) * n + x + dx] == (byte)Item.StoneDeposit) return false;
+        foreach (var (dx, dy) in house.Ground)
+            if (!map.In(x + dx, y + dy) || !map.WalkableAt((y + dy) * n + x + dx)) return false;
+        // перепад суши по кольцу (14.9), клетки за краем карты не в счёт — как Outline.Range по Outline.Ring у закладки
+        int lo = int.MaxValue, hi = int.MinValue;
+        foreach (var (dx, dy) in house.Ring)
+        {
+            if (!map.In(x + dx, y + dy)) continue;
+            int v = map.LandCm((y + dy) * n + x + dx);
+            lo = Math.Min(lo, v);
+            hi = Math.Max(hi, v);
+        }
+        return hi - lo <= slopeCm; // slopeCm — BuildGround.SlopeCm, та же мера, что SpreadFits
     }
 
     /// <summary>Пашня (3.5): места под клин, когда в таблицах есть farm_plots, — они заменяют строку клеток; иначе клетки пашни.</summary>

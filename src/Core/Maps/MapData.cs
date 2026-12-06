@@ -223,21 +223,90 @@ public static class BuildGround
     public static bool SpreadFits(BalanceData b, int spreadCm) => spreadCm <= SlopeCm(b);
 
     /// <summary>
-    /// Перепад суши по кольцу вокруг постройки w × h клеток без поворота с углом в клетке (x, y), см: клетки x−1…x+w,
-    /// y−1…y+h — их середины ближе клетки к стенам (механика 14.9: земля окна под стенами лежит между их высотами). То же
-    /// правило, что у закладки (Sites, кольцо обвода), — для честности «место под город».
+    /// Изба для места под город под одним из прямых углов (механика 3.5, 14.9; решения геймдизайнера 06.12: место под город
+    /// проверяет то же, что закладка избы, и с поворотом — игрок избу поворачивает, у воды ставит задом к ней). Участок W × H
+    /// клеток от угла (x, y), клетки (dx, dy) — от того же угла. Ring — кольцо, по нему перепад: середина клетки ближе клетки
+    /// (включительно) к рамке непроходимых частей, как Outline.Ring у закладки; NoRock — клетки под обводом готовой избы
+    /// (непроходимые и ходовые куски): скалы там нет; Ground — клетки перед участком под передней полосой обвода и под кучами
+    /// стройки: там суша. Клетки участка проверяет <see cref="Buildable(MapData, int)"/>. У закладки «глубже 1 мм»; при целых
+    /// сантиметрах и прямых углах это перекрытие площадью — совпадение с закладкой держит тест (MapTownTests). Без обвода в
+    /// таблицах рамка — сам участок.
     /// </summary>
-    public static int RingSpread(MapData map, int x, int y, int w, int h)
+    internal sealed record HouseShape(int W, int H, IReadOnlyList<(int Dx, int Dy)> Ring, IReadOnlyList<(int Dx, int Dy)> NoRock,
+        IReadOnlyList<(int Dx, int Dy)> Ground);
+
+    /// <summary>Изба под углами 0, 90, 180 и 270° — из её обвода в buildings.json (<see cref="HouseShape"/>).</summary>
+    internal static HouseShape[] House(BalanceData b)
     {
-        ArgumentNullException.ThrowIfNull(map);
-        int lo = int.MaxValue, hi = int.MinValue;
-        for (int j = Math.Max(0, y - 1); j <= Math.Min(map.Size - 1, y + h); j++)
-            for (int i = Math.Max(0, x - 1); i <= Math.Min(map.Size - 1, x + w); i++)
+        var def = b.BuildingOrThrow("house");
+        var parts = def.Outline ?? [];
+        long cell = (b.Map.Size.CellM.Value * 100L).Whole32, hw = def.Size[0] * cell / 2, hh = def.Size[1] * cell / 2;
+        return [.. Enumerable.Range(0, 4).Select(Turned)];
+
+        HouseShape Turned(int k)
+        {
+            // участок под углом k · 90°: на 90 и 270 ширина и глубина меняются местами; его середина от угла, см
+            int w = k % 2 == 0 ? def.Size[0] : def.Size[1], h = k % 2 == 0 ? def.Size[1] : def.Size[0];
+            long cx = w * cell / 2, cy = h * cell / 2;
+            var ring = new SortedSet<(int Dx, int Dy)>();
+            var noRock = new SortedSet<(int Dx, int Dy)>();
+            var ground = new SortedSet<(int Dx, int Dy)>();
+            if (parts.Length == 0) Ring(-hw, hw, -hh, hh);
+            foreach (var p in parts)
             {
-                int v = map.LandCm(j * map.Size + i);
-                lo = Math.Min(lo, v);
-                hi = Math.Max(hi, v);
+                // в осях постройки, см от середины участка: x — вправо от двери снаружи, z — к двери (механика 14.5)
+                long x0 = Cm(p.X[0]), x1 = Cm(p.X[1]), z0 = Cm(p.Z[0]), z1 = Cm(p.Z[1]);
+                if (p.Pile)
+                {
+                    Add(ground, x0, x1, z0, z1);
+                    continue;
+                }
+                if (!p.Walk) Ring(x0, x1, z0, z1);
+                Add(noRock, x0, x1, z0, z1);
+                long fx0 = Math.Max(x0, -hw), fx1 = Math.Min(x1, hw), fz0 = Math.Max(z0, hh); // передняя полоса: перед участком, в его ширину
+                if (fx0 < fx1 && fz0 < z1) Add(ground, fx0, fx1, fz0, z1);
             }
-        return hi - lo;
+            return new(w, h, [.. ring], [.. noRock], [.. ground]);
+
+            // прямоугольник [x0, x1] × [z0, z1] в осях постройки — на карте, см от угла участка; поворот — как у Box (Outline):
+            // точка (x, z) ложится в x · (cos, sin) + z · (−sin, cos), под 0° x — на восток, z — на юг
+            (long X0, long X1, long Y0, long Y1) Turn(long x0, long x1, long z0, long z1)
+            {
+                var (ax0, ax1, ay0, ay1) = k switch
+                {
+                    0 => (x0, x1, z0, z1),
+                    1 => (-z1, -z0, x0, x1),
+                    2 => (-x1, -x0, -z1, -z0),
+                    _ => (z0, z1, -x1, -x0),
+                };
+                return (cx + ax0, cx + ax1, cy + ay0, cy + ay1);
+            }
+
+            // клетки, с которыми прямоугольник перекрывается площадью
+            void Add(SortedSet<(int Dx, int Dy)> to, long x0, long x1, long z0, long z1)
+            {
+                var (X0, X1, Y0, Y1) = Turn(x0, x1, z0, z1);
+                for (long gy = Floor(Y0, cell); gy <= Floor(Y1 - 1, cell); gy++)
+                    for (long gx = Floor(X0, cell); gx <= Floor(X1 - 1, cell); gx++)
+                        to.Add(((int)gx, (int)gy));
+            }
+
+            // клетки, чья середина ближе клетки к прямоугольнику по обеим осям, включительно (удвоенные см: середина — нечётная)
+            void Ring(long x0, long x1, long z0, long z1)
+            {
+                var (X0, X1, Y0, Y1) = Turn(x0, x1, z0, z1);
+                for (long gy = Floor(Y0, cell) - 2; gy <= Floor(Y1, cell) + 2; gy++)
+                    for (long gx = Floor(X0, cell) - 2; gx <= Floor(X1, cell) + 2; gx++)
+                    {
+                        long mx = 2 * gx * cell + cell, my = 2 * gy * cell + cell;
+                        if (mx >= 2 * (X0 - cell) && mx <= 2 * (X1 + cell) && my >= 2 * (Y0 - cell) && my <= 2 * (Y1 + cell))
+                            ring.Add(((int)gx, (int)gy));
+                    }
+            }
+        }
     }
+
+    static long Cm(Fx metres) => (metres * 100L).Whole32;
+
+    static long Floor(long a, long b) => a >= 0 ? a / b : -((-a + b - 1) / b);
 }

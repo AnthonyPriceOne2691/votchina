@@ -159,7 +159,7 @@ internal sealed class Fixer
             if (!PondFits(c, r2) || CutsKept(c, r2, keep)) continue;
             var before = town is null ? null : new Layers(map);
             int cells = Dig(c, r2);
-            if (before is not null && Honesty.TownCells(map, Honesty.Reach(map), radius2, BuildGround.SlopeCm(b)) < town)
+            if (before is not null && Honesty.TownCells(map, Honesty.Reach(map), radius2, BuildGround.SlopeCm(b), BuildGround.House(b)) < town)
             {
                 before.Restore(map);
                 townStopped = true;

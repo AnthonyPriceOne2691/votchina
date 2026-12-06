@@ -56,8 +56,7 @@ internal sealed partial class MapBuilder
         {
             if (Dist2Start(i) <= pad2) continue;
             int roll = Roll(i, SaltItem, 10_000);
-            // скала — во всю клетку: на клетку с деревом её не кладём (физика: ничто не проходит сквозь другое; решение 02.12)
-            var item = OnHillSlope(i) && roll < HillStoneOdds && Map.TreeLayer[i] == 0 ? Item.StoneDeposit : (Land)Map.LandLayer[i] switch
+            var item = OnHillSlope(i) && roll < HillStoneOdds && RockFits(i) ? Item.StoneDeposit : (Land)Map.LandLayer[i] switch
             {
                 Land.Forest => WoodItem(i, roll, clump[i], inWood[i]),
                 Land.Meadow or Land.Sand => OpenItem(i, roll, clump[i], toWood[i]),
@@ -72,6 +71,13 @@ internal sealed partial class MapBuilder
 
     bool OnHillSlope(int i) =>
         hillR16[i] != int.MaxValue && !OnHillTop(i) && slope[i] >= 120 && Map.LandLayer[i] != (byte)Land.Arable;
+
+    /// <summary>
+    /// Скала — во всю клетку, на твёрдой земле: не на клетку с деревом (физика: ничто не проходит сквозь другое; решение 02.12),
+    /// не на воду и не на болото (06.12: по льду зимой ходят, а скала закрыла бы переход). Склон у воды нулевой, болото на холм
+    /// не ложится — запрет держит и тогда, когда это сменится. Держит MapTests.No_rock_lies_on_water_or_bog.
+    /// </summary>
+    bool RockFits(int i) => Map.TreeLayer[i] == 0 && (Land)Map.LandLayer[i] is not (Land.Water or Land.Bog);
 
     Item WoodItem(int i, int roll, int clump, int edge)
     {
