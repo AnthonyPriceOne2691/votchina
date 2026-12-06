@@ -114,7 +114,7 @@ public static class ConsistencyChecks
                     $"{q["text"]} Совет: {q["advice"]}"));
         }
         f.Add(new("К2", "К2", Verdict.Info, "0а", "реестр вопросов прочитан",
-            $"вопросов {list.Count}, открыто {open}" + (current is null ? "; сроки не сверены — этап проекта не прочитан (stand/checks.json)" : $"; этап проекта {current}")));
+            $"вопросов {list.Count}, открыто {open}" + (current is null ? ", сроки не сверены — этап проекта не прочитан (stand/checks.json)" : $", сроки сверены с этапом {current}")));
     }
 
     // ---------- К3. Ушедшие слова и слова «вместо» — GlossaryChecks ----------
