@@ -121,8 +121,12 @@ def probe(C, W):
     lb = C["limb"]["poses"]
     lb[-1] = W["limb"].frame(len(lb) - 1 - 0.3)[0]                  # шов петли
     fa = C["fall_a"]["poses"]
-    for f in (80, 81, 82):                                           # топор в своё тело
-        fa[f].G["RightHand"] = fa[f].G["RightHand"] @ G.Rz(140.0)
+    u_h = FE.hand_frame(-1)[0].col[0]                                # ось топорища в осях правой кисти
+    for f in (80, 81, 82):                                           # топор в своё тело: топорище из кисти — в грудь.
+        ps = fa[f]                                                   # До 06.12 — поворот кисти на 140°: топор уходил
+        d0 = (ps.G["RightHand"] @ u_h).normalized()                  # мимо тела, порчу не ловила ни одна проверка
+        d1 = (ps.pos("UpperChest") - ps.pos("RightHand")).normalized()   # (axe_body ловило только толстое бедро)
+        ps.G["RightHand"] = d0.rotation_difference(d1).to_matrix() @ ps.G["RightHand"]
 
 
 def balance(C):
@@ -216,6 +220,13 @@ def min_dist(a, b, where=False):
     return (math.sqrt(best), bi) if where else math.sqrt(best)
 
 
+def probe_inside(axe, W, i_chest, i_upper):
+    """Подсадка axe_inside: топор в 8 % своей величины целиком в груди, между Chest и UpperChest. До кожи там дальше
+    AXE_BODY_M — мера без знака его не видит, ловит только знак (досмотр 06.12)."""
+    c = 0.5 * (W[i_chest][:3, 3] + W[i_upper][:3, 3])
+    return c + 0.08 * (axe - axe.mean(0))
+
+
 def check_fell(path, cl, probe_on):
     gl = R.GLB(path)
     names = gl.names()
@@ -243,6 +254,7 @@ def check_fell(path, cl, probe_on):
     is_c = lambda h: np.abs(col - np.array(B.lin(h))[:3]).max(1) < 0.01      # noqa: E731
     wood, edge = is_c(FE.AXE_COL["wood"]), is_c(FE.AXE_COL["edge"])
     iRH, iLH = names.index("RightHand"), names.index("LeftHand")
+    iCh, iUC = names.index("Chest"), names.index("UpperChest")
     # ось топорища из сетки (поза покоя) в осях правой кисти — против задуманной
     P0 = R.skinned_positions(gl, axn, W0)[0]
     Mi = np.linalg.inv(W0[iRH])
@@ -286,8 +298,11 @@ def check_fell(path, cl, probe_on):
                  left_hand_to_grip_max_mm=round(1000 * lh, 2))
         ok["hands"] = grip_mm <= HAND_MM and grip_deg <= GRIP_DEG and lh * 1000 <= HAND_MM
         pen, near_body, pen_at, near_at = 9.0, 9.0, None, None
+        inside, inside_at = 0.0, None
         dom_h = dom[hand_m]
         for fi, (W, body, axe) in enumerate(fr):
+            if probe_on and n == NAMES["chop"] and fi == 0:
+                axe = probe_inside(axe, W, iCh, iUC)
             Mi = np.linalg.inv(W[iRH])
             qh = (Mi[:3, :3] @ body[hand_m].T).T + Mi[:3, 3] - cen
             s = np.clip(qh @ d, s_lo, s_hi)
@@ -296,13 +311,21 @@ def check_fell(path, cl, probe_on):
             i = int(np.argmin(rad - rr))
             if float(rad[i] - rr[i]) < pen:
                 pen, pen_at = float(rad[i] - rr[i]), [fi, str(dom_h[i]), round(float(s[i] - s_lo), 3)]
-            nb, _, _, j = surf.gap(axe, body, keep_tri)     # поверхность до поверхности (до 06.12 — вершина до вершины)
+            # поверхность до поверхности (до 06.12 — вершина до вершины) и со знаком, как в сборке (fell.axe_gap): мера без
+            # знака топор целиком в теле или торец под подолом дальше 20 мм от кожи не видела (досмотр 06.12)
+            nb, _, _, j, (sg, nrm) = surf.gap(axe, body, keep_tri, signed=True)
             if nb < near_body:
                 near_body, near_at = nb, [fi, None if j is None else str(dom[j])]
+            if nrm is not None and -sg > inside:
+                inside, inside_at = -sg, fi
+            if probe_on and n == NAMES["chop"] and fi == 0:
+                r["probe_inside_unsigned_gap_mm"] = round(1000 * nb, 1)      # без знака — дальше AXE_BODY_M
         r.update(hand_to_handle_min_mm=round(1000 * pen, 2), hand_to_handle_where=pen_at,
-                 axe_to_own_body_min_m=round(near_body, 4), axe_to_own_body_where=near_at)
+                 axe_to_own_body_min_m=round(near_body, 4), axe_to_own_body_where=near_at,
+                 axe_inside_body_max_mm=round(1000 * inside, 2), axe_inside_body_frame=inside_at)
         ok["hand_handle"] = pen * 1000 >= -HANDLE_PEN_MM
         ok["axe_body"] = near_body >= AXE_BODY_M
+        ok["axe_inside"] = inside_at is None
         bl, depth = [], 0.0
         for f, N in c["targets"]:
             E = np.unique(np.round(fr[f][2][edge], 6), axis=0).mean(0)

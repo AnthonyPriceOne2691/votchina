@@ -8,6 +8,9 @@
      Ключи: --no-render; --no-repeat (без второй сборки — проверки повтора побайтно); --probe — подсадка: каждая проверка
      обязана сказать «мимо» хотя бы раз (писать во временную папку: --out <папка>).
      Пишет <out>/chr_meet_test.glb (фигурка, мешок, мои клипы и ходьба поля и с мешком для сверки шва) и chr_meet_test.json.
+     Мешок на спину проба сажает сама, как clips.py (lift.carry_relation): клипы с мешком и их подсадка есть и в ней.
+     До 06.12 посадку брала из out/chr_man.json — без общей сборки клипов с мешком не было, и подсадка писала «не
+     поймана: legs_clear, lost_time, passer_wall» (досмотр). Порчи этих трёх проверок теперь есть и в клипах налегке.
 Клипы: anm_meet_yield_r / _l — уступка на узкой тропе (не петля, на месте, носитель — кривая в JSON), anm_meet_yield_spot_r /
 _l — «на месте» боком, спиной к стене, anm_meet_yield_sack_r / _l — с мешком (в обочину и «на месте»),
 anm_walk_field_pass_l-loop / _r-loop — проход плечом (петля, ноги — ровно ходьба).
@@ -30,13 +33,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "blender"))
 
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
-from mathutils import Matrix, Quaternion, Vector  # noqa: E402
+from mathutils import Matrix, Vector  # noqa: E402
 from mathutils.bvhtree import BVHTree  # noqa: E402
 
 import body as B  # noqa: E402
 import gait as G  # noqa: E402
 import glbread as R  # noqa: E402
 import guard as GD  # noqa: E402
+import lift as L  # noqa: E402
 import meet as M  # noqa: E402
 import skel as S  # noqa: E402
 import vgeo as g  # noqa: E402
@@ -49,10 +53,14 @@ SINK_MAX_MM = 1.5         # подошва в земле не глубже
 FLIP_DEG_S = 1000.0       # ни одна кость не вертится быстрее
 SEAM_MM, SEAM_DEG = 3.0, 1.5    # начало и конец уступки против ходьбы той же фазы (ходьба в 0,55 с — между ключами)
 LATERAL_M = (0.40, 0.50)  # таз уходит вбок (заявка: «около 0,4–0,5 м»)
-LOST_TOL = 0.1            # уступка стоит против ровной ходьбы столько, сколько ядро держит уступающего — числом не из клипа:
-LOST_S = 1.5              # налегке и «на месте» — 15 тиков (механика 13.5; есть map.meet.yield_ticks — берётся оттуда)
-LOST_SACK_S = 2.2         # с мешком перед ношей — 22 тика (выбор геймдизайнера 02.12; поля в map.meet ещё нет). До 06.12
-                          # проверка сверяла с spec["lost"] самого клипа и порчу lost в meet.py не видела (досмотр)
+LOST_TOL = 0.1            # уступка стоит против ровной ходьбы столько, сколько ядро держит уступающего — числом не из клипа.
+# До 06.12 проверка сверяла с spec["lost"] самого клипа и порчу lost в meet.py не видела (досмотр).
+YIELD_FIELD = ("map", "meet", "yield_ticks")     # налегке и «на месте»: тики ядра × clock.tick_seconds (механика 13.5).
+TICK_FIELD = ("time", "clock", "tick_seconds")   # Поля нет или оно не число — lost_field и lost_time «мимо», а не
+                                                 # откат на 1,5 с молча (так было до 06.12, досмотр)
+LOST_SACK_S = 2.2         # с мешком перед ношей — 22 тика. ДОЛГ: число ляжет полем map.meet.yield_loaded_ticks (геймдизайнер
+                          # 06.12; схему вливает ядро, заявка docs/студия/заявки/2026-12-06-ядро-уступка-с-ношей.md). Как
+                          # вольют — брать оттуда тем же lost_expect, константу убрать
 LEGS_MM, LEGS_DEG = 0.1, 0.05   # проход плечом: ноги и таз — ровно ходьба
 LOOP_SEAM = 1e-5          # петля: последний ключ равен первому (как в clips.py)
 HAND_MM = 5.0
@@ -135,19 +143,6 @@ def copy_pose(ps):
     q.hips_pos = ps.hips_pos.copy()
     q.prop_pos = ps.prop_pos.copy()
     return q
-
-
-def sack_carry():
-    """Только для отдельной пробы: посадка мешка из сборки аниматора (out/chr_man.json). В общей сборке — из ctx."""
-    path = os.path.join(HERE, "out", "chr_man.json")
-    if not os.path.exists(path):
-        return None
-    with open(path) as fh:
-        c = json.load(fh)["props"]["sack"]["carry"]
-    x, y, z, w = c["prop_in_bone"]["quat_xyzw"]
-    m = Quaternion((w, x, y, z)).to_matrix().to_4x4()
-    m.translation = Vector(c["prop_in_bone"]["pos"])
-    return c["bone"], m
 
 
 def loop_carrier(P, N):
@@ -249,10 +244,25 @@ def probe(clips):
                 ps.G["RightUpperLeg"] = G.Rz(20.0) @ ps.G["RightUpperLeg"]
         C = clips["anm_meet_yield_sack_l"]
         C["carrier"] = [(t, 0.5 * x, z) for t, x, z in C["carrier"]]   # вбок вдвое меньше
-        t1, x1, z1 = C["carrier"][-1]                             # и на 8 кадров дольше: стоит на месте
-        for i in range(1, 9):
-            C["poses"].append(C["poses"][-1])
-            C["carrier"].append((t1 + i / FPS, x1, z1))
+        stand_longer(C)                                           # и на 8 кадров дольше: стоит на месте
+    # налегке — порчи тех же проверок, что выше ловятся только с мешком (досмотр 06.12: без клипов с мешком отдельная
+    # проба писала «не поймана: legs_clear, lost_time, passer_wall»), и пропавшее поле ядра
+    stand_longer(clips["anm_meet_yield_spot_l"])                  # lost_time: стоит на 8 кадров дольше
+    C = clips["anm_meet_yield_spot_r"]
+    C["yield_field"] = ("map", "meet", "yield_ticks_probe")       # lost_field: поля ядра нет — «мимо», а не 1,5 с молча
+    C["passer_x"] = 0.60                                          # passer_wall: встречный налегке за своей полосой
+    P = clips["anm_meet_yield_r"]["poses"]
+    p6 = copy_pose(P[6])                                          # legs_clear: правое бедро к левой ноге в 0,2 с — там
+    p6.G["RightUpperLeg"] = G.Rz(20.0) @ p6.G["RightUpperLeg"]     # ноги ближе всего (119,7 мм); на кадре 50 стопы
+    P[6] = p6                                                     # разнесены, и 20° их не сводили
+
+
+def stand_longer(C, n=8):
+    """Подсадка: уступка стоит на месте ещё n кадров — дольше, чем ядро держит уступающего."""
+    t1, x1, z1 = C["carrier"][-1]
+    for i in range(1, n + 1):
+        C["poses"].append(C["poses"][-1])
+        C["carrier"].append((t1 + i / FPS, x1, z1))
 
 
 # ---------------------------------------------------------------- проверки по готовому GLB
@@ -315,20 +325,36 @@ def longest_run(flags):
     return best
 
 
-def lost_expect(load):
-    """Сколько уступка стоит против ходьбы по ядру (с): (секунды, откуда). Налегке — map.meet.yield_ticks × тик, если
-    поле есть, иначе LOST_S; с ношей — LOST_SACK_S (поле уступки с ношей в map.meet заведёт ядро)."""
-    if load:
-        return LOST_SACK_S, "LOST_SACK_S (22 тика)"
+def balance_num(path):
+    """Число поля баланса: path = (файл без .json, раздел, …, поле) -> (число, None) или (None, почему нет)."""
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    name = "balance/%s.json: %s" % (path[0], ".".join(path[1:]))
     try:
-        with open(os.path.join(root, "balance", "map.json"), encoding="utf-8") as f:
-            ticks = json.load(f)["meet"]["yield_ticks"]["v"]
-        with open(os.path.join(root, "balance", "time.json"), encoding="utf-8") as f:
-            tick = json.load(f)["clock"]["tick_seconds"]["v"]
-        return ticks * tick, "map.meet.yield_ticks"
-    except (OSError, KeyError, ValueError):
-        return LOST_S, "LOST_S (15 тиков)"
+        with open(os.path.join(root, "balance", path[0] + ".json"), encoding="utf-8") as f:
+            node = json.load(f)
+        for key in path[1:]:
+            node = node[key]
+        v = node["v"]
+    except (OSError, ValueError) as e:
+        return None, "%s — файл не читается (%s)" % (name, type(e).__name__)
+    except (KeyError, TypeError):
+        return None, "%s — поля нет" % name
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+        return None, "%s — не число больше нуля: %r" % (name, v)
+    return v, None
+
+
+def lost_expect(load, field=YIELD_FIELD):
+    """Сколько уступка стоит против ходьбы по ядру (с): (секунды, откуда) или (None, почему нет) — тогда lost_field и
+    lost_time «мимо». Налегке — поле field (map.meet.yield_ticks) × clock.tick_seconds; с ношей — LOST_SACK_S (долг до
+    поля map.meet.yield_loaded_ticks)."""
+    if load:
+        return LOST_SACK_S, "LOST_SACK_S (22 тика; долг — поле map.meet.yield_loaded_ticks)"
+    ticks, why = balance_num(field)
+    tick, why_t = balance_num(TICK_FIELD)
+    if ticks is None or tick is None:
+        return None, why or why_t
+    return ticks * tick, ".".join(field[1:])
 
 
 def check_glb(path, clips):
@@ -422,7 +448,8 @@ def check_glb(path, clips):
                 near = near[np.abs(near[:, 2] - pz) < 0.7]          # дальше 0,7 м вдоль тропы — не встреча
                 if len(near):
                     pbvh = BVHTree.FromPolygons([tuple(p) for p in pv], tri_body)
-                    for x in PASSER_X:                 # встречный на x от оси тропы, в сторону от уступающего
+                    for x in gap_pass:                 # встречный на x от оси тропы, в сторону от уступающего: и на
+                        # passer_x клипа, если его нет в PASSER_X (до 06.12 там оставалось 9 м — passer «в норме» без замера)
                         for p in near - np.array([C["side"] * x, 0.0, 0.0]):
                             hit = pbvh.find_nearest(Vector(p), 0.5)
                             if hit[0] is None:
@@ -512,7 +539,7 @@ def check_glb(path, clips):
             dur = times[-1]
             fwd = car[-1][2] - car[0][2]
             lost = dur - fwd / P["v"]
-            lost_want, lost_ref = lost_expect(C["load"])
+            lost_want, lost_ref = lost_expect(C["load"], C.get("yield_field", YIELD_FIELD))
             ta = plan.ph0 * Tw
             tb = (plan.ph1 % 1.0) * Tw or Tw
             Wr0, Wr1 = R.world_mats(gl, ref, ta), R.world_mats(gl, ref, tb)
@@ -526,13 +553,15 @@ def check_glb(path, clips):
             j1 = max(float(np.linalg.norm((Wf[-1][i][:3, 3] - Wf[-2][i][:3, 3]) - (Wr1[i][:3, 3] - Wr1p[i][:3, 3])))
                      for i in bone_idx) * 1000
             r.update(lateral_hips_m=round(lat, 3), lateral_feet_m=round(float(np.max(-s * track[:, :, 0])), 3),
-                     forward_m=round(fwd, 4), lost_s=round(lost, 3), lost_expect_s=[round(lost_want, 3), lost_ref],
+                     forward_m=round(fwd, 4), lost_s=round(lost, 3),
+                     lost_expect_s=[None if lost_want is None else round(lost_want, 3), lost_ref],
                      off_path_s=round(longest_run(off_path) / FPS, 3),
                      seam_start_mm=round(s0[0], 3), seam_start_deg=round(s0[1], 3),
                      seam_end_mm=round(s1[0], 3), seam_end_deg=round(s1[1], 3),
                      seam_speed_jump_mm_per_frame=[round(j0, 2), round(j1, 2)],
                      seam_against="%s в %.3f и %.3f с" % (C["ref"], ta, tb),
-                     passer_gap_min_mm={"%.2f" % x: [round(1000 * v[0], 1), round(v[1], 3)] for x, v in gap_pass.items()},
+                     passer_gap_min_mm={"%.2f" % x: [round(1000 * v[0], 1), None if v[1] is None else round(v[1], 3)]
+                                        for x, v in gap_pass.items()},
                      passer_load_gap_min_mm={"%.2f" % x: [round(1000 * v[0], 1), None if v[1] is None else round(v[1], 3)]
                                              for x, v in gap_load.items()},
                      wall_far_m=round(wall_far, 4), wall_gap_mm=round(1000 * (WALL_M - wall_far), 1),
@@ -541,7 +570,8 @@ def check_glb(path, clips):
                                        load=round(C["passer_load_x"] + hw_load, 3) if hw_load is not None else None))
             ok.update(walk_seam=max(s0[0], s1[0]) <= SEAM_MM and max(s0[1], s1[1]) <= SEAM_DEG,
                       lateral=LATERAL_M[0] <= lat <= LATERAL_M[1],
-                      lost_time=abs(lost - lost_want) <= LOST_TOL,
+                      lost_field=lost_want is not None,
+                      lost_time=lost_want is not None and abs(lost - lost_want) <= LOST_TOL,
                       passer=gap_pass[C["passer_x"]][0] * 1000 >= PASSER_GAP_MM)
             if hw_load is not None:
                 ok.update(passer_load=gap_load[C["passer_load_x"]][0] * 1000 >= PASSER_GAP_MM)
@@ -864,19 +894,13 @@ def main():
     part_obs = {n: B.make_object(mb, arm_ob, mat) for n, mb in parts.items()}
     objs = list(part_obs.values())
     sack = B.props()["sack"]
-    sack.carry = sack_carry()
-    prop_obs = {}
-    if sack.carry is not None:
-        prop_obs["sack"] = B.make_object(sack.mb, arm_ob, mat)
-        objs.append(prop_obs["sack"])
-    else:
-        print("MEET нет out/chr_man.json — клипы с мешком пропущены (сначала clips.py)")
+    sack.carry = ("UpperChest", L.carry_relation(sack, parts["chr_body"]))   # как в clips.py: полная и без общей сборки
+    prop_obs = {"sack": B.make_object(sack.mb, arm_ob, mat)}
+    objs.append(prop_obs["sack"])
     ctx = dict(arm_ob=arm_ob, key_db=None, parts=parts, part_obs=part_obs, props={"sack": sack}, prop_obs=prop_obs,
                hand_obs={}, mat=mat, probe=A.probe, bake=bake, fps=FPS, jitter=A.jitter)
     t1 = time.perf_counter()
-    refs = [G.walk_params("field")]                           # ходьба для сверки шва (в общей сборке её печёт clips.py)
-    if sack.carry is not None:
-        refs.append(dict(G.walk_params("sack"), prop=sack))
+    refs = [G.walk_params("field"), dict(G.walk_params("sack"), prop=sack)]   # ходьба для сверки шва (в общей — clips.py)
     for P in refs:
         W = G.Walk(P)
         N = P["frames"]
