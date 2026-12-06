@@ -53,6 +53,7 @@ REST_MM = 5.0           # бревно на плече не висит: в ка�
 LOOP_EPS = 1e-5         # первый и последний кадр петли
 WALK_COM_MM = 30.0      # ходьба: центр масс с половиной бревна над опорой — как без ноши, ± 3 см (вбок и вперёд)
 BAL_MM = 0.0            # стоя: центр масс над опорой с запасом не меньше
+LIFT_BAL_MM = 3.0       # подбор подъёма (не порог): запас ниже этого — таз левее, пока не станет этим (мужчина 1,70 — 5,8)
 NAMES = dict(wait="anm_logpair_wait-loop", lift="anm_logpair_lift", walk="anm_logpair_walk-loop",
              lower="anm_logpair_lower")
 
@@ -79,21 +80,36 @@ def free_of(hold):
     return {sd for sd, hn in ((+1, "LeftHand"), (-1, "RightHand")) if hold.get(hn) is None}
 
 
-def compute(skin, guard=None):
-    ref = LP.field_reference()
-    xb, ycar, hr = LP.solve_walk(skin, ref)
-    c_loc = LP.carry_local(ycar)
-    P = LP.pair_walk_params(xb, c_loc, hr)
+def compute(skin, guard=None, height=S.REF_H):
+    """Позы четырёх клипов для роста height: мужчина в масштабе — стойка, путь бревна, хваты и посадка ×рост/1,70."""
+    k = height / S.REF_H
+    ref = LP.field_reference(height)
+    xb, ycar, hr = LP.solve_walk(skin, ref, height=height)
+    c_loc = LP.carry_local(ycar, height)
+    P = LP.pair_walk_params(xb, c_loc, hr, height)
     W = LP.PairWalk(P)
     wp, wi = LP.walk_cycle(W)
     wp[-1], wi[-1] = wp[0], wi[0]
-    grip_r = LP.wrist_of(*LP.grip(*LP.CARRY_GRIP))
-    rig = LP.Rig()
+    grip_r = LP.wrist_of(*LP.grip(*LP.carry_grip(k)), k)
+    rig = LP.Rig(height=height)
     wait = LP.Wait(rig)
     wt = [wait.pose(f) for f in range(wait.N + 1)]
     wt[-1] = wt[0]
     lf = LP.PairLift(rig, skin, c_loc, xb, hr)
     lt = [lf.pose(f) for f in range(lf.N + 1)]
+    dx, m = 0.0, lift_margin(lt, lf, rig)
+    want = LIFT_BAL_MM / 1000
+    if m < want:
+        # телом легче (ниже ростом) — 78 кг бревна перевешивают к правой ноге: таз дальше от бревна, пока запас не want;
+        # секущая — запас почти линеен по сдвигу. У кого запаса хватает (1,70 и выше), подъём не меняется
+        d0, m0, d = 0.0, m, 0.01
+        for _ in range(6):
+            lf = LP.PairLift(rig, skin, c_loc, xb, hr, dx=d)
+            lt = [lf.pose(f) for f in range(lf.N + 1)]
+            dx, m = d, lift_margin(lt, lf, rig)
+            if abs(m - want) < 3e-4 or abs(m - m0) < 1e-9:
+                break
+            d0, m0, d = d, m, d + (want - m) * (d - d0) / (m - m0)
     gs = {}
     if guard is not None:       # свободная кисть не входит в своё тело (guard.py): рука отходит от полы, бедра, голени
         # шов: ожидание (кадр 0) → подъём (кадр 0); опускание кончается тем же кадром. Конец подъёма — не поза ходьбы
@@ -105,7 +121,7 @@ def compute(skin, guard=None):
     if guard is not None:
         gs["lower"] = gs["lift"]
     fe = int(round(lf.TAKEN * LP.FPS))
-    ground = Vector((LP.X_GROUND, LP.R_LOG, 0.0))
+    ground = Vector((LP.X_GROUND * k, LP.R_LOG, 0.0))
     C = dict(
         wait=dict(poses=[p for p, _ in wt], hold=[h for _, h in wt], loop=True, v=0.0, rest=[False] * (wait.N + 1),
                   heels=[wait.heels(f) for f in range(wait.N + 1)], static=ground),
@@ -120,7 +136,8 @@ def compute(skin, guard=None):
     )
     for k, st in gs.items():
         C[k]["guard"] = st
-    meta = dict(ref=ref, x_bias=xb, head_roll=hr, carry_y=ycar, c_loc=c_loc, P=P, W=W, rig=rig, lf=lf, ground=ground)
+    meta = dict(ref=ref, x_bias=xb, head_roll=hr, carry_y=ycar, c_loc=c_loc, P=P, W=W, rig=rig, lf=lf, ground=ground,
+                lift_dx=dx)
     return C, meta
 
 
@@ -141,15 +158,15 @@ def digest(C):
     return h.hexdigest()
 
 
-def prepare(skin, probe_on, guard=None):
+def prepare(skin, probe_on, guard=None, height=S.REF_H):
     """Позы, события, (подсадка), равновесие и повтор: второй расчёт с нуля обязан дать побайтно те же позы."""
-    C, meta = compute(skin, guard)
+    C, meta = compute(skin, guard, height)
     set_events(C, meta)
     d1 = digest(C)
     if probe_on:
         probe(C, meta)
     bal, bal_ok = balance(C, meta)
-    C2, _ = compute(skin, guard)
+    C2, _ = compute(skin, guard, height)
     if probe_on:                                                 # подсадка повтора: таз на 0,1 мм в одном кадре
         ps = C2["wait"]["poses"][5]
         ps.hips_pos = ps.hips_pos + Vector((0, 0.0001, 0))
@@ -193,6 +210,16 @@ def probe(C, meta):
 
 
 # ---------------------------------------------------------------- равновесие (по позам)
+def lift_margin(lt, lf, rig):
+    """Наименьший запас равновесия подъёма (м) по всем окнам — как balance(), до стража рук; lt — (поза, хват)."""
+    half, poly, m = LP.LogHalf(), rig.support(), 9.0
+    for f, (ps, _) in enumerate(lt):
+        free = window(f / LP.FPS, lf) == "free"
+        c = L.total_com(ps, None if free else half, None if free else ps.prop_world())
+        m = min(m, L.support_margin(poly, c.x, c.z))
+    return m
+
+
 def window(tl, lf):
     """Окно равновесия по времени подъёма: free — тело; ground — руки на бревне, оно ещё на земле; loaded — тело и 78 кг;
     heave — рывок на плечо. Проверяются все (ground и heave — с полным весом)."""
@@ -342,6 +369,8 @@ def clip_json(k, c, meta, bal):
 
 def section_json(meta, skin):
     lf, rs, W = meta["lf"], meta["rig"].stats, meta["W"]
+    k = meta["rig"].k                                  # рост/1,70: стойка, посадка и хват — в масштабе человека
+    st = lambda s: [round(s[0] * k, 4), round(s[1] * k, 4), s[2]]     # noqa: E731
     ev = {NAMES[k]: dict(type=t, t=round(f / LP.FPS, 4), frame=f, prop_from_root=CL.mat_json(Matrix.Translation(meta["ground"])))
           for k, t, f in (("lift", "taken", int(round(lf.TAKEN * LP.FPS))), ("lower", "laid", lf.N - int(round(lf.TAKEN * LP.FPS))))}
     return dict(
@@ -352,11 +381,11 @@ def section_json(meta, skin):
                            "пути; сдвиг фазы между двоими 0",
                  ground_axis_from_root=[round(x, 4) for x in meta["ground"]]),
         events=ev, next_clip=NEXT, playback=PLAYBACK,
-        solve=dict(pelvis_left_of_feet_m=round(meta["x_bias"], 4), head_roll_left_deg=round(meta["head_roll"], 2),
-                   carry_axis_y_rest_m=round(meta["carry_y"], 4), carry_axis_rest_xz_m=list(LP.CARRY_XZ),
+        solve=dict(pelvis_left_of_feet_m=round(meta["x_bias"], 4), lift_pelvis_left_extra_m=round(meta["lift_dx"] * k, 4), head_roll_left_deg=round(meta["head_roll"], 2),
+                   carry_axis_y_rest_m=round(meta["carry_y"], 4), carry_axis_rest_xz_m=[round(x * k, 4) for x in LP.CARRY_XZ],
                    carry_in_RightShoulder=[round(x, 5) for x in meta["c_loc"]],
-                   right_grip_carry=dict(angle_deg=LP.CARRY_GRIP[0], along_m=LP.CARRY_GRIP[1]),
-                   stance=dict(left=list(LP.STANCE[1]), right=list(LP.STANCE[-1]), pelvis_ahead_of_ankles_m=LP.HZ0),
+                   right_grip_carry=dict(angle_deg=LP.CARRY_GRIP[0], along_m=round(LP.CARRY_GRIP[1] * k, 4)),
+                   stance=dict(left=st(LP.STANCE[1]), right=st(LP.STANCE[-1]), pelvis_ahead_of_ankles_m=round(LP.HZ0 * k, 4)),
                    lift_arc={kk: round(v, 4) for kk, v in lf.arc.items()},
                    walk_reach_margin_mm=round(1000 * getattr(W, "reach", 0.0), 1), walk_gap_min_mm=LP.walk_contacts(W, skin),
                    rig=dict(knee_max_deg=round(rs["knee_max"], 1), ankle_dorsi_max_deg=round(rs["dorsi_max"], 1),
@@ -369,9 +398,10 @@ def man_clips(ctx):
     Новых сеток не добавляет: бревно рисует окно. -> got: clips={имя: act, check, json}, json — раздел chr_man.json."""
     t0 = time.perf_counter()
     parts = ctx["parts"]
-    skin = LP.Skin([parts["chr_body"], parts["chr_hair"], parts["chr_beard"]])
-    guard = GD.Guard(ctx.get("guard_body", parts["chr_body"]), ctx.get("height", S.REF_H))     # без подсадки
-    C, meta, bal, bal_ok, repeat_ok = prepare(skin, bool(ctx.get("probe")), guard)
+    H = ctx.get("height", S.REF_H)                               # рост: кожа, стойка и подбор — человека
+    skin = LP.Skin([parts["chr_body"], parts["chr_hair"], parts["chr_beard"]], H)
+    guard = GD.Guard(ctx.get("guard_body", parts["chr_body"]), H)     # без подсадки
+    C, meta, bal, bal_ok, repeat_ok = prepare(skin, bool(ctx.get("probe")), guard, height=H)
     out = {}
     for k, c in C.items():
         name = NAMES[k]

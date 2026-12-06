@@ -29,6 +29,11 @@ sys.dont_write_bytecode = True        # не писать __pycache__ рядом
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "blender"))
+if __name__ == "__main__":
+    # clips.py идёт сценарием Blender (__main__), а сборки клипов берут «import clips as CL» — пусть это будет он же, а
+    # не вторая копия модуля, где HGT и всё, что ставит main, осталось по умолчанию (02.12: проверка подола в клипах
+    # бревна у Завида 1,65 мерила в росте 1,70 — кольцо у паха не отсекалось, 18 «протыканий»)
+    sys.modules["clips"] = sys.modules[__name__]
 
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
@@ -60,6 +65,9 @@ FLIP_DEG_S = 1000.0     # ни одна кость не вертится быс�
 BAL_MM = 0.0            # центр масс над опорой с запасом не меньше этого
 WALK_COM_MM = 30.0      # с ношей центр масс над опорой — как без ноши, ± 3 см
 LOOP_SEAM = 1e-5        # петля: последний ключ равен первому (иначе на стыке рывок)
+COM_MARGIN_MM = 3.0     # подбор равновесия с мешком держит центр масс на 3 мм внутри допуска
+SACK_LEAN_MAX = 15.0    # подбор: корпус с мешком вперёд не больше чем ещё на 15°
+HZ_LOAD_MAX = 0.08      # подбор: таз под мешком вперёд не больше 8 см
 HGT = 1.70              # рост собранного человека (main ставит из people.json); проверки по GLB меряют в нём
 
 LOOPS = ("field", "road", "log", "sack", "stand")
@@ -91,8 +99,9 @@ def args():
 def bake(arm_ob, name, poses, key_db=None, key_val=0.0):
     """Позы кадров -> действие Blender: повороты всех костей (кватернионы), места Hips и Prop, ключ на каждый кадр.
     key_db — ключи формы тела: вес ключа подола пишется в то же действие и явно в каждом клипе (1 сидя, 0 в остальных),
-    иначе Godot оставил бы вес от прошлого клипа."""
-    RL = S.rest_local()
+    иначе Godot оставил бы вес от прошлого клипа. Исходная поза — тела роста позы (места Hips и Prop — от его суставов):
+    у Третьяка 1,75 исходная 1,70 подняла бы таз на разницу суставов."""
+    RL = S.rest_local(poses[0].h)
     act = bpy.data.actions.new(name)
     act.use_fake_user = True
     if arm_ob.animation_data is None:
@@ -235,6 +244,53 @@ def walk_com_offset(poses, infos, prop=None):
         sz = sum(sum(p.z for p in f["sole"]) / len(f["sole"]) for f in st) / len(st)
         vals.append(c.z - sz)
     return sum(vals) / len(vals)
+
+
+def sack_lean(P, field_off):
+    """Мешок тот же, а тело ниже и легче или полы толще (мешок сидит дальше назад) — центр масс с мешком уходит назад.
+    Корпус вперёд подбором, пока центр масс не станет над опорой как без ноши в допуске (WALK_COM_MM − COM_MARGIN_MM).
+    Кто и без подбора в допуске (носильщик 1,70 летом), тому клип прежний. -> P, W, poses, infos."""
+    def run(extra):
+        Q = dict(P, lean=P["lean"] + extra)
+        W, poses, infos = loop_poses(Q)
+        return (Q, W, poses, infos), 1000 * (walk_com_offset(poses, infos, Q.get("prop")) - field_off)
+    got, d = run(0.0)
+    if abs(d) <= WALK_COM_MM or d > 0:
+        return got
+    lo, hi, best = 0.0, SACK_LEAN_MAX, None
+    for _ in range(8):
+        mid = 0.5 * (lo + hi)
+        g_, d = run(mid)
+        if d < -(WALK_COM_MM - COM_MARGIN_MM):
+            lo = mid
+        else:
+            hi, best = mid, g_
+    return best or run(hi)[0]
+
+
+def lift_solved(kind, sack, body, H, abd_extra=0.0):
+    """Подъём или опускание мешка. Руки висят дальше от тела на abd_extra (свита, кожух). Если с мешком центр масс
+    выходит из опоры (тело ниже и легче, мешок дальше назад), таз под мешком вперёд подбором (Lift.hz_load, как у
+    женщины), пока запас не станет COM_MARGIN_MM. Кто и без подбора в опоре — клип прежний. -> lf, poses, infos."""
+    def run(hz):
+        lf = L.Lift(kind, sack, body, H)
+        lf.abd -= abd_extra
+        lf.hz_load += hz
+        lf.setup(sack.carry[1])
+        poses, infos = lf.poses()
+        return (lf, poses, infos), lift_balance(lf, poses)["loaded"]
+    got, m = run(0.0)
+    if m is None or m >= BAL_MM:
+        return got
+    lo, hi, best = 0.0, HZ_LOAD_MAX, None
+    for _ in range(8):
+        mid = 0.5 * (lo + hi)
+        g_, m = run(mid)
+        if m < BAL_MM + COM_MARGIN_MM:
+            lo = mid
+        else:
+            hi, best = mid, g_
+    return best or run(hi)[0]
 
 
 def lift_balance(lf, poses):
@@ -582,7 +638,7 @@ def main():
     t1 = time.perf_counter()
     clips, acts, info_out = {}, {}, {}
     keys = A.clips.split(",")
-    walk_ref = {}
+    walk_ref, walk_over = {}, {}
     for key in keys:
         if key in {k for k, _, _ in EXTRA}:                   # свои сборки — ниже, по договору man_clips
             continue
@@ -612,9 +668,9 @@ def main():
             clips[name] = dict(P=P, anim=name + "-loop", loop=True, load=None, home=key)
             continue
         if key in LIFTS:
-            lf = L.Lift(LIFTS[key], sack, parts["chr_body"], H)
-            lf.setup(sack.carry[1])
-            poses, infos = lf.poses()
+            # свита и кожух: руки висят дальше от полы (подсадка — без этого, кисть обязана войти в полу)
+            lf, poses, infos = lift_solved(LIFTS[key], sack, parts["chr_body"], H,
+                                           0.0 if A.probe else B.coat_arm_abd(A.season))
             if A.probe:
                 probe(key, None, poses, lf)
             P = dict(lf.P, frames=lf.N, fps=L.FPS, v=0.0)
@@ -643,7 +699,13 @@ def main():
         P = G.stand_params(H) if key == "stand" else G.walk_params(key, H)
         if P.get("load"):
             P["prop"] = props[P["load"]]
-        W, poses, infos = loop_poses(P)
+        if not A.probe:                                   # свита и кожух толще рубахи: руки отведены дальше
+            P["arm_abd"] = P["arm_abd"] + B.coat_arm_abd(A.season)
+        if key == "sack" and "field" in walk_ref:         # равновесие с мешком — подбором наклона (sack_lean)
+            P, W, poses, infos = sack_lean(P, walk_ref["field"])
+        else:
+            W, poses, infos = loop_poses(P)
+        walk_over[key] = {kk: P[kk] for kk in ("arm_abd", "lean") if kk in P}     # те же числа — встречным
         if A.probe:
             probe(key, P, poses)
             if key == "road":                                 # шов петли: последний кадр не равен первому
@@ -675,7 +737,9 @@ def main():
     # страж кисти (guard.py) смотрит на тело без подсадки: толстая кисть подсадки обязана войти в тело, а не увести руку
     guard_body = B.build(H, man=A.man, season=A.season)["chr_body"] if A.probe else parts["chr_body"]
     ctx = dict(arm_ob=arm_ob, key_db=key_db, parts=parts, part_obs=part_obs, props=props, prop_obs=prop_obs,
-               hand_obs=hand_obs, mat=mat, probe=A.probe, bake=bake, fps=30, guard_body=guard_body)
+               hand_obs=hand_obs, mat=mat, probe=A.probe, bake=bake, fps=30, guard_body=guard_body,
+               height=H,     # рост — во все клипы
+               walk_over=walk_over)          # ходьба встречных — с теми же отводом рук и наклоном с мешком
     extra = {}
     for key, modname, section in EXTRA:
         if key in keys:
@@ -732,7 +796,10 @@ def main():
     chk = check_glb(glb, {n: C for n, C in clips.items() if "home" not in C}, props)
     home = {C["home"]: dict(P=C["P"], anim=C["anim"], pose=C["home"]) for C in clips.values() if "home" in C}
     if home:                                          # позы дома — по коже с ключом формы (poses_build.Skin)
-        hk = PB.check_glb(glb, home, dict(spindle_grip_rest=list(grip_rest)))
+        # меряют в росте человека; ткань туловища — не ниже колен (рубаха 0,556, свита 0,515, кожух 0,505 роста 1,70):
+        # ниже — сапог, даже если цвет его потёртости совпал с цветом пояса (сапоги Завида, допуск цвета 0,02)
+        hk = PB.check_glb(glb, home, dict(spindle_grip_rest=list(grip_rest), k=H / S.REF_H, torso_min_y=0.45,
+                                          shoe_col=B.COL["shoe"]))     # обувь человека: у Третьяка и Завида #4A3428
         for n, C in clips.items():
             if "home" in C:
                 chk["clips"][n] = hk["clips"][C["home"]]
@@ -749,8 +816,7 @@ def main():
         r_.update({kk: vv for kk, vv in m_.items() if kk != "checks"})
         r_["checks"].update(m_["checks"])
         r_["verdict"] = "в норме" if all(r_["checks"].values()) else "мимо"
-    chk["men_check"] = dict(mc_meta, seconds=round(time.perf_counter() - t35, 1),
-                            missing=[n_ for n_ in chk["clips"] if n_ not in mc])
+    chk["men_check"] = dict(mc_meta, missing=[n_ for n_ in chk["clips"] if n_ not in mc])    # время — в _build.json
     t4 = time.perf_counter()
     with open(glb, "rb") as fh:
         sha = hashlib.sha256(fh.read()).hexdigest()
@@ -791,7 +857,7 @@ def main():
                        **{k: v for k, v in info_out[n].items() if k != "playback_rule"}) for n, C in clips.items()},
         checks=chk, glb=dict(bytes=info["bytes"], sha256=sha, nodes=len(info["nodes"])),
         seconds=dict(figure=round(t1 - t0, 2), clips=round(t2 - t1, 2), export=round(t3 - t2, 2),
-                     check=round(t4 - t3, 2)))
+                     check=round(t4 - t3, 2), men_check=round(t4 - t35, 1)))
     for mod, got, section in extra.values():
         stats["clips"].update({n_: gc_["json"] for n_, gc_ in got["clips"].items()})
         stats[section] = got["json"]
