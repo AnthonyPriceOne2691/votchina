@@ -595,22 +595,28 @@ def build_izba(A, seed, mat, name):
     # (слово владельца 30.11): дым выходит через волоковые окна и верхнюю треть открытой двери. Середина — в осях
     # Godot; normal — наружу из стены (дым сначала прижат к стене). Середина — снаружи наружной плоскости стены на
     # радиус молодого комка и 3 см (vroof.R_OUT): комок рождается целиком снаружи. Дымник — только с --smoke on.
+    # width — ширина проёма вдоль стены, м (клиент 06.12): окно — по тёмному проёму, дверь — как width_m в doors;
+    # середины комков — по ширине до ±(width/2 − 0,25), край комка доходит до косяка (окно игры и vsmoke).
     smoke = []
     if "smoke" in S and S["smoke"].mb.V:
         sv = S["smoke"].mb.V
         zt = max(v.z for v in sv)
         top = [v for v in sv if v.z > zt - 0.06]
         smoke.append(dict(center=[round(sum(v.x for v in top) / len(top), 3), round(zt, 3),
-                                  round(-sum(v.y for v in top) / len(top), 3)], kind="дымник"))
+                                  round(-sum(v.y for v in top) / len(top), 3)], kind="дымник",
+                          width=round(max(v.x for v in top) - min(v.x for v in top), 3)))
     for kind, h0, h1 in holes:
         wv = S["window"].mb.V[h0:h1]
         wx, wy, wz = (sum(v[i] for v in wv) / len(wv) for i in range(3))
         nx, ny = (1.0 if wx > 0 else -1.0, 0.0) if abs(wx) > abs(wy) else (0.0, 1.0 if wy > 0 else -1.0)
         c = vroof.source_point(body, (wx, wy, wz), (nx, ny))
-        smoke.append(dict(center=[round(c.x, 3), round(c.z, 3), round(-c.y, 3)], kind=kind, normal=[nx, 0.0, -ny]))
+        along = [v.x * -ny + v.y * nx for v in wv]            # вдоль стены
+        smoke.append(dict(center=[round(c.x, 3), round(c.z, 3), round(-c.y, 3)], kind=kind, normal=[nx, 0.0, -ny],
+                          width=round(max(along) - min(along), 3)))
     dz = max(v.z for v in dv)                              # дверь: верхняя треть проёма, снаружи стены
     c = vroof.source_point(body, (dcx, dcy, dz - 0.25), (0.0, dside))
-    smoke.append(dict(center=[round(c.x, 3), round(c.z, 3), round(-c.y, 3)], kind="дверь", normal=[0.0, 0.0, -dside]))
+    smoke.append(dict(center=[round(c.x, 3), round(c.z, 3), round(-c.y, 3)], kind="дверь", normal=[0.0, 0.0, -dside],
+                      width=round(A.door_w, 3)))
     # Контур основания (vbase; ядро займёт клетки, окно вытолкнет фигуры): сруб с концами брёвен, дверью, окнами и
     # цоколем; крыльцо; кучи — по рамкам их GLB на своих местах. Куча — не ближе 3 см к срубу и крыльцу (физика:
     # «ничто не проходит сквозь другое»), подсадка — куча брёвен, сдвинутая к срубу, обязана попасться.

@@ -80,8 +80,22 @@ SHELTER = 0.45      # доля полевого ветра в деревне с�
 ALPHA = {"day": 0.35, "morning": 0.6, "evening": 0.6, "winter": 0.6}
 DOWN_U, DOWN_K, DOWN_REACH = 2.0, 0.2, 2.5
 WINDWARD_U = 1.7    # м/с у окна
-LID_CALM, LID_SPREAD = 18.0, 2.5
+LID_CALM, LID_SPREAD = 12.0, 2.5   # 06.12: 18 → 12 — до 16 м ось всплывала 19–29 с при жизни 12–14 с
 U_LIFE = 2.0        # м/с у окна: на таком ветре столб живёт вдвое короче
+# Пелена (06.12; клиент: «до крышки не доходит» — при крышке 15 м видимый верх был 8–9 м). В инверсию комок доходит до
+# крышки к LID_AGE своей жизни, пока ещё густой; под крышкой стареет в LID_SLOW раз медленнее и держится пеленой:
+# k растёт плавно 1 → LID_SPREAD, LID_K_RATE в секунду (как у клиента: скачок давал прыжок комков вбок), с k растёт
+# и предел разброса SPREAD[1]·k; клубы пелены — по горизонтали, по вертикали — LID_FLAT от разброса вбок, крупнее
+# (×(1 + LID_GROW) у пелены целиком) и реже; ставятся и по времени, раз в LID_DT с: где дым стоит, там он копится.
+# Жизнь — не дольше LID_TMAX прежней.
+LID_AGE, LID_SLOW, LID_K_RATE = 0.45, 3.0, 0.6
+LID_FLAT, LID_GROW, LID_DT, LID_TMAX = 0.35, 0.6, 1.0, 2.0
+LID_U = (0.2, 0.8)  # м/с у проёма: пелена в полную силу до первого, со второго дым под крышкой не задерживается —
+                    # ветер мешает воздух: живёт и стареет, как без крышки (сама крышка остаётся). Без этого утром у
+                    # двери при 3 и 8 м/с полевого ветра шлейф тянулся на 23 и 30 м (пелена 12 и 6 с); с ним — 11 и
+                    # 7 м: в лёгкий ветер дым тянется под крышкой лентой, в сильный мешается и короче
+LID_LOOKS = ("morning", "evening", "winter")   # свет с крышкой инверсии; проба судит по нему же
+OPEN_EDGE = 0.25    # м: середины комков — по ширине проёма до ±(ширина/2 − OPEN_EDGE): край комка доходит до косяка
 
 # ---------------------------------------------------------------- клубы (вид)
 R_P = (0.25, 0.75)  # м: радиус клуба у устья и в конце жизни (поперечник 0,5–1,5 м), r² растёт с временем
@@ -136,6 +150,17 @@ def life_time(height, rise=1.0, w0=W0):
     return TAU_W * ((1.0 + height / a) ** 1.5 - 1.0)
 
 
+def _rise_time(dz, w0r, fw, u, tmax, dt=0.02):
+    """Когда ось всплывёт на dz м (всплытие как в plume_path, без вихрей); не успела к tmax — None."""
+    z = t = 0.0
+    while t < tmax:
+        z += w0r * (1.0 + t / TAU_W) ** (-1.0 / 3.0) * fw * math.exp(-t * u / LF) * dt
+        t += dt
+        if z >= dz:
+            return t
+    return None
+
+
 def wind_at(z, look="day"):
     """Доля ветра сцены (полевого, 10 м) у дыма на высоте z над землёй в деревне среди леса."""
     if not PROFILE:
@@ -161,29 +186,43 @@ def plume_path(origin, wind, rise=1.0, height=6.0, seed=1, look="day", life=None
     T = (life if life is not None else life_time(height, rise, w0)) * L["life"]
     if PROFILE and life is None:
         T = T / (1.0 + u0 / U_LIFE)
-    lid = LID_CALM / (1.0 + 1.5 * u0) if (PROFILE and look in ("morning", "evening", "winter")) else None
+    lid = LID_CALM / (1.0 + 1.5 * u0) if (PROFILE and look in LID_LOOKS) else None
     o2 = Vector((float(origin[0]), float(origin[1]), 0.0))
     u = u0
     rng = random.Random(7919 * int(seed) + 101)
     sig_v = (0.15 + 0.08 * u) * sway              # м/с: вихри
     tm = 1.0                                      # с: память вихрей
     fw = (1.0 + u / U1) ** (-1.0 / 3.0)
+    slow = 1.0                                    # во сколько раз медленнее стареет под крышкой
+    if lid is not None:                           # пелена: до крышки — к LID_AGE жизни, пока комок густой
+        vk = 1.0 - _smooth(LID_U[0], LID_U[1], u0)                # сила пелены: в ветер слабее
+        t_lid = _rise_time(lid, w0 * rise, fw, u, T * LID_TMAX)
+        if t_lid is not None:
+            T = T + (min(max(T, t_lid / LID_AGE), T * LID_TMAX) - T) * vk
+        slow = 1.0 + (LID_SLOW - 1.0) * vk
     p = Vector(origin)
     m = Vector((0.0, 0.0, 0.0))
     v0 = Vector(v0)
     zb = s = 0.0
     pts = []
     spread_k = 1.0
-    for i in range(int(math.ceil(T / dt)) + 1):
+    t_l = None                                    # когда ось дошла до крышки
+    n_max = int(math.ceil(T / dt)) + 1 if lid is None else int(math.ceil(T * slow / dt)) + 2
+    for i in range(n_max):
         t = i * dt
+        if lid is not None and t_l is None and zb >= lid:
+            t_l = t
+        age = t / T if t_l is None else t_l / T + (t - t_l) / (T * slow)   # под крышкой стареет медленнее
         sg = sig0 + (GROW[0] * zb + GROW[1] * u * t + GROW[2] * t) * spread_k
-        fade = max(0.0, 1.0 - (t / T) ** 2) ** 2
+        fade = max(0.0, 1.0 - age ** 2) ** 2
         d = d0 * L["dens"] * (sig0 / sg) ** 1.4 * (1.0 + u / 2.5) ** -0.6 * fade
-        pts.append(dict(t=t, p=p.copy(), sig=sg, d=d, age=min(1.0, t / T), s=s))
+        pts.append(dict(t=t, p=p.copy(), sig=sg, d=d, age=min(1.0, age), s=s, k=spread_k, lid=t_l is not None))
+        if lid is not None and age >= 1.0:
+            break
         w = w0 * rise * (1.0 + t / TAU_W) ** (-1.0 / 3.0) * fw * math.exp(-t * u / LF)
-        if lid is not None and zb >= lid:                       # под крышкой инверсии: не всплывает, расплывается
+        if t_l is not None:                                     # под крышкой инверсии: не всплывает, расплывается
             w = 0.0
-            spread_k = LID_SPREAD
+            spread_k = min(LID_SPREAD, spread_k + LID_K_RATE * dt)
         k = sig_v * math.sqrt(2.0 * dt / tm)
         m = m * (1.0 - dt / tm) + Vector((rng.gauss(0.0, k), rng.gauss(0.0, k), 0.5 * rng.gauss(0.0, k)))
         k_w = wind_at(p.z, look) if PROFILE else 1.0
@@ -197,7 +236,8 @@ def plume_path(origin, wind, rise=1.0, height=6.0, seed=1, look="day", life=None
         s += (q - p).length
         p = q
         zb += w * dt
-    return pts, T
+    pts[0]["lid_m"] = 0.0 if lid is None else lid
+    return pts, (T if t_l is None else pts[-1]["t"])
 
 
 def _smooth(a, b, x):
@@ -219,6 +259,26 @@ def _spread(sig, k=SPREAD[0]):
     return min(k * sig, SPREAD[1])
 
 
+def _spread_q(q, k=SPREAD[0]):
+    """Разброс клубов вбок у точки оси q: под крышкой предел растёт вместе с k (пелена)."""
+    return min(k * q["sig"], SPREAD[1] * q.get("k", 1.0))
+
+
+def _veil(q):
+    """Насколько точка оси — пелена: 0 у струи, 1 — k дорос до LID_SPREAD."""
+    return (q.get("k", 1.0) - 1.0) / (LID_SPREAD - 1.0)
+
+
+def _flat(q):
+    """Доля разброса по вертикали: 1 у струи, LID_FLAT у пелены."""
+    return 1.0 - _veil(q) * (1.0 - LID_FLAT)
+
+
+def _radius_q(q, rp=R_P):
+    """Радиус клуба у точки оси q: у пелены крупнее (×(1 + LID_GROW))."""
+    return puff_radius(q["age"], rp) * (1.0 + LID_GROW * _veil(q))
+
+
 def path_stats(pts, origin, wind, look="day", tau0=TAU0, rp=R_P, spk=SPREAD[0]):
     """Числа видимой части струи (клуб гасит через середину не меньше VIS_TAU света): высота оси и верхнего
     края клубов над origin, длина по ветру, путь вдоль оси, сколько секунд дым виден, ширина в конце, наклон
@@ -232,18 +292,24 @@ def path_stats(pts, origin, wind, look="day", tau0=TAU0, rp=R_P, spk=SPREAD[0]):
         if puff_tau(q["age"], u, look, tau0) < VIS_TAU:
             break
         vis.append(q)
+    lid = round(pts[0].get("lid_m", 0.0), 2)
     if not vis:
-        return dict(height_m=0.0, top_m=0.0, length_m=0.0, path_m=0.0, visible_s=0.0, width_end_m=0.0, lean_deg=0.0)
+        return dict(height_m=0.0, top_m=0.0, length_m=0.0, path_m=0.0, visible_s=0.0, width_end_m=0.0, lean_deg=0.0,
+                    lid_m=lid, veil_s=0.0, veil_width_m=0.0)
     last = vis[-1]
+    under = [q for q in vis if q.get("lid")]                    # пелена: видимая часть под крышкой
     q2 = next((q for q in vis if q["s"] >= 2.0), last)
     dv = q2["p"] - o
     lean = math.degrees(math.atan2(Vector((dv.x, dv.y, 0.0)).length, max(dv.z, 1e-6)))
     return dict(height_m=round(max(q["p"].z for q in vis) - o.z, 2),
-                top_m=round(max(q["p"].z + _spread(q["sig"], spk) + puff_radius(q["age"], rp) for q in vis) - o.z, 2),
+                top_m=round(max(q["p"].z + _spread_q(q, spk) * _flat(q) + _radius_q(q, rp) for q in vis) - o.z, 2),
                 length_m=round(max((q["p"] - o).dot(dw) for q in vis), 2),
                 path_m=round(last["s"], 2), visible_s=round(last["t"], 2),
-                width_end_m=round(2.0 * (_spread(last["sig"], spk) + puff_radius(last["age"], rp)), 2),
-                lean_deg=round(lean, 1))
+                width_end_m=round(2.0 * (_spread_q(last, spk) + _radius_q(last, rp)), 2),
+                lean_deg=round(lean, 1), lid_m=lid,
+                veil_s=round(under[-1]["t"] - under[0]["t"], 2) if under else 0.0,
+                veil_width_m=round(2.0 * max(_spread_q(q, spk) + _radius_q(q, rp) for q in under), 2)
+                if under else 0.0)
 
 
 # ---------------------------------------------------------------- вид: EEVEE, материал, клубы
@@ -398,14 +464,18 @@ def _box(name, mat):
     return me
 
 
-def _puffs(pts, seed, wind, look, tau0, rp, spk, body=None, hint=None):
+def _puffs(pts, seed, wind, look, tau0, rp, spk, body=None, hint=None, width=None):
     """Клубы вдоль оси: шаг SP·r внахлёст; где струя толстая — до PUFF_MAX клубов поперёк вразброс; хвост
     рвут порывы (гладкий шум вдоль пути) и редкие пропуски. Случайность — только от seed. body — тело постройки
-    (vroof.Body): клуб, что после разброса вошёл в кровлю или в сруб, выталкивается наружу (hint — куда из сруба)."""
+    (vroof.Body): клуб, что после разброса вошёл в кровлю или в сруб, выталкивается наружу (hint — куда из сруба).
+    width — ширина проёма, м: середины клубов сдвинуты вдоль стены до ±(width/2 − OPEN_EDGE) (сдвиг с рождения).
+    Под крышкой (пелена) разброс ложится по горизонтали, а клубы ставятся и по времени (LID_DT)."""
     rng = random.Random(104729 * int(seed) + 7)
     u = math.hypot(wind[0], wind[1])
     S = pts[-1]["s"]
     gust = [rng.random() for _ in range(int(S / GUST_M) + 3)]
+    a_w = max(0.0, width / 2.0 - OPEN_EDGE) if width else 0.0
+    tw = Vector((-hint[1], hint[0], 0.0)) if (a_w > 0.0 and hint is not None) else None
 
     def gust_at(s):
         x = s / GUST_M
@@ -425,13 +495,17 @@ def _puffs(pts, seed, wind, look, tau0, rp, spk, body=None, hint=None):
         tau = puff_tau(age, u, look, tau0)
         if tau < 0.02:
             break
-        r = puff_radius(age, rp)
+        r = _radius_q(q, rp)
         tear = _smooth(TEAR[0], TEAR[1], age)
-        sp = _spread(q["sig"], spk)
+        sp = _spread_q(q, spk)
+        b = _veil(q)                                       # 0 у струи, 1 у пелены
         tg = pts[min(j + 3, len(pts) - 1)]["p"] - pts[max(j - 3, 0)]["p"]
         tg = tg.normalized() if tg.length > 1e-6 else Vector((0.0, 0.0, 1.0))
         n1 = tg.cross(Vector((0.0, 0.0, 1.0)) if abs(tg.z) < 0.9 else Vector((1.0, 0.0, 0.0))).normalized()
         n2 = tg.cross(n1)
+        if b > 0.0:                                        # пелена: разброс ложится по горизонтали
+            n1 = n1 * (1.0 - b) + Vector((1.0, 0.0, 0.0)) * b
+            n2 = n2 * (1.0 - b) + Vector((0.0, 1.0, 0.0)) * b
         ds = SP[0] * r * (1.0 + SP[1] * age * age)
         n = min(PUFF_MAX, 1 + int((sp / r) ** 2 * 1.2 + rng.random()))
         for _ in range(n):
@@ -441,14 +515,24 @@ def _puffs(pts, seed, wind, look, tau0, rp, spk, body=None, hint=None):
                 continue                                   # порыв вырвал кусок хвоста
             rr = r * k_r
             pos = q["p"] + n1 * g1 + n2 * g2 + tg * (a_ * ds)
+            if b > 0.0:
+                pos = pos + Vector((0.0, 0.0, rng.gauss(0.0, LID_FLAT * sp * b)))
+            if tw is not None:
+                pos = pos + tw * rng.uniform(-a_w, a_w)
             if body is not None:
                 pos = body.push_out(pos, rr, hint)
             out.append(dict(p=pos, r=rr, d=tau / (2.0 * rr) * k_d, age=age, off=off, tear=tear))
         s += ds
+        if q.get("lid"):                                   # пелена: дым стоит — клубы ставятся и по времени
+            jt = j
+            while jt + 1 < len(pts) and pts[jt + 1]["t"] <= q["t"] + LID_DT:
+                jt += 1
+            if jt + 1 < len(pts) and pts[jt + 1]["s"] < s:
+                s = pts[jt + 1]["s"]
     return out
 
 
-def _build(name, pts, seed, look, wind, info, tau0=TAU0, rp=R_P, spk=SPREAD[0], body=None, hint=None):
+def _build(name, pts, seed, look, wind, info, tau0=TAU0, rp=R_P, spk=SPREAD[0], body=None, hint=None, width=None):
     """Клубы в своей коллекции; первая — пустышка name с числами струи."""
     sc = bpy.context.scene
     col = bpy.data.collections.new(name)
@@ -461,7 +545,7 @@ def _build(name, pts, seed, look, wind, info, tau0=TAU0, rp=R_P, spk=SPREAD[0], 
     u = math.hypot(wind[0], wind[1])
     yaw = math.atan2(wind[1], wind[0]) if u > 1e-6 else 0.0
     sx = 1.0 + 0.3 * min(1.0, u / 4.0)            # в ветер клуб чуть вытянут по ветру
-    for i, c in enumerate(_puffs(pts, seed, wind, look, tau0, rp, spk, body, hint)):
+    for i, c in enumerate(_puffs(pts, seed, wind, look, tau0, rp, spk, body, hint, width)):
         ob = bpy.data.objects.new("%s_%04d" % (name, i), me)
         col.objects.link(ob)
         b = BOXR * c["r"]
@@ -496,7 +580,7 @@ WINDOW_LOOK = dict(tau0=0.6, rp=(0.15, 0.45), spk=0.25)   # струйка из 
 
 
 def window_smoke(name, origin, normal, wind=None, ceiling=None, overhang=0.6, span=None, rise=1.0, life=2.6,
-                 seed=1, look="day", full=None, lee_top=None, body=None):
+                 seed=1, look="day", full=None, lee_top=None, body=None, width=None):
     """Слабая струйка из волокового окошка: выходит из стены, жмётся к стене и под свес кровли, из-под свеса
     уходит по ветру. origin — середина окошка на наружной плоскости стены; normal — (x, y) наружу от стены;
     ceiling(x, y) -> высота низа кровли над точкой или None; overhang — вынос кровли от стены, м;
@@ -508,7 +592,8 @@ def window_smoke(name, origin, normal, wind=None, ceiling=None, overhang=0.6, sp
     body — тело постройки (vroof.Body; слово владельца 30.11: «Главное избежать дефекта, где дым идет через крышу»):
     шар клуба радиуса r не входит ни в кровлю, ни в сруб; под кровлей вверх некуда — дым ползёт наружу по нормали
     стены, у края свеса опускается под него и встаёт только за краем (визуальный стиль §12). С body ceiling не нужен,
-    а origin — уже середина комка снаружи стены (json стадий: на vroof.R_OUT от наружной плоскости)."""
+    а origin — уже середина комка снаружи стены (json стадий: на vroof.R_OUT от наружной плоскости).
+    width — ширина проёма, м (json стадий, smoke[].width): середины клубов — по ширине до ±(width/2 − OPEN_EDGE)."""
     wind = get_wind() if wind is None else (float(wind[0]), float(wind[1]))
     n = Vector((normal[0], normal[1], 0.0)).normalized()
     tw = Vector((-n.y, n.x, 0.0))
@@ -563,12 +648,13 @@ def window_smoke(name, origin, normal, wind=None, ceiling=None, overhang=0.6, sp
                             w0=full.get("w0", W0), v0=tuple(n * full["push"]), guard=guard, lee_top=lee_top)
         info = path_stats(pts, start, wind, look, **fl)
         info.update(life_s=round(T, 2), wind_ms=list(wind), rise=float(rise), seed=int(seed), look=look, full=True)
-        return _build(name, pts, int(seed) + 31, look, wind, info, **fl, body=body, hint=(n.x, n.y))
+        return _build(name, pts, int(seed) + 31, look, wind, info, **fl, body=body, hint=(n.x, n.y), width=width)
     pts, T = plume_path(start, wind, rise, seed=int(seed) + 31, look=look, life=life, sig0=0.08, d0=18.0, w0=0.6,
                         v0=tuple(n * 0.35), sway=0.5, guard=guard)
     info = path_stats(pts, start, wind, look, **WINDOW_LOOK)
     info.update(life_s=round(T, 2), wind_ms=list(wind), rise=float(rise), seed=int(seed), look=look)
-    return _build(name, pts, int(seed) + 31, look, wind, info, **WINDOW_LOOK, body=body, hint=(n.x, n.y))
+    return _build(name, pts, int(seed) + 31, look, wind, info, **WINDOW_LOOK, body=body, hint=(n.x, n.y),
+                  width=width)
 
 
 # Изба по-чёрному (слово владельца 30.11: «топили по черному, и дым выходил через окна»): дымника нет, весь дым — через
@@ -663,7 +749,8 @@ def izba_smoke(prefix, meshes, st, seed=1, look="day", wind=None, rise=1.0):
             continue
         lee = ridge_top if facing > 0.3 else None              # проём смотрит по ветру: за домом тянет вниз
         objs = window_smoke("%s_%d" % (prefix, i), tuple(p), (nv.x, nv.y), wind=wind, overhang=overhang, span=span,
-                            rise=rise, seed=int(seed) + 7 * i, look=look, full=look_k, lee_top=lee, body=body)
+                            rise=rise, seed=int(seed) + 7 * i, look=look, full=look_k, lee_top=lee, body=body,
+                            width=src.get("width"))
         out.append((src["kind"], p, objs))
     return out
 
