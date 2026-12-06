@@ -281,6 +281,30 @@ public static class EntryLawTests
 
     // ---------- где закон молчит (quiet) ----------
 
+    [Test("закон 15 молчит: скала в одной клетке прохода в карман, вторая — луг: изба в кармане, ядро до неё доходит")]
+    public static void Law15_quiet_past_rock_in_half_the_gap()
+    {
+        // порча судьи M2 «скала закрывает и соседние клетки» здесь красит всегда, а не на случайном снимке обстрела
+        var m = Pocket(gap: Gap);
+        Rock(m, (8, 13));
+        var g = Fresh(m);
+        var house = Build(g, "house", 4, 13); // ядро пустило: до входа дошло через (8, 14)
+        Quiet(g, "скала — в одной клетке прохода, вторая открыта");
+        var walk = g.Submit($"cheat walk {g.W.Residents[0].Id} {house.Entry.X} {house.Entry.Y}");
+        Assert.True(walk.Ok, "ядро: житель дойдёт до входа избы — " + walk.Text);
+    }
+
+    [Test("закон 15 молчит: ход у обвода закрыт у одной клетки прохода в карман, у второй открыт")]
+    public static void Law15_quiet_past_a_half_shut_gap()
+    {
+        var g = Fresh(Pocket(gap: Gap));
+        var house = Build(g, "house", 4, 13);
+        Bypass(g, "house", 12, 4, OnFreeMeadow(g), GapShut(g.W.Map, ([(8, 13)], 1, 0, 0, 1, "с востока, у одной клетки"), half: false));
+        Quiet(g, "ход закрыт у (8, 13) с обеих сторон, у (8, 14) открыт");
+        var walk = g.Submit($"cheat walk {g.W.Residents[0].Id} {house.Entry.X} {house.Entry.Y}");
+        Assert.True(walk.Ok, "ядро: житель дойдёт до входа избы — " + walk.Text);
+    }
+
     [Test("закон 15 молчит: ворота в кольце тына и разрыв — проход")]
     public static void Law15_gate_and_gap_let_people_through()
     {
