@@ -36,27 +36,40 @@ public static class PaperTracksTests
         r.Paper!.Metrics.TryGetValue(id, out var m) ? m.Lo : throw new InvalidOperationException($"нет метрики {id}");
 
     /// <summary>
-    /// Переход ступени (механика 13.10): с какой ступени клетка; порог At в тысячных прохода — первая натоптанность, при
-    /// которой ядро ставит ступень Over (подъём встаёт на пороге, спад не идёт, пока натоптанность не ниже keep × порога);
-    /// на тысячную ниже — ступень Under.
+    /// Переход ступени (механика 13.10): со ступени Now на ступень To; порог At в тысячных прохода — первая натоптанность,
+    /// при которой ядро ставит ступень Over (подъём встаёт на пороге, спад не идёт, пока натоптанность не ниже keep × порога);
+    /// на тысячную ниже — ступень Under. Подъём кончается на To в Over, спад — на To в Under.
     /// </summary>
-    readonly record struct Edge(string Name, Surface Now, long At, Surface Under, Surface Over);
+    readonly record struct Edge(Surface Now, Surface To, long At, Surface Under, Surface Over)
+    {
+        public string Name => $"{Word(Now)} → {Word(To)}";
+    }
 
-    /// <summary>Все переходы ступеней у ядра — вверх и вниз, по числам таблицы.</summary>
+    static string Word(Surface s) => s switch { Surface.Grass => "трава", Surface.Path => "тропа", Surface.Road => "дорога", _ => s.ToString() };
+
+    /// <summary>
+    /// Все переходы ступеней у ядра — вверх и вниз, по числам таблицы и по правилу ядра (Trails.Restage): сходящая дорога —
+    /// в тропу, пока натоптанность не ниже порога тропы, иначе в траву; при keep × road_from ≤ path_from она сразу трава, и
+    /// перехода «дорога → тропа» нет (досмотр trackfall 06.12: ступень была вписана жёстко — ложный красный). Порог не выше
+    /// нуля — перехода нет: ниже нуля натоптанность не бывает (keep 0 — спада нет).
+    /// </summary>
     static Edge[] Edges(TracksSection t)
     {
         long path = t.PathFrom.Value.Raw, road = t.RoadFrom.Value.Raw, keep = t.Keep.Value.Raw;
         // спад — ниже keep × порога: держится с первой тысячной, где w × Scale не меньше порог × keep
         long Kept(long edge) => (edge * keep + Fx.Scale - 1) / Fx.Scale;
-        return
+        long drop = Kept(road);
+        Edge[] all =
         [
-            new("трава → тропа", Surface.Grass, path, Surface.Grass, Surface.Path),
-            new("трава → дорога", Surface.Grass, road, Surface.Path, Surface.Road),
-            new("тропа → дорога", Surface.Path, road, Surface.Path, Surface.Road),
-            new("тропа → трава", Surface.Path, Kept(path), Surface.Grass, Surface.Path),
-            new("дорога → тропа", Surface.Road, Kept(road), Surface.Path, Surface.Road),
-            new("дорога → трава", Surface.Road, path, Surface.Grass, Surface.Path),
+            new(Surface.Grass, Surface.Path, path, Surface.Grass, Surface.Path),
+            new(Surface.Grass, Surface.Road, road, Surface.Path, Surface.Road),
+            new(Surface.Path, Surface.Road, road, Surface.Path, Surface.Road),
+            new(Surface.Path, Surface.Grass, Kept(path), Surface.Grass, Surface.Path),
+            .. drop > path
+                ? new Edge[] { new(Surface.Road, Surface.Path, drop, Surface.Path, Surface.Road), new(Surface.Road, Surface.Grass, path, Surface.Grass, Surface.Path) }
+                : new Edge[] { new(Surface.Road, Surface.Grass, drop, Surface.Grass, Surface.Road) },
         ];
+        return [.. all.Where(e => e.At > 0)];
     }
 
     /// <summary>Партия на лугу 32 × 32 без воды и леса, старт в (24, 24) — вдали от клеток проверки.</summary>
@@ -105,18 +118,22 @@ public static class PaperTracksTests
     /// Тропы ходом самого ядра, без формул: на лугу вдали от старта житель раз в час, в середине часа (при ровном потоке
     /// проходы ложатся в среднем сюда), идёт (2, 4) → (5, 4) — каждая клетка, куда он вошёл, получает проход шагом ядра;
     /// распад и ступень на бое часов делает ядро. First — что осталось к первому бою часов от одного прохода с нуля; Hold —
-    /// какая доля натоптанности from (клетка (4, 4)) дожила до следующего часа, то есть часовой распад ядра, с точностью до
-    /// HoldStep: на бое часов ядро отбрасывает остаток тысячной прохода, и Hold меньше настоящего не больше чем на одну
-    /// тысячную из натоптанности from; Day — натоптанность клетки (3, 4) после суток по проходу в час. Stages — ступени,
-    /// которые ядро ставит на бое часов клеткам у каждого порога (<see cref="Edges"/>): до распада обе клетки пары не ниже
-    /// порога, после — нижняя ниже, верхняя не ниже. Under нижней ядро ставит, только если ступень считается после распада.
+    /// какая доля натоптанности from дожила до следующего часа на траве, тропе и дороге (клетки (2..4, 12), вне хода жителя):
+    /// часовой распад ядра — один на всех ступенях, иначе красный (досмотр trackfall 06.12: Hold с одной травы пропускал
+    /// распад дороги и тропы слабее на 1/1000, а он уходит в road_drop_days и *_grass_days). Точность — HoldStep: на бое
+    /// часов ядро отбрасывает остаток тысячной прохода, и Hold меньше настоящего не больше чем на одну тысячную из
+    /// натоптанности from; Day — натоптанность клетки (3, 4) после суток по проходу в час. Stages — ступени, которые ядро
+    /// ставит на бое часов клеткам у каждого порога (<see cref="Edges"/>): до распада обе клетки пары не ниже порога, после —
+    /// нижняя ниже, верхняя не ниже. Under нижней ядро ставит, только если ступень считается после распада.
     /// </summary>
     static (double First, double Hold, double HoldStep, double Day, List<(Edge E, Surface Under, Surface Over)> Stages) CoreWear(BalanceData b, double from)
     {
         var g = Meadow(b);
         var map = g.W.Map; // у партии своя карта
         var r = g.W.Residents[0];
-        int one = map.Index(3, 4), held = map.Index(4, 4);
+        int one = map.Index(3, 4);
+        Surface[] kinds = [Surface.Grass, Surface.Path, Surface.Road];
+        int[] held = [.. kinds.Select((_, k) => map.Index(2 + k, 12))];
         long h = g.Clock.HourTicks;
         void Walk()
         {
@@ -129,11 +146,18 @@ public static class PaperTracksTests
         }
         NextHour(g);
         int f = (int)Math.Round(from * Fx.Scale);
-        map.Wear[held] = f;
+        for (int k = 0; k < held.Length; k++)
+        {
+            Assert.True(map.Wear[held[k]] == 0 && (Surface)map.SurfaceLayer[held[k]] == Surface.Grass, "клетки распада — нетоптаная трава");
+            map.Wear[held[k]] = f;
+            map.SetSurface(held[k], kinds[k]);
+        }
         Walk();
         NextHour(g);
-        // обе клетки получили по проходу, так что разница — дожившая доля f: floor(f × decay), по самим тысячным
-        double first = map.Wear[one] / (double)Fx.Scale, hold = (map.Wear[held] - map.Wear[one]) / (double)f;
+        // проходов у клеток распада нет: что дожило — floor(f × decay) по самим тысячным, и у всех ступеней поровну
+        string kept = string.Join(", ", kinds.Select((s, k) => $"{Word(s)} {map.Wear[held[k]]}"));
+        Assert.True(held.All(c => map.Wear[c] == map.Wear[held[0]]), $"распад один на всех ступенях: из {f} тысячных за час — {kept}");
+        double first = map.Wear[one] / (double)Fx.Scale, hold = map.Wear[held[0]] / (double)f;
         // час 1 — клетки у порогов. Натоптанность x ÷ Hold после боя часов — x: нижняя ниже порога на полпути до порог ÷ Hold,
         // а до боя часов — не ниже порога (ступень до распада поставила бы ей Over); верхняя выше порога на столько же
         var cells = Place(map, Edges(b.Map.Tracks!), e => (long)Math.Round(e.At * (1 + hold) / 2 / hold), e => (long)Math.Round(e.At * (1 + 1 / hold) / 2 / hold));
@@ -188,19 +212,62 @@ public static class PaperTracksTests
         Assert.Near(keep * rise, M(r, "tracks.road_keep_passes"), rel * keep * rise, "предел у ядра — порог, ниже которого дорога сходит");
     }
 
+    /// <summary>
+    /// keep, при котором keep × road_from вдвое ниже path_from: сходящая дорога сразу трава. Таблица допустима (keep — доля от
+    /// 0 до 1), а переходы у неё другие (досмотр trackfall 06.12).
+    /// </summary>
+    static double LowKeep(TracksSection t) => Math.Round(t.PathFrom.D / t.RoadFrom.D / 2, 3);
+
     [Test("досмотр 06.12: ровно на пороге ступень встаёт, а у keep × порога держится — так считает и бумажная модель (path_day_passes, road_keep_passes)")]
     public static void Stages_turn_exactly_at_the_edges()
     {
-        // без распада (decay 1) натоптанность после боя часов та же, что до: клетку ставим ровно на порог и на тысячную ниже
-        var b = Data(Map(m => m["tracks"]!["decay"]!["v"] = 1));
-        var g = Meadow(b);
-        var cells = Place(g.W.Map, Edges(b.Map.Tracks!), e => e.At - 1, e => e.At);
-        NextHour(g);
-        foreach (var (e, under, over) in Staged(g.W.Map, cells))
+        var live = Data().Map.Tracks!;
+        double low = LowKeep(live), edge = Math.Round(live.PathFrom.D / live.RoadFrom.D, 3);
+        foreach (var (what, keep) in new (string, double?)[]
         {
-            Assert.Equal(e.Over, over, $"{e.Name}: ровно на пороге, {e.At} тысячных прохода — {e.Over}");
-            Assert.Equal(e.Under, under, $"{e.Name}: на тысячную ниже — {e.Under}");
+            ("живые числа", null), ($"keep {low}: сходящая дорога сразу трава", low), ($"keep {edge}: дорога держится ровно до порога тропы", edge), ("keep 0: спада нет", 0),
+        })
+        {
+            // без распада (decay 1) натоптанность после боя часов та же, что до: клетку ставим ровно на порог и на тысячную ниже
+            var b = Data(Map(m =>
+            {
+                m["tracks"]!["decay"]!["v"] = 1;
+                if (keep is { } k) m["tracks"]!["keep"]!["v"] = k;
+            }));
+            var g = Meadow(b);
+            var cells = Place(g.W.Map, Edges(b.Map.Tracks!), e => e.At - 1, e => e.At);
+            NextHour(g);
+            foreach (var (e, under, over) in Staged(g.W.Map, cells))
+            {
+                Assert.Equal(e.Over, over, $"{what}, {e.Name}: ровно на пороге, {e.At} тысячных прохода — {e.Over}");
+                Assert.Equal(e.Under, under, $"{what}, {e.Name}: на тысячную ниже — {e.Under}");
+            }
         }
+    }
+
+    [Test("досмотр trackfall 06.12: переходы ступеней — все шесть пар; спад дороги и пороги не выше нуля — по правилу ядра")]
+    public static void Edges_cover_every_stage_change()
+    {
+        var live = Data().Map.Tracks!;
+        Surface[] stages = [Surface.Grass, Surface.Path, Surface.Road];
+        string Missing(TracksSection t)
+        {
+            var edges = Edges(t);
+            foreach (var e in edges)
+                Assert.True(e.To != e.Now && (e.To > e.Now ? e.Over : e.Under) == e.To, $"{e.Name}: подъём кончается на To в Over, спад — на To в Under");
+            var pairs = edges.Select(e => (e.Now, e.To)).ToHashSet();
+            return string.Join(", ", stages.SelectMany(a => stages.Where(z => z != a && !pairs.Contains((a, z))).Select(z => $"{Word(a)} → {Word(z)}")));
+        }
+        Assert.Equal("", Missing(live), "на живых числах у ядра все шесть переходов ступеней — и все в проверке; перехода нет — таблица ушла туда, "
+            + "где спад бумажная модель так не считает: keep × road_from не выше path_from или keep 0 (запрет при загрузке — заявка ядру)");
+        double low = LowKeep(live);
+        var lowKeep = Data(Map(m => m["tracks"]!["keep"]!["v"] = low)).Map.Tracks!;
+        Assert.Equal("дорога → тропа", Missing(lowKeep), $"keep {low}: keep × road_from не выше path_from — сходящая дорога сразу трава, перехода в тропу у ядра нет");
+        var road = Edges(lowKeep).Single(e => e.Now == Surface.Road);
+        Assert.True(road.At == (lowKeep.RoadFrom.Value.Raw * lowKeep.Keep.Value.Raw + Fx.Scale - 1) / Fx.Scale && road.Over == Surface.Road,
+            $"keep {low}: дорога держится до keep × road_from и сходит в траву ({road.At}: {road.Under}/{road.Over})");
+        Assert.Equal("тропа → трава, дорога → трава, дорога → тропа", Missing(Data(Map(m => m["tracks"]!["keep"]!["v"] = 0)).Map.Tracks!),
+            "keep 0: спада нет — порог не выше нуля, переходов вниз нет");
     }
 
     /// <summary>Ширина у ядра, м: клетка луга без дерева, натоптанность wear проходов, ступень — какую по ней ставит ядро.</summary>
