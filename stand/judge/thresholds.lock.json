@@ -1,14 +1,14 @@
 {
-  "date": "02.12.2026 22:35",
-  "decision": "stand/judge/decisions/2026-12-02-закон-15-play-построчно.md",
+  "date": "06.12.2026 22:17",
+  "decision": "stand/judge/decisions/2026-12-06-физика-скала-и-обвод.md",
   "files": {
     "stand/targets.json": "b5f96c90",
-    "stand/claims.json": "e8b01c84",
+    "stand/claims.json": "fa7c94b0",
     "stand/assumptions.json": "86c843f0",
     "stand/accepted.json": "5352caf3",
     "stand/checks.json": "ae0dce26",
     "stand/code_form.json": "2a3206cf",
-    "stand/laws.json": "46d7ea97",
+    "stand/laws.json": "7dd24de2",
     "CodeMetricsConfig.txt": "b2070df1",
     ".editorconfig": "4a9dbb86"
   }
