@@ -214,7 +214,7 @@ public partial class Main : Node3D
                 GetTree().Quit(1);
                 return;
             }
-            GD.Print($"ветер: в шейдерах как задано — откуда {wind.NowFrom:0}°, сила {wind.NowForce:0.##}, куда ({wind.Dir.X:0.##}; {wind.Dir.Y:0.##})");
+            GD.Print($"ветер: в шейдерах как задано — откуда {wind.NowFrom:0}°, сила {wind.NowForce:0.##}, куда ({wind.Dir.X:0.##}; {wind.Dir.Y:0.##}); полосы пробы врозь до {wind.ProbeWorst:0.####} (допуск 3/255)");
         }
         if (smoke is not null && wind is not null && SceneCheck.SmokeDrift(smoke, wind) is { Count: > 0 } drift)
         {

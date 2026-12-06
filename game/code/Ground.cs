@@ -30,15 +30,20 @@ public partial class Ground : Node3D
     readonly Dictionary<(int X, int Z), (float Y, Vector3 N)> edgeFine = [];
     readonly Dictionary<(int X, int Z), (float Y, Vector3 N)> edgeMargin = [];
 
+    /// <summary>Худшее у шва при последней сверке: высоты врозь, м, и нормали врозь, ° — запас до допусков.</summary>
+    public (float Height, float Angle) SeamWorst { get; private set; }
+
     /// <summary>Шов по краю карты: у куска карты и у каймы общая вершина — одна высота и одна нормаль. Ответ — расхождения.</summary>
     public List<string> SeamMismatches()
     {
         var bad = new List<string>();
+        SeamWorst = (0f, 0f);
         foreach (var (key, m) in edgeMargin)
         {
             if (!edgeFine.TryGetValue(key, out var f))
                 continue;
             float angle = Mathf.RadToDeg(f.N.AngleTo(m.N));
+            SeamWorst = (MathF.Max(SeamWorst.Height, MathF.Abs(f.Y - m.Y)), MathF.Max(SeamWorst.Angle, angle));
             if (MathF.Abs(f.Y - m.Y) > 1e-3f || angle > 0.1f)
                 bad.Add($"шов у ({key.X}; {key.Z}): высота {f.Y:0.###}/{m.Y:0.###}, нормали врозь на {angle:0.#}°");
         }

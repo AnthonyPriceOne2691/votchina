@@ -104,11 +104,20 @@ public static class SceneCheck
         return false;
     }
 
+    /// <summary>
+    /// Худшее на деле по числам «мимо», которых ещё нет в разделе window (заявка судье 02.12, «хвосты раздела window»): по этой
+    /// строке судья видит запас до порога. Числа порогов здесь — те же, что в коде проверок.
+    /// </summary>
+    static readonly List<string> Worst = [];
+    static float placeWorst;
+
     public static List<string> Run(Party game, Ground ground, IReadOnlyList<Placed> placed, int missingAngles)
     {
         ArgumentNullException.ThrowIfNull(game);
         ArgumentNullException.ThrowIfNull(ground);
         ArgumentNullException.ThrowIfNull(placed);
+        Worst.Clear();
+        placeWorst = 0f;
         if (!WindowLimits.Ready())
             return [WindowLimits.Error];   // пороги — из stand/checks.json; без них не судим, а говорим «мимо» с причиной
         var bad = new List<string>();
@@ -120,9 +129,13 @@ public static class SceneCheck
         Heights(bad, game.W.Map, ground, near);
         Bounds(bad, game.W.Map, ground, near);
         bad.AddRange(ground.SeamMismatches().Take(5));
+        Worst.Add(string.Create(CultureInfo.InvariantCulture,
+            $"шов: высоты врозь до {ground.SeamWorst.Height:0.#####} м, нормали до {ground.SeamWorst.Angle:0.###}° (допуски 0.001 м, 0.1°)"));
         WindNumbers(bad);
         WindLevels(bad);
         DeclareCases(bad);
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"постройки от ядра — середины и перед до {placeWorst:0.#####} (допуск 0.001)"));
+        GD.Print("запас окна: " + string.Join("; ", Worst));
         return bad;
     }
 
@@ -145,12 +158,138 @@ public static class SceneCheck
                 bad.Add($"{b.Type} {b.Id}: колышки (stakes_until) не получила ни одна сетка — шейдер стройки их не объявил?");
             if (placed[k].Lupa is { CutMeshCount: 0 })
                 bad.Add($"{b.Type} {b.Id}: вырез лупы не знает ни одна сетка — шейдер стройки без lupa_cut?");
+            Drawn(bad, $"{b.Type} {b.Id}", b.Built, placed[k]);
+            DoneDoor(bad, $"{b.Type} {b.Id}", placed[k]);
+            Frames(bad, $"{b.Type} {b.Id}", placed[k]);
             // высоту основания решает опора (Footings): середина сверяется в плане
-            if (new Vector2(placed[k].At.X - b.Cx / 100f, placed[k].At.Z - b.Cy / 100f).Length() > 1e-3f)
+            float apart = new Vector2(placed[k].At.X - b.Cx / 100f, placed[k].At.Z - b.Cy / 100f).Length();
+            placeWorst = MathF.Max(placeWorst, apart);
+            if (apart > 1e-3f)
                 bad.Add($"{b.Type} {b.Id}: середина в окне ({placed[k].At.X}; {placed[k].At.Z}), у ядра ({b.Cx / 100f}; {b.Cy / 100f})");
         }
         foreach (int angle in Angles.Where(a => !angles.Contains(a)))
             bad.Add($"постройки под {angle}° в окне нет");
+    }
+
+    /// <summary>
+    /// Готовая постройка — готовой сеткой (bld_X_done.glb, техарт 250d885: без discard — уровни детализации, сетка тени,
+    /// отсев невидимого), стройка — сеткой по кускам: у готовой кусков не открыть. Подсадки nodone и doneall.
+    /// </summary>
+    static void Drawn(List<string> bad, string what, bool built, Placed p)
+    {
+        if (p.Node is not { } node || p.Model.Length == 0)
+            return;
+        string done = StartBuildings.DonePath(p.Model);
+        bool asDone = node.SceneFilePath == done;
+        if (built && !asDone && ResourceLoader.Exists(done))
+            bad.Add($"{what}: готовая, а нарисована сеткой стройки ({node.SceneFilePath.GetFile()}) — есть {done.GetFile()}");
+        if (!built && asDone)
+            bad.Add($"{what}: стройка, а нарисована готовой сеткой — кусков стройки не открыть");
+    }
+
+    /// <summary>
+    /// Дверь готовой постройки — сеткой стройки (шейдер поворачивает её днём на петле), в корпусе wood_done её кусков нет:
+    /// wood_done вершины не двигает, и дверь в корпусе днём стояла бы закрытой (техарт, дверь отдельным узлом). Смотрим
+    /// только сетки модели (Owner — корень), не убранство и не свет двери. Подсадка donedoor.
+    /// </summary>
+    static void DoneDoor(List<string> bad, string what, Placed p)
+    {
+        if (p.Node is not { } node || p.Lupa is not { } lupa || lupa.DoorPieces.X < 0f || node.SceneFilePath != StartBuildings.DonePath(p.Model))
+            return;
+        int lo = (int)MathF.Round(lupa.DoorPieces.X), hi = (int)MathF.Round(lupa.DoorPieces.Y);
+        bool moving = false;
+        foreach (var mi in node.FindChildren("*", "MeshInstance3D", true, false).OfType<MeshInstance3D>().Where(m => m.Owner == node))
+        {
+            int door = PiecesOf(mi).Count(k => k >= lo && k <= hi);
+            if (door > 0 && LupaCut.Uses(mi, LupaCut.WoodDonePath))
+                bad.Add($"{what}: дверь готовой рисует wood_done ({mi.Name}) — вершин не двигает, днём не откроется");
+            else if (door == hi - lo + 1 && LupaCut.Uses(mi, LupaCut.WoodPath))
+                moving = true;
+        }
+        if (!moving)
+            bad.Add($"{what}: у готовой нет двери сеткой стройки (куски {lo}–{hi})");
+    }
+
+    /// <summary>
+    /// Рамка отсева у каждой сетки модели (CustomAabb или своя, с ExtraCullMargin) — не уже рамки всей постройки: части
+    /// одной постройки Godot отсекает вместе, и на стыке каскадов тени солнца не теряет тень одной из них (дверь готовой
+    /// избы — отдельный узел, подсадка doorframe). Дверь на всём ходу — внутри рамки своей сетки (подсадка doorbox).
+    /// </summary>
+    static void Frames(List<string> bad, string what, Placed p)
+    {
+        if (p.Node is not { } node)
+            return;
+        var parts = node.FindChildren("*", "MeshInstance3D", true, false).OfType<MeshInstance3D>().Where(m => m.Owner == node).ToList();
+        if (parts.Count == 0)
+            return;
+        var inv = node.GlobalTransform.AffineInverse();
+        var house = parts.Skip(1).Aggregate((inv * parts[0].GlobalTransform) * parts[0].GetAabb(), (b, m) => b.Merge((inv * m.GlobalTransform) * m.GetAabb()));
+        foreach (var mi in parts)
+        {
+            float shorter = Outside((inv * mi.GlobalTransform) * Frame(mi), house);
+            if (shorter > 0f)
+                bad.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"{what}: {mi.Name} отсекается рамкой уже постройки на {shorter:0.###} м — на стыке каскадов Godot теряет её тень"));
+        }
+        if (p.Lupa is { } lupa && lupa.DoorPieces.X >= 0f)
+            foreach (var mi in parts)
+                DoorSwing(bad, what, mi, lupa);
+    }
+
+    /// <summary>
+    /// Дверь сетки, повёрнутая на петле на 0…100° через 5° (Basis — как lupa_rot_y шейдера; петля — та, что ушла в
+    /// lupa_door), не выходит за рамку отсева: иначе вдали Godot отсекает открытую створку по рамке закрытой. Дальше всего
+    /// вперёд створка уходит на 90°, поэтому весь ход, а не два края.
+    /// </summary>
+    static void DoorSwing(List<string> bad, string what, MeshInstance3D mi, LupaCut lupa)
+    {
+        var door = LupaCut.DoorVertices(mi, lupa.DoorPieces);
+        if (door.Count == 0)
+            return;
+        var frame = Frame(mi);
+        var hinge = new Vector3(lupa.DoorHinge.X, 0f, lupa.DoorHinge.Y);
+        float worst = 0f;
+        int at = 0;
+        for (int deg = 0; deg <= (int)LupaCut.DoorSwingDeg; deg += 5)
+        {
+            var turn = new Basis(Vector3.Up, -Mathf.DegToRad(deg));
+            foreach (var v in door)
+            {
+                var q = hinge + turn * new Vector3(v.X - hinge.X, 0f, v.Z - hinge.Z);
+                float outside = Outside(frame, q with { Y = v.Y });
+                if (outside > worst)
+                    (worst, at) = (outside, deg);
+            }
+        }
+        if (worst > 0f)
+            bad.Add(string.Create(CultureInfo.InvariantCulture,
+                $"{what}: дверь ({mi.Name}) на {at}° выходит за рамку отсева на {worst:0.###} м — вдали Godot отсечёт открытую створку"));
+    }
+
+    /// <summary>Рамка отсева сетки в её осях: CustomAabb (нет — рамка сетки) с запасом ExtraCullMargin.</summary>
+    static Aabb Frame(MeshInstance3D mi) => (mi.CustomAabb.HasVolume() ? mi.CustomAabb : mi.GetAabb()).Grow(mi.ExtraCullMargin);
+
+    /// <summary>На сколько точка вне рамки, м (внутри — 0).</summary>
+    static float Outside(Aabb b, Vector3 q) =>
+        MathF.Max(0f, MathF.Max(MathF.Max(b.Position.X - q.X, q.X - b.End.X),
+            MathF.Max(MathF.Max(b.Position.Y - q.Y, q.Y - b.End.Y), MathF.Max(b.Position.Z - q.Z, q.Z - b.End.Z))));
+
+    /// <summary>На сколько рамка inner выходит за рамку outer, м (вся внутри — 0).</summary>
+    static float Outside(Aabb outer, Aabb inner) => MathF.Max(Outside(outer, inner.Position), Outside(outer, inner.End));
+
+    /// <summary>Номера кусков (UV2.x) в сетке.</summary>
+    static HashSet<int> PiecesOf(MeshInstance3D mi)
+    {
+        var set = new HashSet<int>();
+        if (Res.Keep(mi.Mesh) is not { } mesh)   // обёртку сетки — живой (Res): гонка финализатора
+            return set;
+        for (int s = 0; s < mesh.GetSurfaceCount(); s++)
+        {
+            var arrays = mesh.SurfaceGetArrays(s);
+            if (arrays[(int)Mesh.ArrayType.TexUV2].VariantType != Variant.Type.Nil)
+                set.UnionWith(arrays[(int)Mesh.ArrayType.TexUV2].AsVector2Array().Select(uv => (int)MathF.Round(uv.X)));
+        }
+        return set;
     }
 
     /// <summary>Середина — (Cx/100, …, Cy/100), перед модели (+Z) — нормаль ядра (−sin, cos) в осях x — восток, z — юг.</summary>
@@ -159,6 +298,7 @@ public static class SceneCheck
         var front = t.Basis * Vector3.Back;
         float rad = Mathf.DegToRad(angle);
         var want = new Vector3(-MathF.Sin(rad), 0f, MathF.Cos(rad));
+        placeWorst = MathF.Max(placeWorst, MathF.Max(front.DistanceTo(want), new Vector2(t.Origin.X - cx / 100f, t.Origin.Z - cy / 100f).Length()));
         if (front.DistanceTo(want) > 1e-3f)
             bad.Add($"{what}: перед смотрит на {front}, у ядра {want}");
         if (new Vector2(t.Origin.X - cx / 100f, t.Origin.Z - cy / 100f).Length() > 1e-3f)
@@ -222,7 +362,7 @@ public static class SceneCheck
     /// </summary>
     static void Footings(List<string> bad, Ground ground, IReadOnlyList<Placed> placed)
     {
-        float level = CoreGame.LevelMax(), fill = 0f, cut = 0f, open = 0f;
+        float level = CoreGame.LevelMax(), fill = 0f, cut = 0f, open = 0f, over = 0f;
         int count = 0;
         var steep = new List<string>();
         var crowded = Crowded(bad, placed);
@@ -234,12 +374,15 @@ public static class SceneCheck
             var t = p.Node.Transform;
             // позволенная срезка — своя, по суше без растушёвки (не по числам места постройки: их портит подсадка)
             var (_, cutDry, steepDry) = Footing.Solve(t, plan, p.Roof.Supports, ground.DryAt, level);
-            float y = t.Origin.Y, sink = 0f, moved = 0f, hang = 0f, allowed = steepDry ? cutDry : level;
+            float y = t.Origin.Y, sink = 0f, overFill = 0f, overCut = 0f, hang = 0f, allowed = steepDry ? cutDry : level;
             foreach (var w in Footing.Samples(plan).Select(s => t * s))
             {
                 float g = ground.HeightAt(w.X, w.Z), n = ground.DryAt(w.X, w.Z);   // суша под обводом: растушёвка берега не в счёт
                 sink = MathF.Max(sink, g - y);
-                moved = MathF.Max(moved, g >= n ? g - n - level : n - g - allowed);   // подсыпка — до level, срезка — до позволенного
+                if (g >= n)
+                    overFill = MathF.Max(overFill, g - n - level);   // подсыпка — до level
+                else
+                    overCut = MathF.Max(overCut, n - g - allowed);   // срезка — до позволенного
                 fill = MathF.Max(fill, g - n);
                 cut = MathF.Max(cut, n - g);
             }
@@ -250,45 +393,58 @@ public static class SceneCheck
                     hang = MathF.Max(hang, gap);
                     open = MathF.Max(open, y - ground.HeightAt(w.X, w.Z));
                 }
+            over = MathF.Max(over, MathF.Max(overFill, overCut));
             if (p.Steep)
                 steep.Add(string.Create(CultureInfo.InvariantCulture, $"{p.Node.Name} (срезать до {p.Cut:0.##} м)"));
-            if (hang > WindowLimits.GapSlack || sink > WindowLimits.Pad || moved > 1e-3f)
-                bad.Add(string.Create(CultureInfo.InvariantCulture,
-                    $"{p.Type} {p.Node.Name} не на опоре: опора над землёй до {MathF.Max(hang, 0f):0.##} м, земля выше основания до {sink:0.##} м " +
-                    $"(допуск {WindowLimits.Pad}), подсыпано или срезано сверх позволенного на {MathF.Max(moved, 0f):0.##} м (подсыпать можно {level})"));
+            // по причине — строкой: у каждой своя подсадка (footing — опора и земля, level — подсыпка, shore — срезка)
+            string name = $"{p.Type} {p.Node.Name}";
+            if (hang > WindowLimits.GapSlack)
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"{name} не на опоре: опора над землёй на {hang:0.##} м (допуск {WindowLimits.GapSlack})"));
+            if (sink > WindowLimits.Pad)
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"{name} в земле: земля выше основания на {sink:0.##} м (допуск {WindowLimits.Pad})"));
+            if (overFill > 1e-3f)
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"{name}: подсыпано за предел на {overFill:0.##} м (подсыпать можно {level})"));
+            if (overCut > 1e-3f)
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"{name}: срезано за позволенное на {overCut:0.##} м (срезать можно {allowed:0.##})"));
         }
         string report = string.Create(CultureInfo.InvariantCulture,
             $"опора: площадки под {count} постройками; подсыпано до {fill:0.##} м, срезано до {cut:0.##} м (можно {level}); от земли до основания у опор до {open:0.##} м");
         GD.Print(steep.Count > 0 ? $"{report}; ядру — место круче предела: {string.Join(", ", steep)}" : report);
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"площадки за пределом подсыпки и срезки до {over:0.#####} м (допуск 0.001)"));
 
     }
 
     /// <summary>
     /// Соседи: обводы моделей (footprint техарта) не ближе ровной зоны площадки, 1,5 м — иначе площадки делят землю и
-    /// опору не выровнять, а прохода с ношей между постройками нет (правила физики 2 и 3). Ответ — постройки, которые
-    /// стоят теснее: их опору не судим, причина названа строкой ядру.
+    /// опору не выровнять, а прохода с ношей между постройками нет (правила физики 2 и 3). Теснее — «мимо» (судья 01.12:
+    /// иначе закон для них молчит; подсадка crowded — лишняя изба вне построек ядра, StartBuildings.Planted). Ответ —
+    /// постройки, которые стоят теснее: их опору не судим.
     /// </summary>
     static HashSet<Placed> Crowded(List<string> bad, IReadOnlyList<Placed> placed)
     {
-        var all = placed.Where(q => q.Node is not null && q.Plan is { Count: > 0 }).ToList();
+        var all = placed.Concat(StartBuildings.Planted).Where(q => q.Node is not null && q.Plan is { Count: > 0 }).ToList();
         var crowded = new HashSet<Placed>();
         var pairs = new List<string>();
+        float nearest = float.PositiveInfinity;
         for (int i = 0; i < all.Count; i++)
             for (int j = i + 1; j < all.Count; j++)
             {
                 var (a, b) = (all[i], all[j]);
                 var tb = b.Node!.Transform.AffineInverse();
                 float d = Footing.Samples(a.Plan!).Select(s => tb * (a.Node!.Transform * s)).Min(q => Footing.Distance(b.Plan!, q.X, q.Z));
+                nearest = MathF.Min(nearest, d);
                 if (d >= Ground.PadFlat)
                     continue;
                 crowded.Add(a);
                 crowded.Add(b);
                 pairs.Add(string.Create(CultureInfo.InvariantCulture, $"{a.Node!.Name}–{b.Node!.Name} {d:0.##} м"));
             }
-        // До амбара 3×4 у ядра (модель техарта 9×12, в таблицах ещё 3×2) — строкой ядру; «мимо» — отдельной веткой охраны.
+        // с амбаром 3×4 у ядра (core/sizes) тесных соседей на 24 картах нет — теснота больше не строка ядру, а «мимо»
+        Worst.Add(string.Create(CultureInfo.InvariantCulture,
+            $"соседи — от {(float.IsPositiveInfinity(nearest) ? "—" : nearest.ToString("0.##", CultureInfo.InvariantCulture))} м между обводами (ровная зона {Ground.PadFlat} м)"));
         if (pairs.Count > 0)
-            GD.Print(string.Create(CultureInfo.InvariantCulture,
-                $"ядру — обводы соседей ближе {Ground.PadFlat} м: {string.Join(", ", pairs)} — площадки делят землю, прохода с ношей нет"));
+            bad.Add(string.Create(CultureInfo.InvariantCulture,
+                $"обводы соседей ближе {Ground.PadFlat} м: {string.Join(", ", pairs)} — площадки делят землю, прохода с ношей нет"));
         return crowded;
     }
 
@@ -296,7 +452,7 @@ public static class SceneCheck
     static void Bounds(List<string> bad, MapData map, Ground ground, bool[] near)
     {
         int n = map.Size, side = (int)ground.Size, broken = 0;
-        float worst = 0f;
+        float worst = 0f, most = 0f;
         for (int gz = 1; gz < side; gz++)
             for (int gx = 1; gx < side; gx++)
             {
@@ -307,12 +463,14 @@ public static class SceneCheck
                 float a = map.Height[j0 * n + i0], b = map.Height[j0 * n + i1], c = map.Height[j1 * n + i0], d = map.Height[j1 * n + i1];
                 float lo = MathF.Min(MathF.Min(a, b), MathF.Min(c, d)) / 100f, hi = MathF.Max(MathF.Max(a, b), MathF.Max(c, d)) / 100f;
                 float h = ground.FineHeight(gx, gz), off = MathF.Max(lo - h, h - hi);
+                most = MathF.Max(most, off);
                 if (off > 1e-3f)
                 {
                     broken++;
                     worst = MathF.Max(worst, off);
                 }
             }
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"узлы сетки выходят за высоты четырёх середин до {most:0.#####} м (допуск 0.001)"));
         if (broken > 0)
             bad.Add(string.Create(CultureInfo.InvariantCulture, $"узлов сетки вне высот четырёх ближних середин: {broken}, до {worst:0.###} м"));
     }
@@ -343,6 +501,8 @@ public static class SceneCheck
     static void WindLevels(List<string> bad)
     {
         (float Force, float Speed)[] levels = [(0f, 1f), (1f, 3f), (2f, 8.5f)];
+        float most = levels.Max(l => MathF.Abs(Wind.SpeedOf(l.Force) - l.Speed));
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"уровни ветра врозь с решением до {most:0.#####} м/с (допуск 0.001)"));
         foreach (var (force, speed) in levels)
             if (MathF.Abs(Wind.SpeedOf(force) - speed) > 1e-3f)
                 bad.Add(string.Create(CultureInfo.InvariantCulture, $"уровень ветра {force}: {Wind.SpeedOf(force)} м/с, а решено {speed}"));
@@ -352,6 +512,7 @@ public static class SceneCheck
     static void WindNumbers(List<string> bad)
     {
         (float From, Vector2 To)[] cases = [(270f, new(1f, 0f)), (0f, new(0f, 1f)), (90f, new(-1f, 0f)), (180f, new(0f, -1f))];
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"стороны ветра врозь до {cases.Max(c => Wind.DirOf(c.From).DistanceTo(c.To)):0.#####} (допуск 0.001)"));
         foreach (var (from, to) in cases)
             if (Wind.DirOf(from).DistanceTo(to) > 1e-3f)
                 bad.Add($"ветер откуда {from}°: дует на {Wind.DirOf(from)}, а должен на {to}");
@@ -371,10 +532,12 @@ public static class SceneCheck
         if (smoke.Sources == 0)
             return bad;
         var (drift, count, alpha) = smoke.Stats();
-        GD.Print(string.Create(CultureInfo.InvariantCulture, $"дым: комков {count}, средний снос ({drift.X:0.##}; {drift.Y:0.##}) м, непрозрачность {alpha:0.##}"));
+        float along = drift.Length() > 0f ? drift.Normalized().Dot(wind.Dir) : 0f;   // косинус сноса к ветру
+        GD.Print(string.Create(CultureInfo.InvariantCulture,
+            $"дым: комков {count}, средний снос ({drift.X:0.##}; {drift.Y:0.##}) м — {drift.Length():0.##} м, косинус к ветру {along:0.###}, непрозрачность {alpha:0.####} (пороги 0.5 м, 0.7, 0.02)"));
         if (count == 0 || alpha < 0.02f)
             bad.Add($"дыма нет: комков {count}, непрозрачность {alpha:0.###}");
-        else if (drift.Length() < 0.5f || drift.Normalized().Dot(wind.Dir) < 0.7f)
+        else if (drift.Length() < 0.5f || along < 0.7f)
             bad.Add($"дым сносит не по ветру: снос {drift}, ветер на {wind.Dir}");
         var (crossing, depth, touches, bodies, under, underAge, inGround) = smoke.RoofCheck();
         GD.Print(string.Create(CultureInfo.InvariantCulture,
