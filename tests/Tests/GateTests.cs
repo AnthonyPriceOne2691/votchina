@@ -87,7 +87,7 @@ public static partial class GateTests
             // Замок — flock через lockf: держит его процесс, снимает система. Держателя убили (kill -9) — замок снят сразу,
             // хотя его ребёнок (sleep; у гейта — серверы сборки dotnet) жив: дети замок не наследуют.
             string flock = gate + ".flock";
-            using (var dead = Hold(dir, flock, 5))
+            using (var dead = Hold(dir, flock, 60)) // секунды — только предел жизни: тест убивает держателя сразу, а не ждёт их конца
             {
                 try
                 {
@@ -265,7 +265,7 @@ public static partial class GateTests
         var sw = Stopwatch.StartNew();
         while (Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", flock, "true").Code != 75)
         {
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2) && !p.HasExited, "держатель не взял замок за 2 с");
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(30) && !p.HasExited, "держатель не взял замок за 30 с"); // 30 с — запас на занятую машину (досмотр 06.12)
             Thread.Sleep(20);
         }
         return p;

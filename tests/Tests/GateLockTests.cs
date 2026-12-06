@@ -56,7 +56,12 @@ public static partial class GateTests
                 string standLock = Path.Combine(gate, ".stand.flock");
                 using var orphan = Process.Start(Psi(dir, null, "/usr/bin/lockf", "-k", standLock, "sleep", "60"))!;
                 var held = Stopwatch.StartNew();
-                while (Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", standLock, "true").Code != 75 && held.ElapsedMilliseconds < 5_000) Thread.Sleep(20);
+                while (Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", standLock, "true").Code != 75)
+                {
+                    // без замка гейт не ждал бы «прошлый прогон», и тест ниже упал бы с чужой причиной; 30 с — запас на занятую машину
+                    Assert.True(held.ElapsedMilliseconds < 30_000 && !orphan.HasExited, "«прошлый прогон» не взял замок стенда за 30 с");
+                    Thread.Sleep(20);
+                }
                 Background? commit = null;
                 try
                 {
