@@ -94,14 +94,24 @@ guarded() {
   sed -i '' -e "s/${esc}\[[0-9;]*m//g" "$_glog"
   return "$_gstatus"
 }
-# Подсадка: прогон обязан провалиться сам (код не 0 и не 143 — не сторож) и сказать своё «мимо» (строка want в логе):
-# упасть по другой причине — не значит поймать. caught ИМЯ СТРОКА команда…
+# Строки «мимо» лога: ERROR: … (окно ≠ ядро, самопроверка камеры, ветер в окне) и «зерно N: окно ≠ ядро — …» (24 карты).
+# Строки отчёта — «запас окна», «опора: …», «дым: …» — сюда не входят: слово в отчёте подсадку не засчитывает.
+misses() { grep -E '^(ERROR: |зерно [0-9]+: окно ≠ ядро)' "$1" || true; }
+# Подсадка: прогон обязан провалиться сам (код не 0 и не 143 — не сторож) и сказать своё «мимо» строкой «мимо» (misses):
+# упасть по другой причине или найти слово в отчёте — не значит поймать (досмотр 06.12: crowded, level, shore держались
+# на коде выхода и на словах «запаса окна»). Слов несколько через | — каждое обязано быть. caught ИМЯ СТРОКА команда…
 caught() {
   _what="$1"; _want="$2"; shift 2
   _cstatus=0
   guarded 300 "$log_dir/fault-$_what.log" "$@" || _cstatus=$?
-  if [ "$_cstatus" -eq 0 ] || [ "$_cstatus" -eq 143 ] || ! grep -q "$_want" "$log_dir/fault-$_what.log"; then
-    echo "подсадка ${_what}: проверка её не поймала (код ${_cstatus}, «${_want}» в логе нет) — out/log/fault-${_what}.log" >&2
+  _lost=""; _rest="$_want"
+  while [ -n "$_rest" ]; do
+    _one="${_rest%%|*}"
+    if [ "$_one" = "$_rest" ]; then _rest=""; else _rest="${_rest#*|}"; fi
+    misses "$log_dir/fault-$_what.log" | grep -q -- "$_one" || _lost="$_lost «${_one}»"
+  done
+  if [ "$_cstatus" -eq 0 ] || [ "$_cstatus" -eq 143 ] || [ -n "$_lost" ]; then
+    echo "подсадка ${_what}: проверка её не поймала (код ${_cstatus}; в строках «мимо» нет:${_lost:- —}) — out/log/fault-${_what}.log" >&2
     exit 1
   fi
 }
@@ -148,13 +158,14 @@ case "${1:-help}" in
     # растушёвке, а не по суше (shore).
     for pair in "angle|перед смотрит" "transpose|середина" "height|высоты отходят" "from|ветер откуда" \
       "bspline|высоты отходят" "unclamped|узлов сетки вне" "seam|шов у" "upwind|дым сносит не по ветру" \
-      "footing|не на опоре" "level|сверх позволенного" "shore|сверх позволенного" "limits|пороги окна не прочитаны" \
+      "footing|не на опоре: опора над землёй|в земле: земля выше основания" "level|подсыпано за предел" \
+      "shore|срезано за позволенное" "limits|пороги окна не прочитаны" \
       "nosite|не нашлось места: 5 из 5 — под 37°: проверено" \
       "nostakes|колышки (stakes_until) не получила" "nocut|вырез лупы не знает" "prefix|объявление шейдера сверено неверно" \
       "lupatwo|открыты две" "lupadelay|открыты две" "lupastuck|не закрывается" "lupaload|убранство загружено сразу" \
       "lantern|свет без тени" "oldwind|уровень ветра" "overlap|дым сквозь доску за шаг" "crowded|обводы соседей ближе" \
-      "nodone|готовая, а нарисована сеткой стройки" "doneall|стройка, а нарисована готовой сеткой" "donedoor|дверь готовой рисует wood_done" "doorbox|выходит за рамку отсева" "doorframe|рамкой уже постройки" \
-      "lupadone|вырез не рисуется"; do
+      "nodone|готовая, а нарисована сеткой стройки" "doneall|стройка, а нарисована готовой сеткой" "donedoor|дверь готовой рисует wood_done" "nodoor|у готовой нет двери сеткой стройки" "doorbox|выходит за рамку отсева" "doorframe|рамкой уже постройки" \
+      "lupadone|вырез не рисуется" "lupashell|параметров выреза не получают"; do
       caught "${pair%%|*}" "${pair#*|}" "$godot" --headless --path . -- --check 5 --fault "${pair%%|*}"
     done
     # Дым и постройки (правило физики 1): после прогрева ни один комок не заходит ни в одну постройку и не ниже земли —
@@ -194,7 +205,7 @@ case "${1:-help}" in
       windline="нет экрана — ветер не проверен"
       echo "$windline" >&2
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, level, shore, limits, nosite, nostakes, nocut, prefix, lupatwo, lupadelay, lupastuck, lupaload, lupaparam, lantern, oldwind, overlap, crowded, nodone, doneall, donedoor, lupadone, doorbox, doorframe, roof, sink, pushup, wallbirth, nobody пойманы, нечестное зерно заменено" ;;
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, level, shore, limits, nosite, nostakes, nocut, prefix, lupatwo, lupadelay, lupastuck, lupaload, lupaparam, lantern, oldwind, overlap, crowded, nodone, doneall, donedoor, nodoor, lupadone, lupashell, doorbox, doorframe, roof, sink, pushup, wallbirth, nobody пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate

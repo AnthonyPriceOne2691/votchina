@@ -43,7 +43,17 @@ public partial class LupaCut : Node3D
     /// Вырез рисуется: у каждой сетки с вырезом — материал открытой (wood_izba_lupa). Готовая постройка (wood_done) свой
     /// вырез не рисует вовсе, стройка без него — без изнанки среза.
     /// </summary>
-    public bool CutDrawn => woodLupa is not null && shellCut.Count > 0 && shellCut.All(m => m.MaterialOverride == woodLupa);
+    public bool CutDrawn => woodLupa is not null && shellCut.Count > 0 && shellCut.All(m => m.MaterialOverride == woodLupa) && CutBlind.Count == 0;
+
+    /// <summary>
+    /// Сетки, которым Inside поставил материал открытой, а параметров выреза они не получают (их нет среди сеток выреза):
+    /// постройка открыта, а у такой сетки срез не делается. Счёт «вырез знает хоть одна сетка» этого не видит: у готовой
+    /// избы его держит одна дверь (досмотр 06.12). Подсадка lupashell.
+    /// </summary>
+    public IReadOnlyList<string> CutBlind => drawnOpen.Where(m => !shellCut.Contains(m)).Select(m => m.Name.ToString()).ToList();
+
+    /// <summary>Сетки, которые сейчас рисуются материалом открытой (поставил Inside).</summary>
+    public IReadOnlyList<MeshInstance3D> OpenMeshes => drawnOpen;
 
     /// <summary>Насколько открыта, 0–1 (до сглаживания).</summary>
     public float Openness => open;
@@ -54,7 +64,8 @@ public partial class LupaCut : Node3D
     /// <summary>
     /// Подсадки самопроверки лупы (SceneParts.Faults): lupastuck — открытая не закрывается; lupaparam — lupa_open не
     /// уходит в шейдер; lupaload — убранство грузится сразу у всех построек; lantern — прежний фонарь у двери без тени;
-    /// lupadone — готовой постройке материал открытой не ставится (вырез не рисуется); doorbox — рамки отсева у сеток свои,
+    /// lupadone — готовой постройке материал открытой не ставится (вырез не рисуется); lupashell — корпус готовой не среди
+    /// сеток выреза (будто wood_done без lupa_open), а материал открытой получает; doorbox — рамки отсева у сеток свои,
     /// по закрытой двери; doorframe — у каждой сетки своя рамка с ходом двери, а не рамка постройки.
     /// </summary>
     public static string Fault { get; set; } = "";
@@ -65,6 +76,7 @@ public partial class LupaCut : Node3D
     readonly List<MeshInstance3D> meshes = [];
     List<MeshInstance3D> shellCut = [];                    // сетки постройки, чей шейдер знает вырез, — один раз при Setup
     List<MeshInstance3D> insideCut = [];                   // то же у убранства — один раз при загрузке
+    readonly List<MeshInstance3D> drawnOpen = [];          // сетки постройки, которым Inside поставил материал открытой
     (float E, float Door, Vector3 Eye, int Inside) sent = (-1f, -1f, Vector3.Zero, -1);   // что уже ушло в шейдеры
     string interiorPath = "";
     JsonNode? interiorInfo;
@@ -97,7 +109,7 @@ public partial class LupaCut : Node3D
         top = Box.End.Y;
         if (Fault == "lupaload")
             pendingLoad = true;
-        shellCut = meshes.Where(m => StartBuildings.Declares(m, "lupa_open")).ToList();
+        shellCut = meshes.Where(m => StartBuildings.Declares(m, "lupa_open") && !(Fault == "lupashell" && Uses(m, WoodDonePath))).ToList();
         camCut = shellCut.Where(m => StartBuildings.Declares(m, "lupa_cam")).ToList();
         ReadSizes(info?["params"] ?? stages?["params"]);
         ReadDoor(stages);
@@ -285,9 +297,13 @@ public partial class LupaCut : Node3D
         if (on == inside || woodLupa is null)
             return;
         inside = on;
+        drawnOpen.Clear();
         foreach (var mi in meshes)
             if (on && (Uses(mi, WoodPath) || (Fault != "lupadone" && Uses(mi, WoodDonePath))))
+            {
                 mi.MaterialOverride = woodLupa;
+                drawnOpen.Add(mi);
+            }
             else if (!on && mi.MaterialOverride == woodLupa)
                 mi.MaterialOverride = null;
     }

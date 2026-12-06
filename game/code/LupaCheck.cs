@@ -34,6 +34,8 @@ public static class LupaCheck
             others = MathF.Max(others, lupa.Cuts.Where(c => c != target).Select(c => c.Openness).DefaultIfEmpty(0f).Max());
             if (target.Openness < 0.99f)
                 bad.Add($"лупа: {Name(target)} не открылась — открыта на {target.Openness:0.##}");
+            else if (target.CutBlind is { Count: > 0 } blind)
+                bad.Add($"лупа: {Name(target)} открыта, а сетки {string.Join(", ", blind)} рисуются открытыми и параметров выреза не получают — срез у них не делается");
             else if (!target.CutDrawn)
                 bad.Add($"лупа: {Name(target)} открыта, а вырез не рисуется — у сеток нет материала открытой (wood_izba_lupa)");
             foreach (var other in lupa.Cuts.Where(c => c != target && c.Openness > 0.01f))
@@ -79,9 +81,13 @@ public static class LupaCheck
         return most;
     }
 
-    /// <summary>lupa_open открытой постройки дошёл до каждой её сетки с вырезом (значение — из сервера отрисовки).</summary>
+    /// <summary>
+    /// lupa_open открытой постройки дошёл до каждой её сетки с вырезом и до каждой, что рисуется открытой (значение — из
+    /// сервера отрисовки): сетка с материалом открытой без параметра — тоже «не дошёл».
+    /// </summary>
     static bool Reached(LupaCut cut) =>
-        cut.CutMeshes.All(m => m.GetInstanceShaderParameter("lupa_open") is { VariantType: Variant.Type.Float } v && v.AsSingle() > 0.99f);
+        cut.CutMeshes.Concat(cut.OpenMeshes).Distinct()
+            .All(m => m.GetInstanceShaderParameter("lupa_open") is { VariantType: Variant.Type.Float } v && v.AsSingle() > 0.99f);
 
     static string Name(LupaCut cut) => cut.GetParent()?.Name.ToString() ?? cut.Name.ToString();
 }

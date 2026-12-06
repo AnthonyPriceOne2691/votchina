@@ -134,7 +134,7 @@ public static class SceneCheck
         WindNumbers(bad);
         WindLevels(bad);
         DeclareCases(bad);
-        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"окно = ядро: середины и перед построек врозь до {placeWorst:0.#####} (допуск 0.001)"));
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"постройки от ядра — середины и перед до {placeWorst:0.#####} (допуск 0.001)"));
         GD.Print("запас окна: " + string.Join("; ", Worst));
         return bad;
     }
@@ -374,12 +374,15 @@ public static class SceneCheck
             var t = p.Node.Transform;
             // позволенная срезка — своя, по суше без растушёвки (не по числам места постройки: их портит подсадка)
             var (_, cutDry, steepDry) = Footing.Solve(t, plan, p.Roof.Supports, ground.DryAt, level);
-            float y = t.Origin.Y, sink = 0f, moved = 0f, hang = 0f, allowed = steepDry ? cutDry : level;
+            float y = t.Origin.Y, sink = 0f, overFill = 0f, overCut = 0f, hang = 0f, allowed = steepDry ? cutDry : level;
             foreach (var w in Footing.Samples(plan).Select(s => t * s))
             {
                 float g = ground.HeightAt(w.X, w.Z), n = ground.DryAt(w.X, w.Z);   // суша под обводом: растушёвка берега не в счёт
                 sink = MathF.Max(sink, g - y);
-                moved = MathF.Max(moved, g >= n ? g - n - level : n - g - allowed);   // подсыпка — до level, срезка — до позволенного
+                if (g >= n)
+                    overFill = MathF.Max(overFill, g - n - level);   // подсыпка — до level
+                else
+                    overCut = MathF.Max(overCut, n - g - allowed);   // срезка — до позволенного
                 fill = MathF.Max(fill, g - n);
                 cut = MathF.Max(cut, n - g);
             }
@@ -390,29 +393,36 @@ public static class SceneCheck
                     hang = MathF.Max(hang, gap);
                     open = MathF.Max(open, y - ground.HeightAt(w.X, w.Z));
                 }
-            over = MathF.Max(over, moved);
+            over = MathF.Max(over, MathF.Max(overFill, overCut));
             if (p.Steep)
                 steep.Add(string.Create(CultureInfo.InvariantCulture, $"{p.Node.Name} (срезать до {p.Cut:0.##} м)"));
-            if (hang > WindowLimits.GapSlack || sink > WindowLimits.Pad || moved > 1e-3f)
-                bad.Add(string.Create(CultureInfo.InvariantCulture,
-                    $"{p.Type} {p.Node.Name} не на опоре: опора над землёй до {MathF.Max(hang, 0f):0.##} м, земля выше основания до {sink:0.##} м " +
-                    $"(допуск {WindowLimits.Pad}), подсыпано или срезано сверх позволенного на {MathF.Max(moved, 0f):0.##} м (подсыпать можно {level})"));
+            // по причине — строкой: у каждой своя подсадка (footing — опора и земля, level — подсыпка, shore — срезка)
+            string name = $"{p.Type} {p.Node.Name}";
+            if (hang > WindowLimits.GapSlack)
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"{name} не на опоре: опора над землёй на {hang:0.##} м (допуск {WindowLimits.GapSlack})"));
+            if (sink > WindowLimits.Pad)
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"{name} в земле: земля выше основания на {sink:0.##} м (допуск {WindowLimits.Pad})"));
+            if (overFill > 1e-3f)
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"{name}: подсыпано за предел на {overFill:0.##} м (подсыпать можно {level})"));
+            if (overCut > 1e-3f)
+                bad.Add(string.Create(CultureInfo.InvariantCulture, $"{name}: срезано за позволенное на {overCut:0.##} м (срезать можно {allowed:0.##})"));
         }
         string report = string.Create(CultureInfo.InvariantCulture,
             $"опора: площадки под {count} постройками; подсыпано до {fill:0.##} м, срезано до {cut:0.##} м (можно {level}); от земли до основания у опор до {open:0.##} м");
         GD.Print(steep.Count > 0 ? $"{report}; ядру — место круче предела: {string.Join(", ", steep)}" : report);
-        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"сверх позволенного подсыпано или срезано до {over:0.#####} м (допуск 0.001)"));
+        Worst.Add(string.Create(CultureInfo.InvariantCulture, $"площадки за пределом подсыпки и срезки до {over:0.#####} м (допуск 0.001)"));
 
     }
 
     /// <summary>
     /// Соседи: обводы моделей (footprint техарта) не ближе ровной зоны площадки, 1,5 м — иначе площадки делят землю и
     /// опору не выровнять, а прохода с ношей между постройками нет (правила физики 2 и 3). Теснее — «мимо» (судья 01.12:
-    /// иначе закон для них молчит; подсадка crowded). Ответ — постройки, которые стоят теснее: их опору не судим.
+    /// иначе закон для них молчит; подсадка crowded — лишняя изба вне построек ядра, StartBuildings.Planted). Ответ —
+    /// постройки, которые стоят теснее: их опору не судим.
     /// </summary>
     static HashSet<Placed> Crowded(List<string> bad, IReadOnlyList<Placed> placed)
     {
-        var all = placed.Where(q => q.Node is not null && q.Plan is { Count: > 0 }).ToList();
+        var all = placed.Concat(StartBuildings.Planted).Where(q => q.Node is not null && q.Plan is { Count: > 0 }).ToList();
         var crowded = new HashSet<Placed>();
         var pairs = new List<string>();
         float nearest = float.PositiveInfinity;
@@ -431,7 +441,7 @@ public static class SceneCheck
             }
         // с амбаром 3×4 у ядра (core/sizes) тесных соседей на 24 картах нет — теснота больше не строка ядру, а «мимо»
         Worst.Add(string.Create(CultureInfo.InvariantCulture,
-            $"обводы соседей ближе всего {(float.IsPositiveInfinity(nearest) ? "—" : nearest.ToString("0.##", CultureInfo.InvariantCulture))} м (ровная зона {Ground.PadFlat} м)"));
+            $"соседи — от {(float.IsPositiveInfinity(nearest) ? "—" : nearest.ToString("0.##", CultureInfo.InvariantCulture))} м между обводами (ровная зона {Ground.PadFlat} м)"));
         if (pairs.Count > 0)
             bad.Add(string.Create(CultureInfo.InvariantCulture,
                 $"обводы соседей ближе {Ground.PadFlat} м: {string.Join(", ", pairs)} — площадки делят землю, прохода с ношей нет"));

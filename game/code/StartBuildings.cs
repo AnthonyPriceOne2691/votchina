@@ -33,8 +33,8 @@ public static class StartBuildings
     /// <summary>
     /// Подсадка для самопроверки «окно = ядро»: angle — знак угла наоборот, transpose — Cx и Cy местами; footing — постройка
     /// по высоте земли в середине и без площадки, как до правила опоры; level — площадка без предела подсыпки; nodone —
-    /// готовая постройка сеткой стройки, doneall — и стройка готовой сеткой, donedoor — дверь готовой материалом корпуса
-    /// (охрана сеток обязана поймать).
+    /// готовая постройка сеткой стройки, doneall — и стройка готовой сеткой, donedoor — дверь готовой материалом корпуса,
+    /// nodoor — у готовой нет узла двери (охрана сеток обязана поймать).
     /// </summary>
     public static string Fault { get; set; } = "";
 
@@ -59,6 +59,8 @@ public static class StartBuildings
         var node = Res.Load<PackedScene>(Shown(model, built)).Instantiate<Node3D>();
         if (Fault == "donedoor" && node.FindChild("door", true, false) is MeshInstance3D door)
             door.SetSurfaceOverrideMaterial(0, Res.Load<Material>(LupaCut.WoodDonePath));
+        if (Fault == "nodoor" && node.FindChild("door", true, false) is { } gone)
+            gone.Free();   // готовая без двери: днём проём пустой — охрана двери готовой обязана сказать «мимо»
         return node;
     }
 
@@ -133,6 +135,7 @@ public static class StartBuildings
             placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes, roof, roof?.Plan, cut, steep));
         }
         overlapRoofs.Clear();
+        planted.Clear();
         Probe(parent, placed);
         return placed;
     }
@@ -143,24 +146,48 @@ public static class StartBuildings
         if (Fault == "overlap")
             Overlap(parent, placed);
         else if (Fault == "crowded")
-            Crowd(placed);
+            Crowd(parent, placed);
     }
 
     /// <summary>
-    /// Подсадка crowded: вторая изба старта — рядом с первой, тем же поворотом, обводы в 1 м (теснее ровной зоны площадки,
-    /// 1,5 м): охрана соседей обязана сказать «мимо». Дым — с ней на новом месте.
+    /// Подсадка crowded: лишняя изба — копия первой, тем же поворотом, в 1 м от её обвода (теснее ровной зоны площадки,
+    /// 1,5 м). У ядра её нет: в постройки сцены не берём, «окно = ядро» и опора её не судят — «мимо» обязана сказать охрана
+    /// соседей своей строкой (досмотр 06.12: прежняя подсадка сдвигала избу ядра и падала расхождением середины с ядром,
+    /// а порча охраны соседей выживала).
     /// </summary>
-    static void Crowd(List<Placed> placed)
+    static void Crowd(Node3D parent, List<Placed> placed)
     {
-        var houses = placed.Where(p => p.Type == "house" && p.Node is not null && p.Plan is { Count: > 0 }).Take(2).ToList();
-        if (houses.Count < 2)
+        if (placed.FirstOrDefault(p => p.Type == "house" && p.Node is not null && p.Plan is { Count: > 0 }) is not { } first)
             return;
-        var (a, b) = (houses[0], houses[1]);
-        var place = a.Node!.Transform;
-        place.Origin += place.Basis.X * (a.Plan!.Max(r => r.End.X) - b.Plan!.Min(r => r.Position.X) + 1f);
-        b.Node!.Transform = place;
-        placed[placed.IndexOf(b)] = b with { At = place.Origin, Smoke = SmokeOf(Stages(b.Model), place, b.Lupa?.Box.End.Y ?? 5.2f, b.Roof).ToList() };
+        var t = first.Node!.Transform;
+        float width = first.Plan!.Max(r => r.End.X) - first.Plan!.Min(r => r.Position.X) + 1f;
+        float depth = first.Plan!.Max(r => r.End.Y) - first.Plan!.Min(r => r.Position.Y) + 1f;
+        // сторона, где до прочих построек дальше всего: лишняя изба тесна первой, а не стоит в амбаре
+        var others = placed.Where(p => p != first && p.Node is not null && p.Plan is { Count: > 0 }).ToList();
+        var place = new[] { t.Basis.X * width, -t.Basis.X * width, t.Basis.Z * depth, -t.Basis.Z * depth }
+            .Select(shift => t with { Origin = t.Origin + shift })
+            .MaxBy(c => others.Count == 0 ? 0f : others.Min(o => Gap(first.Plan!, c, o)));
+        var node = Instance(first.Model, built: true);
+        node.Name = "crowded";
+        node.Transform = place;
+        parent.AddChild(node);
+        planted.Add(first with { At = place.Origin, Node = node, Smoke = [], Lupa = null, Roof = null });
     }
+
+    /// <summary>Наименьшее расстояние от обвода plan на месте at до обвода постройки other, м.</summary>
+    static float Gap(IReadOnlyList<Rect2> plan, Transform3D at, Placed other)
+    {
+        var inv = other.Node!.Transform.AffineInverse();
+        return Footing.Samples(plan).Select(s => inv * (at * s)).Min(q => Footing.Distance(other.Plan!, q.X, q.Z));
+    }
+
+    /// <summary>
+    /// Постройки подсадок, которых нет у ядра (crowded): «окно = ядро» и опора их не судят, охрана соседей судит вместе
+    /// с постройками старта. Без подсадки пусто.
+    /// </summary>
+    public static IReadOnlyList<Placed> Planted => planted;
+
+    static readonly List<Placed> planted = [];
 
     /// <summary>
     /// Подсадка overlap: копия первой избы на 2 м внутри неё — тела кровли и срубы соседей наложены (как у охотников-1,
