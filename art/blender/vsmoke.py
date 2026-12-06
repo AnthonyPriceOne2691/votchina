@@ -90,6 +90,11 @@ U_LIFE = 2.0        # м/с у окна: на таком ветре столб �
 # Жизнь — не дольше LID_TMAX прежней.
 LID_AGE, LID_SLOW, LID_K_RATE = 0.45, 3.0, 0.6
 LID_FLAT, LID_GROW, LID_DT, LID_TMAX = 0.35, 0.6, 1.0, 2.0
+LID_U = (0.2, 0.8)  # м/с у проёма: пелена в полную силу до первого, со второго дым под крышкой не задерживается —
+                    # ветер мешает воздух: живёт и стареет, как без крышки (сама крышка остаётся). Без этого утром у
+                    # двери при 3 и 8 м/с полевого ветра шлейф тянулся на 23 и 30 м (пелена 12 и 6 с); с ним — 11 и
+                    # 7 м: в лёгкий ветер дым тянется под крышкой лентой, в сильный мешается и короче
+LID_LOOKS = ("morning", "evening", "winter")   # свет с крышкой инверсии; проба судит по нему же
 OPEN_EDGE = 0.25    # м: середины комков — по ширине проёма до ±(ширина/2 − OPEN_EDGE): край комка доходит до косяка
 
 # ---------------------------------------------------------------- клубы (вид)
@@ -181,17 +186,20 @@ def plume_path(origin, wind, rise=1.0, height=6.0, seed=1, look="day", life=None
     T = (life if life is not None else life_time(height, rise, w0)) * L["life"]
     if PROFILE and life is None:
         T = T / (1.0 + u0 / U_LIFE)
-    lid = LID_CALM / (1.0 + 1.5 * u0) if (PROFILE and look in ("morning", "evening", "winter")) else None
+    lid = LID_CALM / (1.0 + 1.5 * u0) if (PROFILE and look in LID_LOOKS) else None
     o2 = Vector((float(origin[0]), float(origin[1]), 0.0))
     u = u0
     rng = random.Random(7919 * int(seed) + 101)
     sig_v = (0.15 + 0.08 * u) * sway              # м/с: вихри
     tm = 1.0                                      # с: память вихрей
     fw = (1.0 + u / U1) ** (-1.0 / 3.0)
+    slow = 1.0                                    # во сколько раз медленнее стареет под крышкой
     if lid is not None:                           # пелена: до крышки — к LID_AGE жизни, пока комок густой
+        vk = 1.0 - _smooth(LID_U[0], LID_U[1], u0)                # сила пелены: в ветер слабее
         t_lid = _rise_time(lid, w0 * rise, fw, u, T * LID_TMAX)
         if t_lid is not None:
-            T = min(max(T, t_lid / LID_AGE), T * LID_TMAX)
+            T = T + (min(max(T, t_lid / LID_AGE), T * LID_TMAX) - T) * vk
+        slow = 1.0 + (LID_SLOW - 1.0) * vk
     p = Vector(origin)
     m = Vector((0.0, 0.0, 0.0))
     v0 = Vector(v0)
@@ -199,12 +207,12 @@ def plume_path(origin, wind, rise=1.0, height=6.0, seed=1, look="day", life=None
     pts = []
     spread_k = 1.0
     t_l = None                                    # когда ось дошла до крышки
-    n_max = int(math.ceil(T / dt)) + 1 if lid is None else int(math.ceil(T * LID_SLOW / dt)) + 2
+    n_max = int(math.ceil(T / dt)) + 1 if lid is None else int(math.ceil(T * slow / dt)) + 2
     for i in range(n_max):
         t = i * dt
         if lid is not None and t_l is None and zb >= lid:
             t_l = t
-        age = t / T if t_l is None else t_l / T + (t - t_l) / (T * LID_SLOW)   # под крышкой стареет медленнее
+        age = t / T if t_l is None else t_l / T + (t - t_l) / (T * slow)   # под крышкой стареет медленнее
         sg = sig0 + (GROW[0] * zb + GROW[1] * u * t + GROW[2] * t) * spread_k
         fade = max(0.0, 1.0 - age ** 2) ** 2
         d = d0 * L["dens"] * (sig0 / sg) ** 1.4 * (1.0 + u / 2.5) ** -0.6 * fade

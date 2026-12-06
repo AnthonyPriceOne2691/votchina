@@ -13,10 +13,18 @@ blender -b --factory-startup --offline-mode --python-exit-code 1 -P art/blender/
 density_probe. Свес кровли и стены — по кускам стадий из json (UV «Piece»).
 Лист — <previews>/<sheet>: сверху 28 м, снизу 14 м; слева направо штиль, лёгкий, сильный.
 Числа — <out>/smoke_probe.json: время рендера кадра с дымом и без, высота и длина шлейфа, доля кадра под дымом.
-Проверки («мимо» — выход 1): дым виден в каждом кадре; чем сильнее ветер, тем шлейф ниже и длиннее;
-одно зерно — тот же дым, другое зерно — другой; лист не больше 1,5 МБ. Днём — наклон у двери: столбом в штиль,
-стелется в сильный ветер. Утром, вечером и зимой — пелена у двери в штиль: под крышкой видна не меньше VEIL_MIN_S
-и шире VEIL_MIN_W; подсадка — старое старение (без пелены: LID_AGE, LID_SLOW, LID_TMAX = 1) обязана дать «мимо».
+Проверки («мимо» — выход 1): дым виден в каждом кадре; одно зерно — тот же дым, другое зерно — другой; лист не
+больше 1,5 МБ. С ветром (wind_problems) дым из двери ниже, наклон не убывает (дрожь вихрей — до LEAN_JITTER), без
+крышки инверсии шлейф и длиннее. Под крышкой (vsmoke.LID_LOOKS) длина не мера (07.12): в лёгкий ветер дым тянется
+под ней лентой (у двери 11 м при 3 м/с), в сильный мешается и короче (7 м при 8 м/с); мера — пелена: в сильный ветер
+её у двери нет (VEIL_STRONG_MAX; без гашения ветром LID_U было 6 с и шлейф 30 м). Днём — наклон у двери: столбом
+в штиль, стелется в сильный ветер. Утром, вечером и зимой — пелена у двери в штиль: под крышкой видна не меньше
+VEIL_MIN_S и шире VEIL_MIN_W; подсадка — старое старение (без пелены: LID_AGE, LID_SLOW, LID_TMAX = 1) обязана дать
+«мимо». Пары у порогов — числами решения, записанными прямо (pin_plants, судят те же lean_problems, veil_problems и
+wind_problems): наклон в штиль 19,5° — в порядке, 20,5° — мимо; в сильный ветер 50,5° — в порядке, 49,5° — мимо;
+пелена 5,1 / 4,9 с и 4,1 / 3,9 м; с ветром наклон убыл на 0,9° — в порядке, на 1,1° — мимо; высоты 3; 2; 2 — мимо;
+без крышки длины 1; 3; 2 и 1; 2; 2 — мимо, под крышкой 1; 3; 2 — в порядке; пелена в сильный ветер 0 с — в порядке,
+0,01 с — мимо.
 """
 import argparse
 import json
@@ -41,6 +49,8 @@ LEAN_CALM_MAX, LEAN_STRONG_MIN = 20.0, 50.0  # наклон первых 2 м у
 VIEWS = ((28.0, 1.99), (14.0, 2.5))         # расстояние камеры игры и высота точки взгляда (как density_probe)
 VIEW_Z = {28.0: 1.99, 14.0: 2.5}             # другие расстояния — взгляд на 6 м: пелена утра в кадре
 VEIL_MIN_S, VEIL_MIN_W = 5.0, 4.0           # пелена у двери в штиль: видна, с; ширина, м
+VEIL_STRONG_MAX = 0.0                       # с: пелена у двери в сильный ветер — её нет (ветер мешает воздух; LID_U)
+LEAN_JITTER = 1.0                           # °: на столько наклон с ветром может убыть — дрожь вихрей
 RES = (640, 360)
 SAMPLES = 32
 SEED = 1
@@ -67,6 +77,84 @@ def smoke_share(path, bare_path):
     mask = np.abs(a - b).max(axis=-1) > 0.03
     col = a[mask].mean(axis=0) if mask.any() else np.zeros(3)
     return float(mask.mean()), "#%02X%02X%02X" % tuple(int(round(x * 255)) for x in col)
+
+
+def _n(v):
+    """Число для текста: 0,6, а не 0.6."""
+    return ("%g" % v).replace(".", ",")
+
+
+def lean_problems(calm_deg, strong_deg):
+    """Наклон первых 2 м дыма из двери (разведка): в штиль — столбом, не больше LEAN_CALM_MAX; в сильный ветер —
+    стелется, не меньше LEAN_STRONG_MIN. Пусто — в порядке."""
+    bad = []
+    if calm_deg > LEAN_CALM_MAX:
+        bad.append("в штиль дым из двери наклонён на %s° — не столбом, предел %s°" % (_n(round(calm_deg, 1)),
+                                                                                     _n(LEAN_CALM_MAX)))
+    if strong_deg < LEAN_STRONG_MIN:
+        bad.append("в сильный ветер дым из двери наклонён на %s° — не стелется, нужно %s°" % (_n(round(strong_deg, 1)),
+                                                                                             _n(LEAN_STRONG_MIN)))
+    return bad
+
+
+def veil_problems(veil_s, width_m):
+    """Пелена у двери в штиль под крышкой инверсии: видна не меньше VEIL_MIN_S и шире VEIL_MIN_W. Пусто — в порядке."""
+    if veil_s >= VEIL_MIN_S and width_m >= VEIL_MIN_W:
+        return []
+    return ["пелены у двери в штиль нет: %s с, %s м — нужно %s с и %s м" % (
+        _n(round(veil_s, 1)), _n(round(width_m, 1)), _n(VEIL_MIN_S), _n(VEIL_MIN_W))]
+
+
+def _ns(xs):
+    """Ряд чисел для текста: 9,66; 6,06; 2,67."""
+    return "; ".join(_n(round(x, 2)) for x in xs)
+
+
+def wind_problems(lid, hs, ls, lean, veils):
+    """Дым из двери с ветром (штиль → обычный → сильный): ниже; наклон не убывает больше чем на LEAN_JITTER (дрожь
+    вихрей); без крышки инверсии шлейф и длиннее. Под крышкой (lid) длина не мера: в лёгкий ветер дым тянется под ней
+    лентой, в сильный мешается и короче; мера — пелена: в сильный ветер её нет (не дольше VEIL_STRONG_MAX).
+    Пусто — в порядке."""
+    bad = []
+    if not all(a > b for a, b in zip(hs, hs[1:])):
+        bad.append("с ветром шлейф не ниже: высоты %s м" % _ns(hs))
+    if not all(a <= b + LEAN_JITTER for a, b in zip(lean, lean[1:])):
+        bad.append("с ветром наклон не растёт: %s°" % _ns(lean))
+    if not lid and not all(a < b for a, b in zip(ls, ls[1:])):
+        bad.append("с ветром шлейф не длиннее: длины %s м" % _ns(ls))
+    if lid and veils[-1] > VEIL_STRONG_MAX:
+        bad.append("в сильный ветер у двери пелена %s с — её быть не должно" % _n(round(veils[-1], 2)))
+    return bad
+
+
+def pin_plants():
+    """Пары подсадок у порогов наклона, пелены и хода с ветром — числами решения, записанными прямо, а не от констант
+    (досмотр ведущего 06.12): наклон 20° в штиль и 50° в сильный ветер (разведка дыма), пелена 5 с и 4 м (своё, 06.12),
+    дрожь наклона 1°, пелены в сильный ветер нет — 0 с (07.12). Судят те же lean_problems, veil_problems и
+    wind_problems, что и дым. Возвращает {подсадка: повела себя как надо}."""
+    out = {}
+    def verdict(caught):
+        return "мимо" if caught else "в порядке"
+    def wind(lid=False, hs=(3.0, 2.0, 1.0), ls=(1.0, 2.0, 3.0), lean=(0.0, 30.0, 60.0), veils=(9.0, 1.0, 0.0)):
+        return bool(wind_problems(lid, hs, ls, lean, veils))
+    out["с ветром высоты 3; 2; 2 — мимо"] = wind(hs=(3.0, 2.0, 2.0))
+    for d, caught in ((0.9, False), (1.1, True)):
+        out["с ветром наклон убыл на %s° — %s" % (_n(d), verdict(caught))] = wind(lean=(0.0, 30.0, 30.0 - d)) == caught
+    out["без крышки: длины 1; 3; 2 — мимо"] = wind(ls=(1.0, 3.0, 2.0))
+    out["без крышки: длины 1; 2; 2 — мимо"] = wind(ls=(1.0, 2.0, 2.0))
+    out["под крышкой: длины 1; 3; 2 — в порядке"] = not wind(lid=True, ls=(1.0, 3.0, 2.0))
+    for v, caught in ((0.0, False), (0.01, True)):
+        out["под крышкой: пелена в сильный ветер %s с — %s" % (_n(v), verdict(caught))] = \
+            wind(lid=True, veils=(9.0, 1.0, v)) == caught
+    for c, caught in ((19.5, False), (20.5, True)):
+        out["штиль: наклон %s° — %s" % (_n(c), verdict(caught))] = bool(lean_problems(c, 90.0)) == caught
+    for w, caught in ((50.5, False), (49.5, True)):
+        out["сильный ветер: наклон %s° — %s" % (_n(w), verdict(caught))] = bool(lean_problems(0.0, w)) == caught
+    for t, caught in ((5.1, False), (4.9, True)):
+        out["пелена видна %s с — %s" % (_n(t), verdict(caught))] = bool(veil_problems(t, 99.0)) == caught
+    for m, caught in ((4.1, False), (3.9, True)):
+        out["пелена шириной %s м — %s" % (_n(m), verdict(caught))] = bool(veil_problems(99.0, m)) == caught
+    return out
 
 
 def veil_plant(look, u):
@@ -172,28 +260,25 @@ def main():
     hs = [d["height_m"] for d in door]
     ls = [d["length_m"] for d in door]
     lean = [d["lean_deg"] for d in door]
+    veils = [d["veil_s"] for d in door]
+    lid = A.look in vsmoke.LID_LOOKS                        # крышка инверсии — по тому же списку, что у дыма
     if A.look == "day":                                     # пороги наклона — по дневному ветру у окна
-        if lean[0] > LEAN_CALM_MAX:
-            bad.append("в штиль дым из двери наклонён на %.0f° — не столбом" % lean[0])
-        if lean[-1] < LEAN_STRONG_MIN:
-            bad.append("в сильный ветер дым из двери наклонён на %.0f° — не стелется" % lean[-1])
-    if not all(a_ <= b_ + 1.0 for a_, b_ in zip(lean, lean[1:])):
-        bad.append("с ветром наклон не растёт: %s" % lean)
+        bad += lean_problems(lean[0], lean[-1])
+    bad += wind_problems(lid, hs, ls, lean, veils)
     veil = None
-    if A.look in ("morning", "evening", "winter"):          # пелена под крышкой инверсии
+    if lid:                                                 # пелена под крышкой инверсии
         d0 = door[0]
         plant = veil_plant(A.look, winds[0])
         veil = dict(door_calm=dict(lid_m=d0["lid_m"], veil_s=d0["veil_s"], veil_width_m=d0["veil_width_m"]),
                     plant_old_aging=dict(veil_s=plant["veil_s"], veil_width_m=plant["veil_width_m"]),
-                    min_s=VEIL_MIN_S, min_width_m=VEIL_MIN_W)
-        if d0["veil_s"] < VEIL_MIN_S or d0["veil_width_m"] < VEIL_MIN_W:
-            bad.append("пелены у двери в штиль нет: %.1f с, %.1f м" % (d0["veil_s"], d0["veil_width_m"]))
-        if plant["veil_s"] >= VEIL_MIN_S and plant["veil_width_m"] >= VEIL_MIN_W:
-            bad.append("подсадка «старое старение» не поймана: пелена %.1f с" % plant["veil_s"])
-    if not (hs[0] > hs[1] > hs[2]):
-        bad.append("с ветром шлейф не ниже: высоты %s" % hs)
-    if not (ls[0] < ls[1] < ls[2]):
-        bad.append("с ветром шлейф не длиннее: длины %s" % ls)
+                    min_s=VEIL_MIN_S, min_width_m=VEIL_MIN_W,
+                    door_strong=dict(veil_s=door[-1]["veil_s"], max_s=VEIL_STRONG_MAX))
+        bad += veil_problems(d0["veil_s"], d0["veil_width_m"])
+        if not veil_problems(plant["veil_s"], plant["veil_width_m"]):     # та же мера, что у дыма
+            bad.append("подсадка «старое старение» не поймана: пелена %s с" % _n(round(plant["veil_s"], 1)))
+    pins = pin_plants()
+    if not all(pins.values()):
+        bad.append("подсадки порогов дыма повели себя не так: %s" % [k for k, v in pins.items() if not v])
 
     sheet = os.path.join(A.previews, A.sheet)
     info = g.compose_png([shots[(u, d)] for d, _ in views for u in winds], len(winds), sheet, full=True)
@@ -206,7 +291,7 @@ def main():
         izba=rel(os.path.join(A.izba, "bld_izba_s1.glb")), light=A.look, res=list(RES), taa_samples=SAMPLES,
         seed=SEED, wind_dir="с запада на восток (+x)", sources_json=st.get("smoke", []),
         eevee_volume=vol_cfg, bare_render_s={"%d" % d: round(bare[d][1], 2) for d, _ in views},
-        winds=rows, seed_check=dict(same=same, other_seed_max_m=round(other, 2)), veil=veil,
+        winds=rows, seed_check=dict(same=same, other_seed_max_m=round(other, 2)), veil=veil, pins=pins,
         numbers=("height_m — подъём оси видимой струи над проёмом; top_m — верхнего края (1,5 сигмы); "
                  "length_m — как далеко по ветру видно дым; видна, пока поперёк оси гасит не меньше %d %% света; "
                  "smoke_share — доля кадра, где дым меняет цвет больше чем на 3 %%" % round(vsmoke.VIS_TAU * 100)),
