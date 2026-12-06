@@ -9,21 +9,25 @@ namespace Votchina.Tests;
 /// </summary>
 public static class StandScriptTests
 {
+    /// <summary>Сброс «игнорировать» у SIGINT — до первого скрипта этих тестов (<see cref="ShellSignals"/>).</summary>
+    static StandScriptTests() => ShellSignals.LetShTrapInt();
+
     /// <summary>
     /// Начало поддельных dotnet: ворота. Долгий шаг ждёт, пока тест не создаст файл FAKE_GATE (<see cref="Open"/>), а не
     /// спит N секунд: со сном тест обязан был успеть своё — Ctrl-C, второй прогон, порчу замка — за 1–2 с и под нагрузкой
-    /// не успевал (досмотр 06.12: при двух check рядом краснели тесты Ctrl-C). Нет FAKE_GATE — шаг не ждёт. Ворота не
-    /// открыли за 60 с — код 97 с причиной; папки теста уже нет — тест кончился, шаг тоже (сирота после kill -9 не висит).
+    /// мог не успеть. Нет FAKE_GATE — шаг не ждёт. Ворота не открыли за 60 с по часам — код 97 (досмотр ctrlc 06.12: 1200
+    /// витков по 0,05 с под нагрузкой тянулись дольше 65 с); папки теста уже нет — тест кончился, шаг тоже (сирота после
+    /// kill -9 не висит). Причину выхода 97 шаг пишет и в журнал вызовов $CALLS: его показывают почти все сообщения тестов,
+    /// а stderr — не все.
     /// </summary>
     const string GateHead = """
         #!/bin/sh
         gate() {
           [ -n "${FAKE_GATE:-}" ] || return 0
-          n=0
+          t0=$(date +%s)
           while [ ! -e "$FAKE_GATE" ]; do
-            [ -d "${FAKE_GATE%/*}" ] || exit 97
-            n=$((n + 1))
-            [ "$n" -le 1200 ] || { echo "ворота не открыли за 60 с" >&2; exit 97; }
+            [ -d "${FAKE_GATE%/*}" ] || { { echo "ворота: папки теста нет — выход 97" >> "$CALLS"; } 2>/dev/null; exit 97; }
+            [ $(($(date +%s) - t0)) -lt 60 ] || { echo "ворота: не открыли за 60 с — выход 97" | tee -a "$CALLS" >&2; exit 97; }
             sleep 0.05
           done
         }
@@ -91,14 +95,20 @@ public static class StandScriptTests
             var outTask = p.StandardOutput.ReadToEndAsync();
             if (ctrlC)
             {
-                // Ctrl-C, пока идут тесты: сигнал самому stand.sh (у настоящего Ctrl-C — всей группе). Тесты ждут ворот —
-                // кончатся только после сигнала, как бы ни была занята машина
-                Until(() => File.ReadAllText(calls).Contains("tests", StringComparison.Ordinal), 30_000, "прогон дошёл до тестов");
-                using (var kill = Process.Start("/bin/kill", ["-INT", p.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)])!) kill.WaitForExit();
+                // Ctrl-C, пока идут тесты. Тесты ждут ворот — кончатся только после сигнала, как бы ни была занята машина
+                Until(() => File.ReadAllText(calls).Contains("tests", StringComparison.Ordinal), 30_000, "прогон дошёл до тестов: " + File.ReadAllText(calls));
+                CtrlC(p);
                 Open(dir);
             }
+            // сначала выход в срок, потом вывод: зависший stand.sh — красный через 30 с, а не вечное ожидание вывода (досмотр
+            // ctrlc 06.12: порчи «sleep 40 перед выходом» и «ворота не открыты» проходили зелёными за 71–83 с)
+            if (!p.WaitForExit(30_000))
+            {
+                p.Kill(entireProcessTree: true);
+                Assert.True(false, "stand.sh висит дольше 30 с; вызовы: " + File.ReadAllText(calls));
+            }
+            Assert.True(outTask.Wait(10_000) && err.Wait(10_000), "вывод stand.sh не закрыт после выхода — его держит потомок, переживший скрипт");
             string output = outTask.Result;
-            Assert.True(p.WaitForExit(30_000), "stand.sh висит");
             Assert.True(LockFree(dir), "замок снят по выходу");
             // метки — по началу имени: шаблон «.stand.flock.*» у GetFiles ловит и сам .stand.flock (хвост «.*» по правилу DOS может быть пустым)
             Assert.Equal("", string.Join(" ", Directory.GetFiles(dir).Select(Path.GetFileName).Where(n => n!.StartsWith(".stand.flock.", StringComparison.Ordinal))), "меток сторожа не осталось");
@@ -174,13 +184,33 @@ public static class StandScriptTests
 
     static string Calls(string dir) => File.ReadAllText(Path.Combine(dir, "calls.txt")).Replace("\n", " ", StringComparison.Ordinal).Trim();
 
-    static void Until(Func<bool> ok, int ms, string what)
+    static void Until(Func<bool> ok, int ms, string what) => Procs.Until(ok, ms, what);
+
+    /// <summary>
+    /// Ctrl-C скрипту — SIGINT только ему, как kill (у настоящего Ctrl-C — всей группе). Сначала проба: sh, запущенный
+    /// отсюда, ставит ловушку INT — иначе красный с причиной, а не «ждали 130, вышло 0» (<see cref="ShellSignals"/>).
+    /// </summary>
+    static void CtrlC(Process p)
     {
-        var sw = Stopwatch.StartNew();
-        while (!ok())
+        Assert.True(ShellSignals.ShTrapsInt(), "sh из прогона тестов не ставит ловушку INT: прогон запущен с SIGINT «игнорировать» (через «&» из sh без "
+            + "управления заданиями), а сброс не сработал — Ctrl-C проверял бы не stand.sh");
+        using var kill = Process.Start("/bin/kill", ["-INT", p.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)])!;
+        Assert.True(kill.WaitForExit(30_000) && kill.ExitCode == 0, $"kill -INT {p.Id}: скрипт ещё жив и сигнал дошёл");
+    }
+
+    [Test("досмотр ctrlc 06.12: прогон с SIGINT «игнорировать» (через «&» без управления заданиями) — sh ловушку INT не ставит, проба это видит, сброс возвращает")]
+    public static void Ignored_int_is_seen_and_reset()
+    {
+        try
         {
-            Assert.True(sw.ElapsedMilliseconds < ms, what);
-            Thread.Sleep(20);
+            ShellSignals.IgnoreInt(); // как у команды через «&» в sh без управления заданиями
+            Assert.False(ShellSignals.ShTrapsInt(), "SIGINT игнорирован — sh ловушку INT не ставит, и проба это видит");
+            ShellSignals.LetShTrapInt();
+            Assert.True(ShellSignals.ShTrapsInt(), "после сброса sh ловит INT");
+        }
+        finally
+        {
+            ShellSignals.LetShTrapInt();
         }
     }
 
@@ -259,11 +289,15 @@ public static class StandScriptTests
                 {
                     if (what == "сторож убит")
                     {
+                        // замок держит один процесс — lockf сторожа (дети lockf его не наследуют); вышел до убийства — красный
+                        // с причиной, а не ArgumentException (досмотр ctrlc 06.12)
                         using var lsof = Process.Start(new ProcessStartInfo("/usr/sbin/lsof", ["-t", "--", flock]) { RedirectStandardOutput = true })!;
                         string pids = lsof.StandardOutput.ReadToEnd();
                         lsof.WaitForExit();
-                        foreach (string id in pids.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                            Process.GetProcessById(int.Parse(id, System.Globalization.CultureInfo.InvariantCulture)).Kill();
+                        string[] ids = pids.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+                        int guard = ids.Length == 1 && int.TryParse(ids[0], System.Globalization.CultureInfo.InvariantCulture, out int one) ? one : 0;
+                        Assert.True(guard > 0, $"замок держит один процесс — сторож: «{pids.Trim()}»");
+                        Procs.Kill(guard, "сторож замка");
                     }
                     else
                     {
@@ -565,7 +599,7 @@ public static class StandScriptTests
         Until(() => Calls(dir) == "окно-сборка+", 30_000, "сборка окна пошла: " + Calls(dir));
         // сигнал — только скрипту, как kill: он ждёт конца шага, потом ловушка; дальше скрипт идти не должен. Шаг ждёт ворот —
         // кончится только после сигнала
-        using (var kill = Process.Start("/bin/kill", ["-INT", w.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)])!) kill.WaitForExit();
+        CtrlC(w);
         Open(dir);
         Assert.True(w.WaitForExit(20_000), "сборка окна кончилась");
         Assert.Equal(130, w.ExitCode, "Ctrl-C — код 130: " + wOut.Result + wErr.Result);

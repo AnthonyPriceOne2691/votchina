@@ -89,13 +89,22 @@ public static partial class GateTests
             string flock = gate + ".flock";
             using (var dead = Hold(dir, flock, 60)) // секунды — только предел жизни: тест убивает держателя сразу, а не ждёт их конца
             {
+                int[] child = [];
                 try
                 {
+                    // ребёнка держателя (sleep) берём до убийства: после него он сирота, и убрать его можно только по pid
+                    // (досмотр ctrlc 06.12: сирота жила все 60 с)
+                    Procs.Until(() => (child = Procs.Children(dead.Id)).Length == 1, 30_000, "у держателя замка есть ребёнок (sleep)");
                     dead.Kill();
                     dead.WaitForExit();
-                    Assert.Equal(0, Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", flock, "true").Code, "держатель убит — замок свободен сразу");
+                    Assert.True(Procs.Alive(child[0]), "ребёнок держателя жив: замок снят не потому, что вышли все");
+                    Assert.Equal(0, Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", flock, "true").Code, "держатель убит — замок свободен сразу, хотя его ребёнок жив");
                 }
-                finally { dead.Kill(entireProcessTree: true); }
+                finally
+                {
+                    dead.Kill(entireProcessTree: true);
+                    foreach (int c in child) Procs.KillIfAlive(c);
+                }
             }
             Write(dir, "e.txt", "e\n");
             Git(dir, "add", "e.txt");
