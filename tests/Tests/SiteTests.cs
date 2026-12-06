@@ -60,44 +60,74 @@ public static class SiteTests
     }
 
     /// <summary>
-    /// Насколько модели техарта выходят за свой участок из таблицы сбоку и сзади, м: готовая постройка (box_built_m из
-    /// game/art/models/bld_*_stages.json, оси door_offset: x вбок, +z — перед) против половины размера участка. Спереди —
-    /// крыльцо и вход, их держит полоса перед дверью. Строка на каждую модель, где вынос больше limit.
+    /// Насколько модели техарта выходят за свой участок из таблицы, м (<see cref="ArtModels"/>): части, по которым не ходят,
+    /// без куч — сбоку и сзади не дальше side, спереди не дальше front; кучи стройки — в своей полосе, не дальше pile с
+    /// любой стороны. Строка на каждый выход за предел. models — модели (без них — все модели техарта).
     /// </summary>
-    static List<string> Overhangs(BalanceData b, double limit)
+    static List<string> Overhangs(BalanceData b, decimal side, decimal front, decimal pile, IEnumerable<(string Id, string File, JsonNode Model)>? models = null)
     {
         var over = new List<string>();
-        foreach (string file in Directory.GetFiles(Path.Combine(Repo.Root, "game", "art", "models"), "bld_*_stages.json").Order(StringComparer.Ordinal))
+        foreach (var (id, file, model) in models ?? ArtModels.All())
         {
-            string stem = Path.GetFileName(file)["bld_".Length..^"_stages.json".Length]; // barn_s1, izba_s2
-            string name = stem[..stem.LastIndexOf("_s", StringComparison.Ordinal)];
-            string id = name == "izba" ? "house" : name;
-            var box = JsonNode.Parse(File.ReadAllText(file))!["footprint"]!["box_built_m"]!;
             var def = b.BuildingOrThrow(id);
-            double halfX = def.Size[0] * 1.5, halfZ = def.Size[1] * 1.5; // клетка — 3 м
-            foreach (var (side, v, half) in new[] { ("-x", (double)box["-x"]!, halfX), ("+x", (double)box["+x"]!, halfX), ("-z", (double)box["-z"]!, halfZ) })
-                if (v - half > limit)
-                    over.Add($"{Path.GetFileName(file)}: {id} {def.Size[0]}×{def.Size[1]}, {side} {v:0.00} м — за участком {v - half:0.00} м");
+            decimal hx = def.Size[0] * 1.5m, hz = def.Size[1] * 1.5m; // клетка — 3 м
+            var f = ArtModels.Frame(model);
+            foreach (var (where, v, limit) in new[] { ("-x", -f[0] - hx, side), ("+x", f[1] - hx, side), ("-z", -f[2] - hz, side), ("+z", f[3] - hz, front) })
+                if (v > limit) over.Add(FormattableString.Invariant($"{file}: {id} {def.Size[0]}×{def.Size[1]}, стены {where} за участком на {v:0.000} м, можно {limit:0.0}"));
+            foreach (var part in ArtModels.Parts(model).Where(ArtModels.IsPile))
+            {
+                var p = ArtModels.Bounds(part);
+                decimal most = new[] { -p[0] - hx, p[1] - hx, -p[2] - hz, p[3] - hz }.Max();
+                if (most > pile) over.Add(FormattableString.Invariant($"{file}: {id}, «{(string)part["kind"]!}» за участком на {most:0.000} м, можно {pile:0.0}"));
+            }
         }
         return over;
     }
 
     [Probe("постройки: модель в участке")]
     [Test("§12")]
-    public static void Every_model_sits_in_its_plot_with_room_for_a_load_between_neighbours()
+    public static void Every_model_sits_in_its_plot_with_room_to_pass_between_neighbours()
     {
-        // заявка «размеры по физике» (п. 6, 30.11): сбоку и сзади модель выходит за участок не больше чем на (зазор между
-        // участками − проход с ношей) / 2 = (2 × side_margin − 0,8 м) / 2 — 1,1 м при полосе 1,5 м. Бок к боку и спиной
-        // к спине участки стоят через 2 × side_margin (Footprint), и стены соседей не должны сойтись ближе, чем проходит
-        // человек с ношей: 0,8 м (механика §12, «Размеры по физике»). Подсадка — амбар прежнего 3×2 под нынешней моделью
-        // 3×4: сзади навес за участком на 2,8 м
-        double side = (double)TestWorld.B.Buildings.Construction.SideMargin!.Value.Raw / Fx.Scale;
-        double limit = (2 * side - 0.8) / 2;
-        var now = Overhangs(TestWorld.B, limit);
+        // механика §12, «Проходы» (выбор 06.12): между стенами соседей не меньше 1,8 м — двое с ношами расходятся и зимой.
+        // Бок к боку и спиной к спине участки стоят через 2 × side_margin, перед дверью — front_margin (Footprint), поэтому
+        // стена выходит за участок сбоку и сзади не дальше (2 × side_margin − 1,8) / 2 = 0,6 м, спереди — (2 × front_margin
+        // − 1,8) / 2 = 2,1 м: и напротив чужого бока, и через улицу остаётся 1,8 м. Стена — то, по чему не ходят: крыльцо и
+        // вымостка не в счёт. Кучи стройки — в своей полосе до side_margin (14.4). Подсадки — амбар прежнего 3×2 под нынешней
+        // моделью 3×4: стены за участком сзади на 2,8 м и спереди на 3,0, куча тёса — на 1,98; предел куч на 0,1 м меньше полосы:
+        // куча избы — на 1,46 м
+        const decimal Pass = 1.8m;
+        var c = TestWorld.B.Buildings.Construction;
+        decimal sideM = (decimal)c.SideMargin!.Value.Raw / Fx.Scale, frontM = (decimal)c.FrontMargin!.Value.Raw / Fx.Scale;
+        decimal side = (2 * sideM - Pass) / 2, front = (2 * frontM - Pass) / 2;
+        Assert.True(side == 0.6m && front == 2.1m, $"пределы выступа — 0,6 и 2,1 м, как в механике; вышло {side} и {front}");
+        var now = Overhangs(TestWorld.B, side, front, sideM);
         Assert.Equal(0, now.Count, "все модели — в участке: " + string.Join("; ", now));
         var old = TestWorld.Patched("buildings", root => root["buildings"]!.AsArray().First(x => (string?)x!["id"] == "barn")!["size"] = new JsonArray(3, 2));
-        var planted = Overhangs(old, limit);
-        Assert.True(planted.Count == 1 && planted[0].Contains("barn 3×2, -z", StringComparison.Ordinal), "подсадка — амбар 3×2: " + string.Join("; ", planted));
+        var planted = Overhangs(old, side, front, sideM);
+        Assert.True(planted.All(x => x.StartsWith("bld_barn_", StringComparison.Ordinal)) && planted.Any(x => x.Contains("barn 3×2, стены -z", StringComparison.Ordinal)),
+            "подсадка — амбар 3×2, и только он: " + string.Join("; ", planted));
+        var tight = Overhangs(TestWorld.B, side, front, sideM - 0.1m);
+        Assert.True(tight.Count > 0 && tight.All(x => x.Contains("куча", StringComparison.Ordinal)) && tight.Any(x => x.Contains("house", StringComparison.Ordinal)),
+            "подсадка — предел куч 1,4 м: " + string.Join("; ", tight));
+        // подсадка у самого предела: мукомольне 2×2 (сзади за участком 0,559 м — больше всех) — стреха ниже 1,8 м сзади на 0,60 м
+        // за участком — в норме, на 0,65 — мимо (прежний предел 1,1 м её пропускал); спереди — стена на 2,10 и 2,15
+        foreach (var (where, metres, ok) in new[] { ("-z", 0.60m, true), ("-z", 0.65m, false), ("+z", 2.10m, true), ("+z", 2.15m, false) })
+        {
+            var models = ArtModels.All().Select(m => m.Id == "mill" ? (m.Id, m.File, Eave(m.Model, where, 3.0m + metres)) : m).ToList();
+            var eave = Overhangs(TestWorld.B, side, front, sideM, models);
+            Assert.True(ok ? eave.Count == 0 : eave.Count == 1 && eave[0].Contains($"mill 2×2, стены {where}", StringComparison.Ordinal),
+                FormattableString.Invariant($"подсадка — стреха мукомольни {where} на {metres} м за участком: ") + (eave.Count == 0 ? "в норме" : string.Join("; ", eave)));
+        }
+    }
+
+    /// <summary>Модель со стрехой (часть без walk) поперёк задней (-z) или передней (+z) стены до reach м от середины, полосой 0,1 м.</summary>
+    static JsonNode Eave(JsonNode model, string where, decimal reach)
+    {
+        var copy = model.DeepClone();
+        decimal z0 = where == "-z" ? -reach : reach - 0.1m, z1 = where == "-z" ? -reach + 0.1m : reach;
+        var poly = new JsonArray(new JsonArray(-1.0m, z0), new JsonArray(1.0m, z0), new JsonArray(1.0m, z1), new JsonArray(-1.0m, z1));
+        copy["footprint"]!["parts"]!.AsArray().Add(new JsonObject { ["kind"] = "стреха (подсадка)", ["walk"] = false, ["poly"] = poly });
+        return copy;
     }
 
     [Probe("закладка: перепад высот")]

@@ -169,15 +169,15 @@ public static class TreeTests
     static Game WithPlace(string place, MapData? map = null, decimal radius = 10) =>
         New(Patched(a => { Bld(a, "carpentry")["place"] = place; Bld(a, "carpentry")["radius"] = radius; }), map);
 
-    /// <summary>Плотницкая 2×2 по клеткам: левый верхний угол — клетка (x, y), середина — на углу клеток (x + 1, y + 1).</summary>
-    /// <summary>Плотницкий двор без поворота, левый верхний угол — клетка (x, y); размер — из таблиц (3×2: заявка «размеры по физике»).</summary>
-    static string Carpentry(int x, int y) => TestWorld.Build("carpentry", x, y);
+    /// <summary>Плотницкий двор, левый верхний угол — клетка (x, y); размер — из таблиц (3×3), угол — в градусах.</summary>
+    static string Carpentry(int x, int y, int angle = 0) => TestWorld.Build("carpentry", x, y, angle);
 
     [Test("дерево построек: места")]
     public static void New_places_bog_stone_clay_and_not_ready()
     {
         var bog = WithPlace(Building.PlaceBog);
-        Assert.True(bog.Submit(Carpentry(4, 26)).Ok, "у болота: клетка (4, 26) граничит с болотом (3, 26)");
+        // под 180°: куча брёвен — слева от входа, на востоке; на болото её не кладут (14.9)
+        Assert.True(bog.Submit(Carpentry(4, 26, 180)).Ok, "у болота: клетка (4, 26) граничит с болотом (3, 26)");
         Assert.Equal("not_near_bog", bog.Submit(Carpentry(12, 4)).Code, "в чистом поле — не у болота");
 
         var stone = WithPlace(Building.PlaceStone);
@@ -229,13 +229,15 @@ public static class TreeTests
     [Test("дерево построек: места")]
     public static void Near_water_needs_fish()
     {
-        Assert.True(TestWorld.New().Submit(TestWorld.Build("fishery", 6, 2)).Ok, "рыбаки у озера с рыбой — можно");
+        // под 180°: дверь на север, куча брёвен — на восток, на луг. Под 0° и 270° куча ложится в озеро (она длиннее участка), под
+        // 90° вход — в воду (14.5, 14.9; у воды постройку поворачивают, выбор 06.12)
+        Assert.True(TestWorld.New().Submit(TestWorld.Build("fishery", 6, 2, 180)).Ok, "рыбаки у озера с рыбой — можно");
         var m = TestWorld.Map();
         m.Waters[0].Fish = Fx.Zero;
         var g = Game.New(TestWorld.B, new Settings(1, 32, Season.Summer), m);
-        Assert.Equal("not_near_water", g.Submit(TestWorld.Build("fishery", 6, 2)).Code, "то же место, а в озере рыбы нет — не «у воды»");
+        Assert.Equal("not_near_water", g.Submit(TestWorld.Build("fishery", 6, 2, 180)).Code, "то же место, а в озере рыбы нет — не «у воды»");
         var odd = Patched(a => { Bld(a, "carpentry")["place"] = Building.PlaceWater; Bld(a, "carpentry")["radius"] = 3; });
-        Assert.True(New(odd).Submit(Carpentry(6, 2)).Ok, "«у воды» с радиусом: радиус «у воды» не нужен — стройка идёт");
+        Assert.True(New(odd).Submit(Carpentry(6, 2, 180)).Ok, "«у воды» с радиусом: радиус «у воды» не нужен — стройка идёт");
     }
 
     [Probe("таблицы: дерево построек")]

@@ -17,7 +17,8 @@ internal readonly record struct Box(long X2, long Y2, long W, long H, int Angle)
 
 /// <summary>
 /// Обвод основания постройки (физика: всё стоит на опоре, проход впускает тело; заявка «размеры по физике», 30.11): куски из
-/// buildings.json или, без поля, участок size; ходовые куски — только для опоры. Опора — участок (<see cref="Footprint.Touched"/>), а перед ним — клетки под
+/// buildings.json или, без поля, участок size; ходовые куски — только для опоры, кучи стройки — только для суши под ними
+/// (<see cref="Piles"/>). Опора — участок (<see cref="Footprint.Touched"/>), а перед ним — клетки под
 /// передней полосой обвода (<see cref="Front"/>); кольцо — клетки, чьи середины ближе клетки к обводу (земля окна под
 /// обводом — между их высотами: Катмулл — Ром с зажимом); занятые — середина ближе 0,3 м к обводу или внутри; закрытые
 /// ходы — отрезок между серединами соседних клеток ближе 0,3 м к обводу. Всё в целых.
@@ -29,13 +30,31 @@ internal static class Outline
 
     /// <summary>
     /// Непроходимые куски обвода постройки на карте — по ним занятые клетки, закрытые ходы и кольцо перепада; ходовые
-    /// (<see cref="OutlinePart.Walk"/>) тело пропускают. Без поля outline — один кусок, участок size.
+    /// (<see cref="OutlinePart.Walk"/>) тело пропускают, кучи стройки (<see cref="OutlinePart.Pile"/>) в готовую постройку не
+    /// входят. Без поля outline — один кусок, участок size.
     /// </summary>
     public static Box[] Boxes(Footprint f, Building def, int cell)
     {
         if (def.Outline is not { } parts) return [new Box(2L * f.Cx * Trig.One, 2L * f.Cy * Trig.One, (long)f.W * cell, (long)f.H * cell, f.Angle)];
-        return [.. parts.Where(p => !p.Walk).Select(p => Piece(f, Cm(p.X[0]), Cm(p.X[1]), Cm(p.Z[0]), Cm(p.Z[1])))];
+        return [.. parts.Where(p => !p.Walk && !p.Pile).Select(p => Piece(f, p))];
     }
+
+    /// <summary>
+    /// Обвод готовой постройки на карте — непроходимые и ходовые куски, без куч (решение геймдизайнера 06.12): на клетку скалы
+    /// они не заходят глубже 1 мм — ни стены с концами брёвен, ни свес ниже 1,8 м, ни крыльцо и вымостка. Без поля outline —
+    /// участок size.
+    /// </summary>
+    public static Box[] Standing(Footprint f, Building def, int cell) =>
+        def.Outline is not { } parts ? Boxes(f, def, cell) : [.. parts.Where(p => !p.Pile).Select(p => Piece(f, p))];
+
+    /// <summary>
+    /// Кучи стройки на карте (механика 14.9, выбор 02.12): брёвна и тёс лежат на земле, под ними — суша (<see cref="Sites"/>).
+    /// Без поля outline или без куч — пусто.
+    /// </summary>
+    public static Box[] Piles(Footprint f, Building def) =>
+        def.Outline is not { } parts ? [] : [.. parts.Where(p => p.Pile).Select(p => Piece(f, p))];
+
+    static Box Piece(Footprint f, OutlinePart p) => Piece(f, Cm(p.X[0]), Cm(p.X[1]), Cm(p.Z[0]), Cm(p.Z[1]));
 
     /// <summary>
     /// Передняя полоса обвода (физика: всё стоит на опоре; решение геймдизайнера 02.12): куски обвода перед участком и в его
@@ -43,6 +62,7 @@ internal static class Outline
     /// под ними нужна суша. Концы брёвен и свесы сбоку, сзади и на передних углах, за шириной участка, опоры не требуют. Свес
     /// ниже 1,8 м — в обводе вместе со стенами: у нынешних построек он не выходит за первый ряд клеток перед стеной, где опора
     /// и так нужна; выйдет дальше — завести ему пометку «опоры не надо» (имя части у техарта — «свес кровли ниже 1,8 м»).
+    /// Кучи стройки — не здесь: под ними суша везде, а не только перед участком (<see cref="Piles"/>).
     /// Без поля outline — пусто: обвод и есть участок.
     /// </summary>
     public static Box[] Front(Footprint f, Building def, int cell)
@@ -50,7 +70,7 @@ internal static class Outline
         if (def.Outline is not { } parts) return [];
         long hw = (long)f.W * cell / 2, hh = (long)f.H * cell / 2;
         var list = new List<Box>();
-        foreach (var p in parts)
+        foreach (var p in parts.Where(q => !q.Pile))
         {
             long x0 = Math.Max(Cm(p.X[0]), -hw), x1 = Math.Min(Cm(p.X[1]), hw), z0 = Math.Max(Cm(p.Z[0]), hh), z1 = Cm(p.Z[1]);
             if (x0 < x1 && z0 < z1) list.Add(Piece(f, x0, x1, z0, z1));
@@ -68,14 +88,26 @@ internal static class Outline
 
     static long Cm(Fx metres) => (metres * 100L).Whole32;
 
-    /// <summary>Клетки под кусками: квадрат клетки и кусок перекрываются площадью (касание по границе — не в счёт); кусков нет — пусто.</summary>
-    public static int[] Touched(MapData map, int cell, Box[] boxes) => boxes.Length == 0 ? [] : Near(map, cell, boxes, cell, closed: false);
+    /// <summary>
+    /// Клетки под кусками: кусок заходит в квадрат клетки глубже 1 мм (решение геймдизайнера 06.12: стык ровно по краю клетки —
+    /// не в счёт, и доля миллиметра от округления синусов под углом — тоже); кусков нет — пусто.
+    /// </summary>
+    public static int[] Touched(MapData map, int cell, Box[] boxes) => boxes.Length == 0 ? [] : Near(map, cell, boxes, cell, closed: false, MmDeep);
+
+    /// <summary>
+    /// 1 мм в единицах разделяющих осей (удвоенные см × One): 0,2 × 65 536 = 13 107,2. Перекрытие тени глубже 1 мм — больше
+    /// 13 107,2, а в целых — больше 13 107: так и сравниваем.
+    /// </summary>
+    const long MmDeep = Trig.One / 5;
 
     /// <summary>Кольцо: середина клетки ближе клетки (по осям карты, включительно) к обводу — по нему перепад и основание.</summary>
-    public static int[] Ring(MapData map, int cell, Box[] boxes) => Near(map, cell, boxes, 2L * cell, closed: true);
+    public static int[] Ring(MapData map, int cell, Box[] boxes) => Near(map, cell, boxes, 2L * cell, closed: true, 0);
 
-    /// <summary>Клетки, чей квадрат с удвоенной половиной стороны s (см) перекрывается с обводом; closed — и касание в счёт.</summary>
-    static int[] Near(MapData map, int cell, Box[] boxes, long s, bool closed)
+    /// <summary>
+    /// Клетки, чей квадрат с удвоенной половиной стороны s (см) перекрывается с обводом: на каждой разделяющей оси тени заходят
+    /// друг в друга больше чем на deep (единицы осей); closed — и касание в счёт.
+    /// </summary>
+    static int[] Near(MapData map, int cell, Box[] boxes, long s, bool closed, long deep)
     {
         var (x0, y0, x1, y1) = Bounds(map, cell, boxes, s);
         var list = new List<int>();
@@ -84,7 +116,7 @@ internal static class Outline
             {
                 long px = (2L * x * cell + cell) * Trig.One, py = (2L * y * cell + cell) * Trig.One;
                 foreach (var b in boxes)
-                    if (Overlap(b, px, py, s, closed))
+                    if (Overlap(b, px, py, s, closed, deep))
                     {
                         list.Add(y * map.Size + x);
                         break;
@@ -93,16 +125,19 @@ internal static class Outline
         return [.. list];
     }
 
-    /// <summary>Квадрат с серединой (px, py) — см × 2 × One — и удвоенной половиной стороны s см и кусок b: разделяющие оси.</summary>
-    static bool Overlap(Box b, long px, long py, long s, bool closed)
+    /// <summary>
+    /// Квадрат с серединой (px, py) — см × 2 × One — и удвоенной половиной стороны s см и кусок b: разделяющие оси. Глубина
+    /// захода прямоугольников — наименьшее перекрытие теней по четырём осям, поэтому deep вычитаем на каждой.
+    /// </summary>
+    static bool Overlap(Box b, long px, long py, long s, bool closed, long deep)
     {
         long ax = Math.Abs(b.Ux), ay = Math.Abs(b.Uy), bx = Math.Abs(b.Nx), by = Math.Abs(b.Ny);
         long dx = px - b.X2, dy = py - b.Y2;
-        long rx = b.W * ax + b.H * bx + s * Trig.One, ry = b.W * ay + b.H * by + s * Trig.One;
+        long rx = b.W * ax + b.H * bx + s * Trig.One - deep, ry = b.W * ay + b.H * by + s * Trig.One - deep;
         if (Apart(Math.Abs(dx), rx, closed) || Apart(Math.Abs(dy), ry, closed)) return false;
         // на осях куска: проекция × One, переводим разность в те же единицы делением на One
         long du = (dx * b.Ux + dy * b.Uy) / Trig.One, dn = (dx * b.Nx + dy * b.Ny) / Trig.One;
-        return !Apart(Math.Abs(du), b.W * Trig.One + s * (ax + ay), closed) && !Apart(Math.Abs(dn), b.H * Trig.One + s * (bx + by), closed);
+        return !Apart(Math.Abs(du), b.W * Trig.One + s * (ax + ay) - deep, closed) && !Apart(Math.Abs(dn), b.H * Trig.One + s * (bx + by) - deep, closed);
     }
 
     static bool Apart(long d, long r, bool closed) => closed ? d > r : d >= r;

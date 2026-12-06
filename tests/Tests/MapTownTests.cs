@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Votchina.Core;
 using Votchina.Core.Balance;
 using Votchina.Core.Maps;
@@ -11,22 +12,28 @@ namespace Votchina.Tests;
 /// </summary>
 public static class MapTownTests
 {
-    // жадная норма — около медианы мест по кольцу (замер 30.11: медиана 438–471): «просторно» перестраивает большую часть карт,
-    // правилам перестройки есть что проверять. Прежде, по четырём клеткам избы, — 800
-    const int Size = 64, S = 32, Norm = 450;
+    // жадная норма — около медианы мест: «просторно» перестраивает большую часть карт, правилам перестройки есть что проверять.
+    // Прежде, по четырём клеткам избы, — 800; по кольцу — 450 (замер 30.11: медиана 438–471). С 06.12 место — как закладка избы с
+    // обводом, кучами и поворотом (решения геймдизайнера 06.12): медиана 398 / 444 / 438 — 425. Замер 06.12 на 20 зёрнах каждого
+    // размера: при 450 с первой попытки 52 карты из 60, просторно 34; при 425 — 55 и 32; при 400 — 56 и 27, меньше половины
+    const int Size = 64, S = 32, Norm = 425;
     const string Rebuilt = "место под город:";
     /// <summary>
     /// Норма для тестов, пока поля нет в map.json (механика 3.5). Заглушка до заявки «рельеф плавный»
     /// (2026-11-30-ядро-рельеф-плавный.md); 700 вернуть по её мерке — просторно при 700 не больше 15 % карт (слово
     /// геймдизайнера 02.12: цель — 700 по кольцу, решение 30.11). Геймдизайнер ставил 700 по четырём клеткам избы; по кольцу
     /// 4 × 4 (физика, 14.9) мест меньше — замер 02.12 на 200 зёрнах каждого размера (64 / 96 / 128): p5 244 / 307 / 322,
-    /// медиана 432 / 480 / 472; ниже 700 — 197 / 189 / 195 карт из 200, ниже 300 — 29 / 9 / 8.
+    /// медиана 432 / 480 / 472; ниже 700 — 197 / 189 / 195 карт из 200, ниже 300 — 29 / 9 / 8 (вместе 46). С 06.12 место под
+    /// город — как закладка избы с обводом и кучами, с поворотом (решения геймдизайнера 06.12); тот же замер: p5 203 / 269 / 297,
+    /// медиана 398 / 444 / 438; ниже 300 — 40 / 20 / 11, ниже 275 — 33 / 13 / 9, ниже 250 — 24 / 4 / 5. Заглушка — по правилу
+    /// геймдизайнера 06.12: шагом 25 вниз от 300 до первой, при которой тесты зелёные и карт ниже неё вместе не больше 46 из 600.
+    /// При 300 — четыре новых долга; при 275 долги прежние, но карт ниже — 55; при 250 — долги прежние, карт ниже — 33.
     /// </summary>
-    internal const int DesignerNorm = 300;
+    internal const int DesignerNorm = 250;
 
     /// <summary>
     /// Карты, честные только со второй попытки при <see cref="DesignerNorm"/>, — долг починки, кольцо (решение судьи 02.12):
-    /// «просторно» у них не дотягивает места под город (64, 32: 262 из 300), новая попытка — уже другая карта. Снимет заявка
+    /// «просторно» у них не дотягивает места под город (64, 32: 240 из 250, вторая попытка — 421), новая попытка — уже другая карта. Снимет заявка
     /// «рельеф плавный»; любая другая карта не с первой попытки красит тест, снятый долг — тоже: строку здесь убирают руками.
     /// </summary>
     const string RingDebt = "(64, 32)";
@@ -54,6 +61,19 @@ public static class MapTownTests
 
     static long Town(MapData m, BalanceData b) => Honesty.Check(m, b).Line(Honesty.Town).Have;
 
+    /// <summary>
+    /// Таблицы с нормами и постройками без обводов (<see cref="TestWorld.Plain"/>): изба — участок 2×2 и кольцо 4 × 4 вокруг
+    /// него. Здесь тесты счёта углов, края и достижимости; обвод, кучи и поворот — <see cref="Town_place_is_the_house_site_check_at_some_right_angle"/>.
+    /// </summary>
+    static BalanceData Bare(params (string Key, int? V)[] norms) => MapHonestyTests.NormsOn(n =>
+    {
+        string text = Repo.ReadBalance(n);
+        if (n != "buildings") return text;
+        var root = JsonNode.Parse(text)!;
+        TestWorld.Plain(root);
+        return root.ToJsonString();
+    }, norms);
+
     /// <summary>Вода квадратом 5×5 с серединой (cx, cy): кольцом (середина 3×3 — луг) или сплошь; в кольце можно оставить проход.</summary>
     static MapData Pond(int cx, int cy, bool ring, bool gap)
     {
@@ -72,7 +92,7 @@ public static class MapTownTests
     [Test("3.5")]
     public static void Town_counts_corners_of_a_2x2_house_on_reachable_flat_buildable_land()
     {
-        var b = MapHonestyTests.Norms(("build_cells", Norm));
+        var b = Bare(("build_cells", Norm));
         int r = R, slope = SlopeCm, lattice = 0;
         Assert.True(S + r + 1 < Size, "круг честности и клетка за ним — на карте");
         for (int dy = -r; dy <= r; dy++)
@@ -106,9 +126,9 @@ public static class MapTownTests
         Assert.Equal(Town(Pond(S - 10, S, ring: false, gap: false), b), closed, "поляна за водой — как сама вода");
         Assert.Equal(closed + 4, Town(Pond(S - 10, S, ring: true, gap: true), b), "через проход поляна 3×3 даёт 4 угла избы");
         // граница нормы
-        var at = Honesty.Check(Flat(), MapHonestyTests.Norms(("build_cells", lattice))).Line(Honesty.Town);
+        var at = Honesty.Check(Flat(), Bare(("build_cells", lattice))).Line(Honesty.Town);
         Assert.True(at.Ok && at.Have == at.Need, $"ровно на норме — проходит: {at.Have} из {at.Need}");
-        var above = Honesty.Check(Flat(), MapHonestyTests.Norms(("build_cells", lattice + 1))).Line(Honesty.Town);
+        var above = Honesty.Check(Flat(), Bare(("build_cells", lattice + 1))).Line(Honesty.Town);
         Assert.Equal(above.Need - 1, above.Have, "на угол меньше нормы");
         Assert.False(above.Ok, "на угол меньше нормы проходит");
     }
@@ -120,7 +140,7 @@ public static class MapTownTests
         // карта 32, круг честности вылезает за края: у правого и нижнего — угол избы не в последнем столбце и не в последней
         // строке (изба идёт вправо и вниз), у левого и верхнего — с нулевой клетки
         const int n = 32;
-        var b = MapHonestyTests.Norms(("build_cells", Norm));
+        var b = Bare(("build_cells", Norm));
         int r = R;
         foreach (var (sx, sy) in new[] { (n - 4, n - 4), (3, 3) })
         {
@@ -131,6 +151,106 @@ public static class MapTownTests
                 for (int x = 0; x <= n - 2; x++)
                     if (MapData.Dist2(x, y, sx, sy) <= r * r) want++;
             Assert.Equal(want, Town(m, b), $"ровный луг {n}×{n}, старт ({sx}, {sy}): углов избы");
+        }
+    }
+
+    [Probe("карта: место под город = закладка")]
+    [Test("3.5")]
+    public static void Town_place_is_the_house_site_check_at_some_right_angle()
+    {
+        // одно правило на закладку и честность (решения геймдизайнера 06.12): угол в счёт, если изба с обводом и кучами встаёт
+        // хоть под одним прямым углом. Луг 32×32; одна плохая клетка — вода, болото, скала, каменистая земля или кочка выше
+        // допуска перепада (кольцо перепада — по рамке обвода) — на каждой клетке вокруг участка с запасом в две. Честность — с
+        // радиусом 0 и стартом в углу избы: в счёте только он; закладка — на той же земле со стартом вдали, углы 0, 90, 180, 270.
+        // И у края карты: угол вплотную к краю и в клетке-двух от него
+        const int n = 32, cx = 20, cy = 18;
+        short bump = (short)(SlopeCm + 1);
+        var tables = TestWorld.B;
+        var town = MapHonestyTests.Norms(("build_cells", 1), ("radius", 0));
+        int fits = 0, refused = 0;
+        Same("ровный луг", cx, cy, null);
+        (string What, Action<MapData, int> Put)[] bad =
+        [
+            ("вода", (m, i) => m.LandLayer[i] = (byte)Land.Water),
+            ("болото", (m, i) => m.LandLayer[i] = (byte)Land.Bog),
+            ("скала", (m, i) => m.ItemLayer[i] = (byte)Item.StoneDeposit),
+            ("каменистая земля", (m, i) => m.LandLayer[i] = (byte)Land.Stone),
+            ($"кочка выше на {bump} см", (m, i) => m.Height[i] += bump),
+        ];
+        foreach (var (what, put) in bad)
+            for (int dy = -2; dy <= 3; dy++)
+                for (int dx = -2; dx <= 3; dx++)
+                {
+                    int x = cx + dx, y = cy + dy;
+                    Same($"{what} в ({dx}, {dy}) от угла", cx, cy, m => put(m, m.Index(x, y)));
+                }
+        foreach (var (x, y) in new[] { (n - 2, cy), (n - 3, cy), (n - 4, cy), (cx, n - 2), (cx, n - 3), (cx, n - 4), (0, cy), (1, cy), (2, cy), (cx, 0), (cx, 1), (cx, 2) })
+            Same($"угол ({x}, {y}) у края карты", x, y, null);
+        // перед участком — суша: болото в первом ряду с юга и с севера. Под 0 и 180° оно перед дверью (крыльцо и вход), под 90 и
+        // 270° — под кучами стройки; опора и кольцо чисты, а места нет ни под одним углом
+        int was = refused;
+        Same("болото в первом ряду с юга и с севера", cx, cy, m =>
+        {
+            foreach (var (dx, dy) in new[] { (0, 2), (0, -1) }) m.LandLayer[m.Index(cx + dx, cy + dy)] = (byte)Land.Bog;
+        });
+        Assert.Equal(was + 1, refused, "болото перед дверью с двух сторон — изба не встаёт ни под одним углом");
+        Assert.True(fits > 20 && refused > 20, $"встала {fits}, отказов {refused} — проверке есть что сравнивать");
+        // кольцо перепада — по рамке обвода, а не 4 × 4 вокруг участка: у избы со стеной на 1,5 м перед участком (можно до 2,1 м,
+        // §12) кочка во втором ряду перед ним — в кольце и у закладки, и у места под город: середина ряда ровно в клетке от стены,
+        // кольцо — включительно
+        void Long(JsonNode root)
+        {
+            var house = root["buildings"]!.AsArray().First(x => (string?)x!["id"] == "house")!.AsObject();
+            house["outline"] = new JsonArray(new JsonObject { ["x"] = new JsonArray(-3.40, 3.40), ["z"] = new JsonArray(-3.40, 4.50) });
+        }
+        tables = TestWorld.Patched("buildings", Long);
+        town = MapHonestyTests.NormsOn(f =>
+        {
+            string text = Repo.ReadBalance(f);
+            if (f != "buildings") return text;
+            var root = JsonNode.Parse(text)!;
+            Long(root);
+            return root.ToJsonString();
+        }, ("build_cells", 1), ("radius", 0));
+        int before = refused;
+        for (int dy = -2; dy <= 4; dy++)
+            for (int dx = -2; dx <= 3; dx++)
+            {
+                int x = cx + dx, y = cy + dy;
+                Same($"стена на 1,5 м вперёд, кочка в ({dx}, {dy}) от угла", cx, cy, m => m.Height[m.Index(x, y)] += bump);
+            }
+        Assert.True(refused - before >= 4, $"у избы со стеной вперёд кочки отказали {refused - before} раз — кольцу есть что проверять");
+        // кочки во втором ряду со всех четырёх сторон: под каждым углом стена смотрит на одну из них, и та — в кольце ровно на его
+        // краю; изба не встаёт ни под одним углом. Кольцо 4 × 4 вокруг участка или без края не видело бы ни одной
+        was = refused;
+        Same("стена на 1,5 м вперёд, кочки во втором ряду со всех сторон", cx, cy, m =>
+        {
+            foreach (var (dx, dy) in new[] { (0, 3), (0, -2), (-2, 0), (3, 0) }) m.Height[m.Index(cx + dx, cy + dy)] += bump;
+        });
+        Assert.Equal(was + 1, refused, "кочки во втором ряду со всех сторон — изба не встаёт ни под одним углом");
+
+        void Same(string at, int x, int y, Action<MapData>? put)
+        {
+            MapData Make(int sx, int sy)
+            {
+                var m = new MapData(n) { StartX = sx, StartY = sy };
+                Array.Fill(m.Height, (short)100);
+                put?.Invoke(m);
+                return m;
+            }
+            bool counted = Town(Make(x, y), town) == 1;
+            var g = Game.New(tables, new Settings(1, n, Season.Summer), Make(6, 6));
+            var codes = new List<string>();
+            bool built = false;
+            foreach (int angle in new[] { 0, 90, 180, 270 })
+            {
+                var o = g.Submit(TestWorld.Build("house", x, y, angle));
+                codes.Add($"{angle}° {o.Code}");
+                if (built = o.Ok) break;
+            }
+            Assert.Equal(built, counted, $"{at}: закладка — {string.Join(", ", codes)}; место под город — {(counted ? "в счёте" : "нет")}");
+            if (built) fits++;
+            else refused++;
         }
     }
 

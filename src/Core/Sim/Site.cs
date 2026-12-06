@@ -32,7 +32,8 @@ internal static class Sites
     /// <summary>
     /// Постройка в месте (середина в см, угол) — по правилам 14.5 и физике (§12, 14.9): занятые клетки — участок по пяти
     /// точкам и, если есть обвод, середины ближе 0,3 м к нему; опора — клетки участка, перед ним — клетки под передней полосой
-    /// обвода; перепад и основание — по кольцу вокруг обвода; закрытые ходы у обвода; клетка входа у двери — мимо занятых.
+    /// обвода; под кучами стройки — свои клетки; перепад и основание — по кольцу вокруг обвода; закрытые ходы у обвода; клетка
+    /// входа у двери — мимо занятых.
     /// </summary>
     public static MapBuilding Make(Game g, int id, int settlement, Building def, int cx, int cy, int angle)
     {
@@ -49,7 +50,8 @@ internal static class Sites
         return new MapBuilding
         {
             Id = id, Settlement = settlement, Type = def.Id, Shape = shape, Cells = cells, Support = shape.Touched(map, cell),
-            Front = Outline.Touched(map, cell, Outline.Front(shape, def, cell)),
+            Front = Outline.Touched(map, cell, Outline.Front(shape, def, cell)), Piles = Outline.Touched(map, cell, Outline.Piles(shape, def)),
+            Under = Outline.Touched(map, cell, Outline.Standing(shape, def, cell)),
             BaseCm = lo + (hi - lo) / 2, SpreadCm = hi - lo, Shut = def.Outline is null ? [] : Outline.Shut(map, cell, boxes, cells), Entry = entry,
         };
     }
@@ -89,7 +91,8 @@ internal static class Sites
     /// <summary>
     /// Клетки под постройкой: правило места (вид земли и перепад — <see cref="BuildGround"/>, как у честности карты) и дерево —
     /// по всем клеткам участка, которых он касается (физика: всё стоит на опоре; опора — участок, решение геймдизайнера 02.12);
-    /// перед участком, под передней полосой обвода, — суша; занято — по занятым клеткам; зазор.
+    /// перед участком, под передней полосой обвода, — суша; под кучами стройки — суша (14.9, выбор 02.12); под обводом — не скала
+    /// (решение геймдизайнера 06.12: ничто от постройки не заходит на клетку скалы глубже 1 мм); занято — по занятым клеткам; зазор.
     /// </summary>
     static Outcome? CheckCells(Game g, MapBuilding nb)
     {
@@ -110,6 +113,17 @@ internal static class Sites
                 return land is Land.Water or Land.Bog ? Outcome.No(LandCode(land), $"клетка ({x}, {y}) перед постройкой: {LandRu(land)} — крыльцу и ступеням нужна суша")
                     : Outcome.No("rock", $"клетка ({x}, {y}) перед постройкой: скала — крыльцу и ступеням нужно место");
         }
+        foreach (int i in nb.Piles)
+        {
+            int x = i % map.Size, y = i / map.Size;
+            var land = map.LandAt(x, y);
+            if (!map.Walkable(x, y))
+                return land is Land.Water or Land.Bog ? Outcome.No(LandCode(land), $"клетка ({x}, {y}) под кучей стройки: {LandRu(land)} — брёвна и тёс кладут на сушу (14.9)")
+                    : Outcome.No("rock", $"клетка ({x}, {y}) под кучей стройки: скала — брёвнам и тёсу нужно место на земле (14.9)");
+        }
+        foreach (int i in nb.Under)
+            if (map.ItemLayer[i] == (byte)Item.StoneDeposit)
+                return Outcome.No("rock", $"клетка ({i % map.Size}, {i / map.Size}): скала — на неё заходят стены, свес или крыльцо, а скала во всю клетку (14.9)");
         foreach (int i in nb.Cells)
             foreach (var o in g.W.Buildings)
                 if (o.Covers(i)) return Outcome.No("occupied", $"клетка ({i % map.Size}, {i / map.Size}) занята: «{g.B.BuildingOrThrow(o.Type).Name}» №{o.Id}");
