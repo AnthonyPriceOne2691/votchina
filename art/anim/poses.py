@@ -589,6 +589,12 @@ DRAFT_HOLD = (-0.095, -0.060, 0.125)    # середина ладони лево
 HOLD_SHIFT = (-0.34, 0.0, -0.34)        # её сдвиг на единицу (рост/1,70 − 1), м: см. spin_params
 
 
+def hold_shift_k(k):
+    """Доля сдвига HOLD_SHIFT точки хвата у кудели в росте k = рост/1,70: только выше 1,70, ниже — 0 (06.12, см. spin_params).
+    Правило охраняет проверка spin_hold_rule (poses_build.check_glb); подсадка возвращает сдвиг и ниже 1,70."""
+    return max(0.0, k - 1.0)
+
+
 def spin_params(height=S.REF_H):
     """Прядёт: прялка слева на лавке (anchors.DISTAFF), левая рука тянет волокно из кудели — две тяги за 6 с;
     правая у колена крутит веретено (12 оборотов-покачиваний за петлю). Цели рук — в осях груди (UpperChest) и в
@@ -599,7 +605,7 @@ def spin_params(height=S.REF_H):
     # ладони сдвигается на (k − 1)·HOLD_SHIFT: выше ростом — правее лопасти и ближе к кудели по ходу; при 1,70 — как
     # было. Ниже 1,70 сдвига нет (06.12): он только уводил кисть от кудели — у Завида (1,65) пальцы в 101,9 мм, без
     # него 94,3 (у 1,70 — 92), лопасть 0, локоть 142,6° при пределе 150. Женщины задают свою точку (woman_build, WOMAN_POSE)
-    hold = tuple((h * k + max(0.0, k - 1.0) * s) / k for h, s in zip(DRAFT_HOLD, HOLD_SHIFT))
+    hold = tuple((h * k + hold_shift_k(k) * s) / k for h, s in zip(DRAFT_HOLD, HOLD_SHIFT))
     return dict(name="anm_spin_bench", pose="spin", place="bench", height=height, T=6.0, drafts=2, twirls=12,
                 breaths=2, lean=15.0, side=-9.0, twist=-6.0, breath=0.4, look_yaw=16.0, look_down=30.0,
                 twirl_deg=18.0, palm_r=(0.85, -0.25, -0.40), draft0=(0.140, 0.240, 0.250), draft1=(0.090, 0.100, 0.310),
