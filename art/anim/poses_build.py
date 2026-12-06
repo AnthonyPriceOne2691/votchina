@@ -168,6 +168,8 @@ def probe(key, poses, N, cls, P):
                     ps.G[b_] = S.REST_AXES[b_].copy()
             if 0.75 < u < 0.85:                               # пряха съехала по лавке к прялке: левое бедро в лопасти
                 ps.hips_pos = ps.hips_pos + Vector((AN.DISTAFF["x"] - 0.16, 0, 0))   # от места прялки, а не числом
+            if f == 0:                                        # сдвиг точки хвата вернулся и ниже 1,70 (как до 06.12)
+                PO.hold_shift_k = lambda k_: k_ - 1.0
         elif key == "sleep":
             if 0.30 < u < 0.50:                               # таз на 3 см ниже верха лежанки
                 ps.hips_pos = ps.hips_pos - Vector((0, 0.03, 0))
@@ -514,6 +516,11 @@ def check_glb(path, clips, meta):
             ok["kudel_reach"] = max(hold) <= KUDEL_REACH
             ok["distaff_touch"] = rec["box"].get("distaff", 0.0) == 0.0 and rec["box"].get("kudel", 0.0) == 0.0
             ok["spindle"] = sp_w_ok and len(zone) > 0 and max(rec["spindle"]) * 1000 <= SPINDLE_MM
+            # ниже 1,70 сдвига нет: он уводил кисть от кудели, но в предел 12 см укладывался — его возврат был виден только по
+            # отпечатку (досмотр 06.12). Мерим само правило на росте ниже 1,70, а не клип: у m1 и Третьяка его не видно
+            off = max(abs(a - b) for h in SPIN_SHORT_H for a, b in zip(PO.spin_params(h)["draft_hold"], PO.DRAFT_HOLD))
+            r["spin_hold_shift_below_170_mm"] = round(1000 * off, 3)
+            ok["spin_hold_rule"] = off < 1e-6
         ok = {n: bool(v) for n, v in ok.items()}
         r["checks"] = ok
         r["verdict"] = "в норме" if all(ok.values()) else "мимо"
@@ -525,6 +532,7 @@ COVER_MM = 3.0           # тело выше низа покрывала не б
 CLOTH_LOW_MM = 0.5       # лёжа одежда не ниже верха лежанки
 BELL_MM = 30.0           # лёжа подол не дальше 3 см от ног или лежанки
 KUDEL_REACH = 0.12       # пряха: пальцы левой у кудели в фазе «держит» не дальше 12 см
+SPIN_SHORT_H = (1.50, 1.58, 1.65, 1.69)   # пряха ниже 1,70: точка хвата без сдвига (правило 06.12, spin_hold_rule)
 ON_BENCH_MM = 30.0       # лёжа тело и покрывало не дальше 3 см за край лавки вбок
 SEAT_HALF = PO.SEAT_D / 2
 COVER_BENCH_MM = 2.0     # покрывало в лежанке не глубже этого
