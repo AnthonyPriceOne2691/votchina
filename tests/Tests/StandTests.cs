@@ -536,7 +536,12 @@ public static class StandTests
         var summaries = r.Findings.Where(f => f.Verdict == Verdict.Info && f.Key == f.Check).ToList();
         Assert.Equal(string.Join(", ", words.Keys.Order(StringComparer.Ordinal)), string.Join(", ", summaries.Select(f => f.Key).Order(StringComparer.Ordinal)),
             "сводки проверок — ровно эти");
+        // пункты строки делит «; »: сводка — ровно один пункт, её «; » внутри — «, » (досмотр 06.12: «; этап проекта 0а» у К2
+        // читался отдельным пунктом, «; прощено оборотами» у К3 и К5 — не понять, чей)
+        var items = r.Coverage.Split("; ");
         foreach (var s in summaries)
-            Assert.Contains($"; {words[s.Key]}: {s.Text}", r.Coverage, $"сводка {s.Key} — в «проверено» целиком, после своего слова");
+            Assert.Equal(1, items.Count(i => i == $"{words[s.Key]}: {s.Text.Replace("; ", ", ", StringComparison.Ordinal)}"),
+                $"сводка {s.Key} — в «проверено» целиком и одним пунктом, после своего слова: {r.Coverage}");
+        Assert.True(summaries.Any(s => s.Text.Contains("; ", StringComparison.Ordinal)), "на живых данных есть сводка с «; » внутри — проверке есть что ловить");
     }
 }

@@ -200,9 +200,13 @@ public static class Layer0
     /// <summary>Текст А1 «таблицы по схеме»: «14 файлов, чисел 241» — число файлов со словом в нужном падеже.</summary>
     public static string TablesText(int files, int numbers) => $"{RuWords.Count(files, "файл", "файла", "файлов")}, чисел {numbers}";
 
-    /// <summary>Счёт справочной находки в строку «проверено» («Контур»: сводка пишет, сколько проверено).</summary>
+    /// <summary>
+    /// Счёт справочной находки в строку «проверено» («Контур»: сводка пишет, сколько проверено). Пункты строки делит «; »,
+    /// поэтому внутри сводки он — «, »: иначе хвост сводки читается отдельным пунктом (досмотр 06.12: «; этап проекта 0а»
+    /// у К2; «; прощено оборотами» у К3 и К5 — не понять, чей).
+    /// </summary>
     static string Info(List<Finding> findings, string key, string label) =>
-        findings.FirstOrDefault(x => x.Key == key && x.Verdict == Verdict.Info) is { } i ? $"; {label}: {i.Text}" : "";
+        findings.FirstOrDefault(x => x.Key == key && x.Verdict == Verdict.Info) is { } i ? $"; {label}: {i.Text.Replace("; ", ", ", StringComparison.Ordinal)}" : "";
 
     static Func<string, string?> SafeRead(Func<string, string> read) => name =>
     {
