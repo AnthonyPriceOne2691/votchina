@@ -522,4 +522,21 @@ public static class StandTests
         Assert.Equal(Verdict.NoNumber, o?.Verdict, "ориентир «Голод» без срока смерти не посчитать");
         Assert.True(o!.Text.Contains("death_after_hours", StringComparison.Ordinal), "причина называет число: " + o.Text);
     }
+
+    [Test("проверка 02.12 (порча R3): каждая справочная сводка проверки — в строке «проверено», со своим словом")]
+    public static void Every_summary_is_in_the_checked_line()
+    {
+        // слово сводки в строке «проверено»; новая сводка — сюда и в Layer0.Coverage, иначе её счёт не дойдёт до сводки
+        var words = new Dictionary<string, string>
+        {
+            ["К1"] = "реестр возможностей", ["К2"] = "реестр вопросов", ["К3"] = "слова в документах", ["К5"] = "анахронизмы",
+            ["К4"] = "таблицы в документах", ["З"] = "законы",
+        };
+        var r = Layer0.Run(Repo.Root);
+        var summaries = r.Findings.Where(f => f.Verdict == Verdict.Info && f.Key == f.Check).ToList();
+        Assert.Equal(string.Join(", ", words.Keys.Order(StringComparer.Ordinal)), string.Join(", ", summaries.Select(f => f.Key).Order(StringComparer.Ordinal)),
+            "сводки проверок — ровно эти");
+        foreach (var s in summaries)
+            Assert.Contains($"; {words[s.Key]}: {s.Text}", r.Coverage, $"сводка {s.Key} — в «проверено» целиком, после своего слова");
+    }
 }

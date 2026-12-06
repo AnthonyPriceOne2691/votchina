@@ -325,8 +325,10 @@ public static class GlossaryTests
         var both = All(Anachron("полиция-проба", also: ["полиции-пробы"]), Anachron("томат-проба", ok: ["томат-проба в «ВиМ»"]));
         var r = Docs(["- Вместо полиции-пробы — сотские.", "- Полиции-пробы нет: порядок держат десятские.", "- Томат-проба в «ВиМ» растёт.", "- Полиция-проба пришла.", "- Томат-проба растёт."], both,
             c => c["levels"]!["К5"] = "мимо");
-        Assert.Equal("К5:план.md:4:полиция-проба, К5:план.md:5:томат-проба", string.Join(", ", r.Findings.Where(f => f.Check == "К5" && f.Key != "К5").Select(f => f.Key)),
+        Assert.Equal("К5:план.md:4:полиция-проба, К5:план.md:5:томат-проба", string.Join(", ", K5(r).Select(f => f.Key)),
             "«вместо» перед и «нет» после — законно; оборот без отметки — законно только на своём месте; просто слово — находка");
+        Assert.Equal("К5:прощено:план.md:3:томат-проба", string.Join(", ", r.Findings.Where(GlossaryChecks.Forgiven).Select(f => f.Key)),
+            "место, которое погасил оборот, — в прощённых; отметка рядом — не оборот");
     }
 
     [Test("судья 30.11: запись анахронизма без слова или не объект — К0, а не тихий выход")]
@@ -343,7 +345,8 @@ public static class GlossaryTests
 
     // ---------- проверка К5 30.11: формы, узкие отметки, все документы, живой словарь, одно место — одна находка ----------
 
-    static List<Finding> K5(Layer0Result r) => r.Findings.Where(f => f.Check == "К5" && f.Key != "К5").ToList();
+    /// <summary>Находки К5 на местах: без сводки и без прощённых оборотами (это справка, а не находка).</summary>
+    static List<Finding> K5(Layer0Result r) => r.Findings.Where(f => f.Check == "К5" && f.Key != "К5" && !GlossaryChecks.Forgiven(f)).ToList();
 
     static string K5Summary(Layer0Result r) => r.Findings.Single(f => f.Key == "К5").Text;
 
@@ -394,11 +397,12 @@ public static class GlossaryTests
         var r = DocsIn(docs, All(Anachron("картофель", also: ["картошка"]), Anachron("кокошник")), c => c["levels"]!["К5"] = "на грани");
         Assert.Equal(Keys(["К5:план.md:1:картофель", "К5:механика ядра.md:2:картофель", "К5:производство.md:3:картофель", "К5:визуальный стиль.md:4:картофель"]),
             Keys(K5(r)), "по месту в каждом живом документе; справку проверка не читает");
-        Assert.Equal("документов 4, слов 2, мест 4", K5Summary(r), "строка «проверено» — целиком");
+        Assert.Equal("документов 4, слов 2, мест 4; прощено оборотами: 0", K5Summary(r), "строка «проверено» — целиком");
         var none = DocsIn(new() { ["план.md"] = ["- Картошка на огороде."] }, Anachron("картофель", also: ["картошка"]), c => c["levels"]!["К5"] = "на грани");
-        Assert.Equal("документов 4, слов 1, мест 1", K5Summary(none), "документы без слова тоже считаются");
+        Assert.Equal("документов 4, слов 1, мест 1; прощено оборотами: 0", K5Summary(none), "документы без слова тоже считаются");
         var unread = Layer0.Run(Repo.ReadBalance, Stand, name => name == "план.md" ? ["- Ничего."] : null);
-        Assert.Equal($"документов 1, слов {JsonNode.Parse(Stand("glossary"))!["anachronisms"]!.AsArray().Count}, мест 0", K5Summary(unread), "непрочитанный документ — не в счёте");
+        Assert.Equal($"документов 1, слов {JsonNode.Parse(Stand("glossary"))!["anachronisms"]!.AsArray().Count}, мест 0; прощено оборотами: 0", K5Summary(unread),
+            "непрочитанный документ — не в счёте");
     }
 
     [Probe("К5")]
@@ -412,13 +416,13 @@ public static class GlossaryTests
         var r = DocsIn(new() { ["план.md"] = lines }, live: true);
         for (int i = 0; i < lines.Length; i++)
         {
-            var here = r.Findings.Where(f => (f.Check is "К5" or "К3") && f.Key.Contains($":план.md:{i + 1}:", StringComparison.Ordinal)).ToList();
+            var here = r.Findings.Where(f => (f.Check is "К5" or "К3") && !GlossaryChecks.Forgiven(f) && f.Key.Contains($":план.md:{i + 1}:", StringComparison.Ordinal)).ToList();
             Assert.Equal(1, here.Count, $"строка {i + 1} «{lines[i]}» — ровно одна находка: {string.Join(" | ", here.Select(f => f.Key))}");
             Assert.True(here[0].Check == "К5" || here[0].Text.Contains("анахронизм — ", StringComparison.Ordinal),
                 $"строка {i + 1}: место у К3 «вместо» — и в её тексте сказано, почему это анахронизм: {here[0].Text}");
         }
-        int k5 = K5(r).Count;
-        Assert.Equal($"документов 4, слов {live.Count}, мест {k5}", K5Summary(r), "в «мест» — находки К5");
+        int k5 = K5(r).Count, forgiven = r.Findings.Count(f => f.Key.StartsWith("К5:прощено:", StringComparison.Ordinal));
+        Assert.Equal($"документов 4, слов {live.Count}, мест {k5}; прощено оборотами: {forgiven}", K5Summary(r), "в «мест» — находки К5, в прощённых — места под оборотом");
     }
 
     [Probe("К5")]
@@ -459,7 +463,102 @@ public static class GlossaryTests
         var near = DocsIn(new() { ["план.md"] = ["- Детинец-кривой стоит.", "- Кремль-проба стоит."], ["механика ядра.md"] = ["- Кремль-проба стоит."] },
             All(Term("t", "детинец-проба", "решён", ["детинец-кривой"]), Anachron("кремль-проба")), c => c["levels"]!["К5"] = "на грани");
         Assert.Equal(Keys(["К3:вместо:план.md:1:детинец-кривой", "К5:план.md:2:кремль-проба", "К5:механика ядра.md:1:кремль-проба"]),
-            Keys(near.Findings.Where(f => f.Key.StartsWith("К3:вместо:", StringComparison.Ordinal) || (f.Check == "К5" && f.Key != "К5"))),
-            "то же место в другой строке или в другом документе — не то же место");
+            Keys(Placed(near)), "то же место в другой строке или в другом документе — не то же место");
+    }
+
+    /// <summary>Находки на местах: К3 «вместо» и К5, без сводок и прощённых.</summary>
+    static List<Finding> Placed(Layer0Result r) =>
+        [.. r.Findings.Where(f => f.Key.StartsWith("К3:вместо:", StringComparison.Ordinal)), .. K5(r)];
+
+    [Probe("К5")]
+    [Test("проверка 02.12 (порча M13): места разных строк сверяются по началам строк собранного документа — стык не сливает их и не разносит")]
+    public static void Places_across_lines_keep_their_distance()
+    {
+        string[] lines = ["- Детинец", "", "кривой", "- Кремль-проба стоит.", "ё", ""];
+        string doc = string.Join("\n", lines);
+        Assert.Equal(string.Join(", ", Enumerable.Range(0, doc.Length + 1).Where(k => k == 0 || doc[k - 1] == '\n')), string.Join(", ", GlossaryChecks.LineStarts(lines)),
+            "строка начинается сразу после перевода строки собранного документа");
+
+        static Layer0Result Run(string[] plan, string avoid) => Docs(plan, All(Term("t", "детинец-проба", "решён", [avoid]), Anachron("кремль-проба")),
+            c => { c["levels"]!["К5"] = "на грани"; c["levels"]!["К3"] = "на грани"; });
+
+        var past = Run(["- Старый", "детинец", "Кремль-проба стоит."], "старый детинец");
+        Assert.Equal(Keys(["К3:вместо:план.md:1:старый детинец", "К5:план.md:3:кремль-проба"]), Keys(Placed(past)),
+            "оборот на стыке кончается в конце строки 2, слово начинает строку 3 — два места (без перевода строки в началах — одно)");
+
+        var joint = Run(["- Старый", "кремль-проба стоит."], "старый кремль-проба");
+        Assert.Equal("К3:вместо:план.md:1:старый кремль-проба", Keys(Placed(joint)), "слово следующей строки внутри оборота на стыке — одно место");
+        Assert.Contains("анахронизм — ", Placed(joint)[0].Text, "почему анахронизм — в тексте находки «вместо»");
+
+        var same = Run(["- Детинец-кривой стоит.", "- Детинец-кривой стоит.", "- Кремль-проба стоит."], "детинец-кривой");
+        Assert.Equal(Keys(["К3:вместо:план.md:1:детинец-кривой", "К3:вместо:план.md:2:детинец-кривой", "К5:план.md:3:кремль-проба"]), Keys(Placed(same)),
+            "те же столбцы в соседних строках — разные места, и не только у первой строки");
+    }
+
+    // ---------- решение судьи 02.12: «прощено оборотами» — счёт в «проверено», места в owner.md ----------
+
+    [Test("решение судьи 02.12: место, которое погасил только оборот из ok_phrases, — в счёте «прощено оборотами: N» у К3 и К5 и списком в owner.md")]
+    public static void Phrases_forgive_visibly()
+    {
+        var words = All(Gone("ветошь-проба", ok: ["ветошь-проба в «ВиМ»"]),
+            Term("t", "детинец-проба", "решён", ["кремль-проба"], ok: ["кремль-проба в «ВиМ»"]), Term("t2", "белый кремль-проба", "решён", []),
+            Term("t3", "тряпьё-проба", "решён", ["ветошь"], ok: ["ветошь-проба в «ВиМ»"]), Anachron("томат-проба", ok: ["томат-проба в «ВиМ»"]));
+        string[] plan =
+        [
+            "- Ветошь-проба в «ВиМ» лежит.", // ушедшее под оборотом — прощено; «ветошь» на ушедшей форме — не «вместо», и не прощено
+            "- Кремль-проба в «ВиМ» стоит.", // «вместо» под оборотом — прощено
+            "- Томат-проба в «ВиМ» растёт.", // анахронизм под оборотом — прощено
+            "- Ветошь-проба в «ВиМ» убрана.", // отметка гасит и без оборота — не прощено
+            "- Без томат-проба в «ВиМ».", // то же у анахронизма
+            "- Белый кремль-проба стоит.", // название термина — не оборот
+            "- Кремль-проба в «ВиМ», а кремль-проба у нас.", // у слова в строке есть находка — прощённого нет
+        ];
+        var r = Docs(plan, words, c => { c["levels"]!["К5"] = "на грани"; c["levels"]!["К3"] = "на грани"; });
+        var forgiven = r.Findings.Where(GlossaryChecks.Forgiven).ToList();
+        Assert.Equal(Keys(["К3:прощено:план.md:1:ветошь-проба", "К3:прощено:вместо:план.md:2:кремль-проба", "К5:прощено:план.md:3:томат-проба"]), Keys(forgiven),
+            "прощено — только то, что без оборота было бы находкой");
+        Assert.Equal("К3:вместо:план.md:7:кремль-проба", Keys(r.Findings.Where(f => f.Check is "К3" or "К5" && f.Key is not ("К3" or "К5") && !GlossaryChecks.Forgiven(f))),
+            "находка — одна, в строке, где слово стоит и вне оборота");
+        Assert.Equal("план.md, строка 1: «Ветошь-проба» прощено оборотом «Ветошь-проба в «ВиМ»»", forgiven.Single(f => f.Key == "К3:прощено:план.md:1:ветошь-проба").Title,
+            "в заголовке — слово и оборот, как в документе");
+        Assert.True(forgiven.All(f => f.Verdict == Verdict.Info && f.Stage == "0а"), "прощённое — справка, этап не держит");
+        Assert.Equal("документов 4, слов 1, мест 0; «вместо» — слов 2, мест 1, подсказок 0; прощено оборотами: 2", r.Findings.Single(f => f.Key == "К3").Text,
+            "у К3 — оба шага в одном счёте");
+        Assert.Equal("документов 4, слов 1, мест 0; прощено оборотами: 1", K5Summary(r), "у К5 — свой счёт");
+        Assert.Contains("; анахронизмы: документов 4, слов 1, мест 0; прощено оборотами: 1", r.Coverage, "счёт — в строке «проверено»");
+
+        // счёт у каждой проверки свой: К5 прощена оборотом, а место держит находка К3 «вместо»
+        var shared = Docs(["- Кремль-проба в «ВиМ» стоит."], All(Term("t", "детинец-проба", "решён", ["кремль-проба"]), Anachron("кремль-проба", ok: ["кремль-проба в «ВиМ»"])),
+            c => { c["levels"]!["К5"] = "на грани"; c["levels"]!["К3"] = "на грани"; });
+        Assert.Equal(Keys(["К3:вместо:план.md:1:кремль-проба", "К5:прощено:план.md:1:кремль-проба"]),
+            Keys(shared.Findings.Where(f => f.Key.StartsWith("К3:вместо:", StringComparison.Ordinal) || GlossaryChecks.Forgiven(f))), "находка К3 и прощённое К5 — на одном месте");
+        Assert.False(Get(shared, "К3:вместо:план.md:1:кремль-проба")!.Text.Contains("анахронизм", StringComparison.Ordinal), "прощённый анахронизм в находку К3 не дописан");
+
+        InDir(dir =>
+        {
+            Report.Write(dir, r);
+            string owner = File.ReadAllText(Path.Combine(dir, "reports", "latest", "owner.md"));
+            int at = owner.IndexOf("## Прощено оборотами — какие места\n", StringComparison.Ordinal);
+            Assert.True(at >= 0, "в owner.md — раздел прощённых");
+            string section = owner[at..(owner.IndexOf("\n## ", at + 1, StringComparison.Ordinal) is var end and > 0 ? end : owner.Length)];
+            foreach (var f in forgiven) Assert.Contains($"- **{f.Title}** — этап 0а, {f.Check}.", section, "место — строкой раздела");
+            Assert.Equal(forgiven.Count, section.Split('\n').Count(l => l.StartsWith("- **", StringComparison.Ordinal)), "в разделе — только прощённые");
+            Report.Write(dir, Docs(["- Ничего."], words));
+            Assert.False(File.ReadAllText(Path.Combine(dir, "reports", "latest", "owner.md")).Contains("Прощено оборотами", StringComparison.Ordinal), "прощённых нет — раздела нет");
+        });
+    }
+
+    static void InDir(Action<string> act)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "votchina словарь " + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            act(dir);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
     }
 }

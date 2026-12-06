@@ -163,13 +163,17 @@ public static class Layer0
         return new("З", "З", Verdict.Info, "0а", "законы stand/laws.json", text);
     }
 
-    /// <summary>Строка «проверено» («Контур»: сводка пишет, сколько проверено).</summary>
+    /// <summary>
+    /// Строка «проверено» («Контур»: сводка пишет, сколько проверено): каждая справочная сводка проверки (ключ — код
+    /// проверки) — здесь, со своим словом; тест держит, что ни одна не пропала (проверка 02.12, порча R3: без «анахронизмы:»).
+    /// </summary>
     static string Coverage(BalanceData? d, StandData? sd, Paper? paper, List<Finding> findings) => d is null
         ? "таблицы не загрузились"
         : $"таблиц {BalanceLoader.Files.Length}, чисел {d.Entries.Count}, товаров {d.Goods.Goods.Length}, ролей {d.Roles.Roles.Length}, построек {d.Buildings.Buildings.Length}" +
           (sd is null ? "" : $"; ориентиров {sd.Targets.Targets.Length}, выводов документов {sd.Claims.Claims.Length}") +
           (paper is null ? "" : $"; метрик {paper.Metrics.Count}") +
-          Info(findings, "К3", "слова в документах") + Info(findings, "К5", "анахронизмы") + Info(findings, "К4", "таблицы в документах") + Info(findings, "З", "законы");
+          Info(findings, "К3", "слова в документах") + Info(findings, "К5", "анахронизмы") + Info(findings, "К4", "таблицы в документах") +
+          Info(findings, "К1", "реестр возможностей") + Info(findings, "К2", "реестр вопросов") + Info(findings, "З", "законы");
 
     /// <summary>Таблицы сломаны так, что считать по ним нельзя: схема и ссылки (А1–А4), неизвестный этап, сбой проверок А и Б.</summary>
     static bool Structural(List<Finding> findings) => findings.Any(x => x.Verdict == Verdict.Miss &&

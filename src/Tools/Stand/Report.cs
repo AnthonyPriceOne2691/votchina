@@ -145,6 +145,7 @@ public static class Report
         Section($"На грани — этапы {upTo}", gate.Where(x => x.Verdict == Verdict.Edge));
         Section($"Нет числа — нужно к этапам {upTo}", gate.Where(x => x.Verdict == Verdict.NoNumber));
         Section("Толкования сборщика — подтвердить", r.Findings.Where(x => x.Verdict == Verdict.Info && x.Key.StartsWith("А7:guess", StringComparison.Ordinal)));
+        Section("Прощено оборотами — какие места", r.Findings.Where(GlossaryChecks.Forgiven));
         Section("Принято владельцем", r.Findings.Where(x => x.Verdict == Verdict.Accepted));
 
         if (r.Paper is { } p)
