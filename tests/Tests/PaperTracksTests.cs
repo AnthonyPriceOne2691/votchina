@@ -49,27 +49,44 @@ public static class PaperTracksTests
 
     /// <summary>
     /// Все переходы ступеней у ядра — вверх и вниз, по числам таблицы и по правилу ядра (Trails.Restage): сходящая дорога —
-    /// в тропу, пока натоптанность не ниже порога тропы, иначе в траву; при keep × road_from ≤ path_from она сразу трава, и
-    /// перехода «дорога → тропа» нет (досмотр trackfall 06.12: ступень была вписана жёстко — ложный красный). Порог не выше
-    /// нуля — перехода нет: ниже нуля натоптанность не бывает (keep 0 — спада нет).
+    /// в тропу, пока натоптанность не ниже порога тропы, ниже — в траву. Дорога держится до keep × road_from, и это выше
+    /// path_from: таблицу с keep × road_from не выше path_from (и с keep 0) ядро при загрузке не пускает (просьба ведущего
+    /// 07.12, запрет в core/loadfix). У такой таблицы дорога сходила бы сразу в траву, а бумажная модель считает спад через
+    /// тропу, — такие числа здесь красный с причиной, а не переходы по другому правилу (прежде их считал отдельный путь, и
+    /// три таблицы под него перестали бы грузиться).
     /// </summary>
-    static Edge[] Edges(TracksSection t)
+    static Edge[] Edges(TracksSection t) => Edges(t.PathFrom.Value.Raw, t.RoadFrom.Value.Raw, t.Keep.Value.Raw);
+
+    /// <summary>Переходы по порогам path и road в тысячных прохода и keep в тысячных — как <see cref="Edges(TracksSection)"/>.</summary>
+    static Edge[] Edges(long path, long road, long keep)
     {
-        long path = t.PathFrom.Value.Raw, road = t.RoadFrom.Value.Raw, keep = t.Keep.Value.Raw;
         // спад — ниже keep × порога: держится с первой тысячной, где w × Scale не меньше порог × keep
         long Kept(long edge) => (edge * keep + Fx.Scale - 1) / Fx.Scale;
         long drop = Kept(road);
-        Edge[] all =
+        Assert.True(drop > path, $"keep {keep} × road_from {road} тысячных не выше path_from {path} тысячных: такую таблицу ядро при загрузке не пускает, "
+            + "а бумажная модель считает спад дороги через тропу");
+        return
         [
             new(Surface.Grass, Surface.Path, path, Surface.Grass, Surface.Path),
             new(Surface.Grass, Surface.Road, road, Surface.Path, Surface.Road),
             new(Surface.Path, Surface.Road, road, Surface.Path, Surface.Road),
             new(Surface.Path, Surface.Grass, Kept(path), Surface.Grass, Surface.Path),
-            .. drop > path
-                ? new Edge[] { new(Surface.Road, Surface.Path, drop, Surface.Path, Surface.Road), new(Surface.Road, Surface.Grass, path, Surface.Grass, Surface.Path) }
-                : new Edge[] { new(Surface.Road, Surface.Grass, drop, Surface.Grass, Surface.Road) },
+            new(Surface.Road, Surface.Path, drop, Surface.Path, Surface.Road),
+            new(Surface.Road, Surface.Grass, path, Surface.Grass, Surface.Path),
         ];
-        return [.. all.Where(e => e.At > 0)];
+    }
+
+    /// <summary>
+    /// Самая малая допустимая таблица (просьба ведущего 07.12, к запрету keep × road_from ≤ path_from в core/loadfix): keep и
+    /// road_from живые, path_from — на тысячную прохода ниже keep × road_from (в тысячных — с округлением вверх, как у ядра),
+    /// так что дорога держится до path_from + 0,001 и сходит в тропу, а не в траву. Тропа к постройке не ниже порога тропы —
+    /// условие загрузки, поэтому new_path поднят до path_from, если был ниже. Грузится и до запрета, и после.
+    /// </summary>
+    static void Least(JsonNode map, TracksSection live)
+    {
+        long path = (live.RoadFrom.Value.Raw * live.Keep.Value.Raw + Fx.Scale - 1) / Fx.Scale - 1;
+        map["tracks"]!["path_from"]!["v"] = (decimal)path / Fx.Scale;
+        if (live.NewPath.Value.Raw < path) map["tracks"]!["new_path"]!["v"] = (decimal)path / Fx.Scale;
     }
 
     /// <summary>Партия на лугу 32 × 32 без воды и леса, старт в (24, 24) — вдали от клеток проверки.</summary>
@@ -212,27 +229,21 @@ public static class PaperTracksTests
         Assert.Near(keep * rise, M(r, "tracks.road_keep_passes"), rel * keep * rise, "предел у ядра — порог, ниже которого дорога сходит");
     }
 
-    /// <summary>
-    /// keep, при котором keep × road_from вдвое ниже path_from: сходящая дорога сразу трава. Таблица допустима (keep — доля от
-    /// 0 до 1), а переходы у неё другие (досмотр trackfall 06.12).
-    /// </summary>
-    static double LowKeep(TracksSection t) => Math.Round(t.PathFrom.D / t.RoadFrom.D / 2, 3);
-
     [Test("досмотр 06.12: ровно на пороге ступень встаёт, а у keep × порога держится — так считает и бумажная модель (path_day_passes, road_keep_passes)")]
     public static void Stages_turn_exactly_at_the_edges()
     {
         var live = Data().Map.Tracks!;
-        double low = LowKeep(live), edge = Math.Round(live.PathFrom.D / live.RoadFrom.D, 3);
-        foreach (var (what, keep) in new (string, double?)[]
+        foreach (var (what, table) in new (string, Action<JsonNode>?)[]
         {
-            ("живые числа", null), ($"keep {low}: сходящая дорога сразу трава", low), ($"keep {edge}: дорога держится ровно до порога тропы", edge), ("keep 0: спада нет", 0),
+            ("живые числа", null),
+            ("самая малая допустимая таблица: дорога держится до path_from + 0,001 и сходит в тропу", m => Least(m, live)),
         })
         {
             // без распада (decay 1) натоптанность после боя часов та же, что до: клетку ставим ровно на порог и на тысячную ниже
             var b = Data(Map(m =>
             {
                 m["tracks"]!["decay"]!["v"] = 1;
-                if (keep is { } k) m["tracks"]!["keep"]!["v"] = k;
+                table?.Invoke(m);
             }));
             var g = Meadow(b);
             var cells = Place(g.W.Map, Edges(b.Map.Tracks!), e => e.At - 1, e => e.At);
@@ -245,7 +256,7 @@ public static class PaperTracksTests
         }
     }
 
-    [Test("досмотр trackfall 06.12: переходы ступеней — все шесть пар; спад дороги и пороги не выше нуля — по правилу ядра")]
+    [Test("досмотр trackfall 06.12: переходы ступеней — все шесть пар, и у самой малой допустимой таблицы; keep × road_from не выше path_from — красный с причиной")]
     public static void Edges_cover_every_stage_change()
     {
         var live = Data().Map.Tracks!;
@@ -258,16 +269,20 @@ public static class PaperTracksTests
             var pairs = edges.Select(e => (e.Now, e.To)).ToHashSet();
             return string.Join(", ", stages.SelectMany(a => stages.Where(z => z != a && !pairs.Contains((a, z))).Select(z => $"{Word(a)} → {Word(z)}")));
         }
-        Assert.Equal("", Missing(live), "на живых числах у ядра все шесть переходов ступеней — и все в проверке; перехода нет — таблица ушла туда, "
-            + "где спад бумажная модель так не считает: keep × road_from не выше path_from или keep 0 (запрет при загрузке — заявка ядру)");
-        double low = LowKeep(live);
-        var lowKeep = Data(Map(m => m["tracks"]!["keep"]!["v"] = low)).Map.Tracks!;
-        Assert.Equal("дорога → тропа", Missing(lowKeep), $"keep {low}: keep × road_from не выше path_from — сходящая дорога сразу трава, перехода в тропу у ядра нет");
-        var road = Edges(lowKeep).Single(e => e.Now == Surface.Road);
-        Assert.True(road.At == (lowKeep.RoadFrom.Value.Raw * lowKeep.Keep.Value.Raw + Fx.Scale - 1) / Fx.Scale && road.Over == Surface.Road,
-            $"keep {low}: дорога держится до keep × road_from и сходит в траву ({road.At}: {road.Under}/{road.Over})");
-        Assert.Equal("тропа → трава, дорога → трава, дорога → тропа", Missing(Data(Map(m => m["tracks"]!["keep"]!["v"] = 0)).Map.Tracks!),
-            "keep 0: спада нет — порог не выше нуля, переходов вниз нет");
+        Assert.Equal("", Missing(live), "на живых числах у ядра все шесть переходов ступеней — и все в проверке");
+        var least = Data(Map(m => Least(m, live))).Map.Tracks!;
+        Assert.Equal("", Missing(least), "самая малая допустимая таблица — тоже все шесть: сходящая дорога сначала тропа");
+        var road = Edges(least).Single(e => (e.Now, e.To) == (Surface.Road, Surface.Path));
+        Assert.True(road.At == least.PathFrom.Value.Raw + 1 && road.Under == Surface.Path
+            && (least.Keep.Value.Raw, least.RoadFrom.Value.Raw) == (live.Keep.Value.Raw, live.RoadFrom.Value.Raw),
+            $"самая малая допустимая: keep и road_from живые, дорога держится до path_from + 0,001 ({road.At} тысячных при path_from {least.PathFrom.Value.Raw}) "
+            + $"и сходит в тропу ({road.Under})");
+        // keep × road_from ровно на path_from и keep 0 — такие таблицы ядро при загрузке не пускает (отказ держат тесты загрузки
+        // ядра), поэтому сверяем без загрузки: дошли сюда — красный с причиной, а не переходы по чужому правилу
+        long path = live.PathFrom.Value.Raw, roadFrom = live.RoadFrom.Value.Raw;
+        foreach (long keep in new[] { path * Fx.Scale / roadFrom, 0 })
+            Assert.Contains("не выше path_from", Assert.Throws<AssertException>(() => Edges(path, roadFrom, keep), $"keep {keep} тысячных").Message,
+                $"keep {keep} тысячных: keep × road_from не выше path_from — сказано, почему");
     }
 
     /// <summary>Ширина у ядра, м: клетка луга без дерева, натоптанность wear проходов, ступень — какую по ней ставит ядро.</summary>
