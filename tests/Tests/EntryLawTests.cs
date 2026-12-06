@@ -367,6 +367,9 @@ public static class EntryLawTests
         var g = Fresh(m, Season.Winter);
         var b = Bypass(g, "house", 4, 13, OnFreeMeadow(g));
         OnlyMiss(g, $"{EntryLaw.Check}:область:{b.Id}", "зима, кольцо — скала на льду: в карман не пройти");
+        var ice = Fresh(Pocket(), Season.Winter);
+        Bypass(ice, "house", 4, 13, OnFreeMeadow(ice));
+        Quiet(ice, "та же зима, то же место без скалы — по льду проходят: «мимо» выше дала скала");
     }
 
     [Test("закон 15: вход избы обнесли скалой или болотом — «мимо» одной находкой (проба досмотра 06.12: скалой закон молчал)")]
