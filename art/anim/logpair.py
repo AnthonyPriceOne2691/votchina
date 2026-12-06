@@ -57,9 +57,21 @@ def grip(th, z, tilt=GRIP_TILT):
     return n * R_LOG + zz * z, -(n * c + zz * s), zz * c - n * s
 
 
-def wrist_of(gp, palm, fing):
-    """Запястье для хвата (как gait.Walk.grip_arm): середина ладони на бревне, запястье позади."""
-    return gp - fing * 0.075 - palm * 0.022
+def wrist_of(gp, palm, fing, k=1.0):
+    """Запястье для хвата (как gait.Walk.grip_arm): середина ладони на бревне, запястье позади; k — рост/1,70 (кисть
+    в масштабе человека)."""
+    return gp - fing * (0.075 * k) - palm * (0.022 * k)
+
+
+def carry_grip(k=1.0):
+    """Хват правой в ходьбе для роста k·1,70: угол тот же, место вдоль оси — в масштабе (рука длиннее или короче)."""
+    return CARRY_GRIP[0], CARRY_GRIP[1] * k
+
+
+def scaled(spec, k, keep_first=False):
+    """Ключи (t, v[, наклон]) в масштабе роста: значение ×k, время и наклон 0 — те же. keep_first — первый ключ не
+    трогать (бревно лежит на земле: ось на высоте радиуса при любом росте)."""
+    return [tuple(e) if keep_first and i == 0 else (e[0], e[1] * k) + tuple(e[2:]) for i, e in enumerate(spec)]
 
 
 class LogHalf:
@@ -119,22 +131,24 @@ def bone_world(ps, b):
 
 
 # ---------------------------------------------------------------- ходьба в ногу
-def pair_walk_params(x_bias=0.0, carry_local=None, head_roll=18.0):
+def pair_walk_params(x_bias=0.0, carry_local=None, head_roll=18.0, height=S.REF_H):
     """По полю 1,26 м/с, как все (журнал: одна скорость с ношей и без). Под 78 кг на плече: шаг 0,61 м (с бревном 2 м —
     0,63, без ноши — 0,69) и чаще, опора длиннее (64 %), колено при приёме веса мягче (24°), таз ходит ровнее, корпус
     вперёд на 5° и от бревна влево на 7°, голова к левому плечу (бревно Ø 24 см у самой шеи; крен — подбором, зазор 3 мм). Шаг шире (12 см).
     Правая кисть держит бревно снизу снаружи, левая качается слабо и чуть отведена — противовес."""
-    P = G.walk_params("log")
-    P.update(name="anm_logpair_walk", frames=29, beta=0.64, ff=0.10, ho=0.30, tr=0.51, under_hip=0.205,
+    k = height / S.REF_H        # другой рост — как gait.walk_params: цикл длиннее в √k раз, ширина шага ×k
+    P = G.walk_params("log", height)
+    P.update(name="anm_logpair_walk", frames=int(round(29 * math.sqrt(k))), beta=0.64, ff=0.10, ho=0.30, tr=0.51,
+             under_hip=0.205,
              knee_des=[(0.0, 6.0), (0.13, 24.0), (0.30, 14.0), (0.44, 10.0), (0.50, 10.0)],
-             lift=0.030, sw_peak=(0.82, 11.0), thHS=8.0, dthHS=-130.0, step_width=0.12, sway=0.022, yaw=2.0,
+             lift=0.030, sw_peak=(0.82, 11.0), thHS=8.0, dthHS=-130.0, step_width=0.12 * k, sway=0.022, yaw=2.0,
              list_=2.5, surge=0.025, thorax_yaw=1.0, lean=5.0, lean_side=7.0, head_roll=head_roll, look_down=6.0,
              clav_lift_r=6.0, clav_bounce=1.0, arm_amp=6.0, arm_mean=-2.0, arm_abd=14.0, elbow_mean=20.0,
              elbow_amp=4.0, elbow_pole={"RightHand": (-0.90, -0.85, 0.20)}, load="log_pair", x_bias=x_bias)
     P["T"] = P["frames"] / P["fps"]
     P["stride"] = P["v"] * P["T"]
     P["step"] = P["stride"] / 2
-    P["prop"] = LogHalf(carry_local, grip(*CARRY_GRIP)) if carry_local is not None else None
+    P["prop"] = LogHalf(carry_local, grip(*carry_grip(k))) if carry_local is not None else None
     return P
 
 
@@ -156,8 +170,10 @@ class PairWalk(G.Walk):
         self.grip_arm(ps, "RightHand", M @ gp, palm, fing)
 
 
-def carry_local(y):
-    return S.rest_world()["RightShoulder"].inverted() @ Vector((CARRY_XZ[0], y, CARRY_XZ[1]))
+def carry_local(y, height=S.REF_H):
+    """Ось бревна на плече в осях кости RightShoulder исходной позы: x, z — в масштабе роста, y — подбором."""
+    k = height / S.REF_H
+    return S.rest_world(height)["RightShoulder"].inverted() @ Vector((CARRY_XZ[0] * k, y, CARRY_XZ[1] * k))
 
 
 def walk_cycle(W, step=1):
@@ -177,31 +193,32 @@ def walk_com(poses, infos, prop=None):
     return sum(vx) / len(vx), sum(vz) / len(vz)
 
 
-def field_reference():
-    W = G.Walk(G.walk_params("field"))
+def field_reference(height=S.REF_H):
+    W = G.Walk(G.walk_params("field", height))
     return walk_com(*walk_cycle(W))
 
 
-def solve_walk(skin, ref, rounds=2):
+def solve_walk(skin, ref, rounds=2, height=S.REF_H):
     """Подбор двух чисел ходьбы: высота оси бревна на плече (самая глубокая точка плеча в бревне за цикл — GAP_SH,
     только туловище: над головой бревно тоже «не касается», руки держат то же бревно) и сдвиг таза влево (центр масс тела и половины бревна вбок — как без ноши)."""
     mask = np.isin(skin.dom, TORSO + ("RightUpperArm",))     # бревно ложится на плечо: туловище и шар плеча
     mhead = np.isin(skin.dom, ("Neck", "Head"))
-    xb, y, hr = 0.05, 1.55, 18.0
+    k = height / S.REF_H                    # рост: начальные точки и пределы подбора — в масштабе
+    xb, y, hr = 0.05 * k, 1.55 * k, 18.0
     for _ in range(rounds):
-        W = PairWalk(pair_walk_params(xb, carry_local(y), hr))
+        W = PairWalk(pair_walk_params(xb, carry_local(y, height), hr, height))
         frames = range(0, W.P["frames"], 2)
 
         def gap(yy):
-            W.P["prop"] = LogHalf(carry_local(yy), grip(*CARRY_GRIP))
+            W.P["prop"] = LogHalf(carry_local(yy, height), grip(*carry_grip(k)))
             worst = 9.0
             for f in frames:
                 ps, _ = W.pose(f / W.P["frames"])
                 worst = min(worst, float(log_gap(skin.points(ps)[mask], ps.prop_pos).min()))
             return worst
 
-        y = L.bisect(gap, 1.70, 1.38, GAP_SH, it=26)
-        W.P["prop"] = LogHalf(carry_local(y), grip(*CARRY_GRIP))
+        y = L.bisect(gap, 1.70 * k, 1.38 * k, GAP_SH, it=26)
+        W.P["prop"] = LogHalf(carry_local(y, height), grip(*carry_grip(k)))
 
         def head(r):                       # голова от бревна: наименьший крен влево с зазором 3 мм
             W.P["head_roll"] = r
@@ -215,10 +232,10 @@ def solve_walk(skin, ref, rounds=2):
             hr = L.bisect(head, 36.0, 18.0, 0.003, it=22)
 
         def side(x):
-            Wx = PairWalk(pair_walk_params(x, carry_local(y), hr))
+            Wx = PairWalk(pair_walk_params(x, carry_local(y, height), hr, height))
             return walk_com(*walk_cycle(Wx), prop=Wx.P["prop"])[0] - ref[0]
 
-        x0, x1 = xb, xb + 0.02
+        x0, x1 = xb, xb + 0.02 * k
         g0, g1 = side(x0), side(x1)
         for _ in range(5):
             if abs(g1 - g0) < 1e-9:
@@ -418,8 +435,8 @@ class Wait:
     def __init__(self, rig):
         self.rig = rig
         self.N = int(round(self.T * FPS))
-        self.ch = {n: _k(v) for n, v in WAIT.items()}
-        self.ground = Vector((X_GROUND, R_LOG, 0.0))
+        self.ch = {n: _k(v) for n, v in WAIT.items()}          # таз — в долях 1,70: Rig.body умножает на k
+        self.ground = Vector((X_GROUND * rig.k, R_LOG, 0.0))  # бревно у правой туфли: стойка в масштабе роста
 
     def chan(self, u):
         c = dict(NEUTRAL)
@@ -443,14 +460,15 @@ class Wait:
 
 
 # ---------------------------------------------------------------- подъём и опускание
-def lift_keys(hx_end, head_roll, h_end=0.885):
+def lift_keys(hx_end, head_roll, h_end=0.885, dx=0.0):
     """Каналы тела по времени (с): присед и хват (1,0), «взяли» (1,2), до пояса (2,0–2,25), рывок на плечо (2,25–2,85),
     встал (3,55). Таз влево и назад (hx, hz), корпус вперёд на 75° и к бревну (turn, side), голова на бревно, потом от
-    бревна. Плечи в приседе — на 0,5 м над хватом: руки достают бревно у земли почти прямыми."""
+    бревна. Плечи в приседе — на 0,5 м над хватом: руки достают бревно у земли почти прямыми. dx — таз ещё левее, дальше
+    от бревна (доли 1,70; подбором равновесия: телом легче — бревно перевешивает)."""
     a = HX0
     return dict(
-        hx=[(0, a), (0.5, a + 0.03), (1.0, a + 0.05), (1.2, a + 0.05, 0), (1.6, a + 0.05), (2.0, a + 0.05),
-            (2.25, a + 0.05, 0), (2.6, hx_end), (4.0, hx_end)],
+        hx=[(0, a), (0.5, a + 0.03 + 0.6 * dx), (1.0, a + 0.05 + dx), (1.2, a + 0.05 + dx, 0), (1.6, a + 0.05 + dx),
+            (2.0, a + 0.05 + dx), (2.25, a + 0.05 + dx, 0), (2.6, hx_end + dx), (4.0, hx_end + dx)],
         hy=[(0, H0), (0.45, 0.80), (1.0, 0.48), (1.2, 0.47, 0), (1.6, 0.58), (2.0, 0.74), (2.25, 0.71, 0), (2.50, 0.86),
             (2.75, 0.79), (2.95, 0.80), (3.55, h_end, 0), (4.0, h_end)],
         hz=[(0, HZ0), (1.0, -0.17), (1.2, -0.17, 0), (1.6, -0.12), (2.0, -0.05), (2.25, -0.05, 0), (2.55, 0.0), (4.0, 0.0)],
@@ -504,14 +522,17 @@ class PairLift:
     и ложится на плечо — в ту же точку, что в ходьбе. Опускание — тот же клип задом наперёд (событие laid)."""
     T, TAKEN, REACH, HOLD, LAND, REL_L = 4.0, 1.2, (0.15, 1.0), 2.25, 2.85, (2.0, 2.45)
 
-    def __init__(self, rig, skin, c_local, x_bias, head_roll):
+    def __init__(self, rig, skin, c_local, x_bias, head_roll, dx=0.0):
         self.rig = rig
         self.N = int(round(self.T * FPS))
-        self.ch = {n: _k(v) for n, v in lift_keys(HX0 + 0.6 * x_bias, head_roll).items()}
-        self.gk = {+1: (_k(TH_L), _k(Z_L)), -1: (_k(TH_R), _k(Z_R))}
+        k = self.k = rig.k
+        # рост: каналы таза Rig.body сам умножает на k (сдвиг ходьбы x_bias — уже в метрах, делим); путь бревна, дуга у
+        # плеча и хваты вдоль оси — в масштабе; ось на земле — на высоте радиуса при любом росте
+        self.ch = {n: _k(v) for n, v in lift_keys(HX0 + 0.6 * x_bias / k, head_roll, dx=dx).items()}
+        self.gk = {+1: (_k(TH_L), _k(scaled(Z_L, k))), -1: (_k(TH_R), _k(scaled(Z_R, k)))}
         self.pk = {+1: L.vkeys(POLE_L), -1: L.vkeys(POLE_R)}
-        self.px, self.py = _k(PX), _k(PY)
-        self.ground = Vector((X_GROUND, R_LOG, 0.0))
+        self.px, self.py = _k(scaled(PX, k)), _k(scaled(PY, k, keep_first=True))
+        self.ground = Vector((X_GROUND * k, R_LOG, 0.0))
         ps = rig.body(self.chan(self.T))                     # точка на плече в осях груди — из посадки ходьбы
         self.c_uc = uc(ps).inverted() @ (bone_world(ps, "RightShoulder") @ c_local)
         self.push = self._push(skin)
@@ -525,7 +546,7 @@ class PairLift:
         r0, rc = math.hypot(q0.x, q0.y), math.hypot(qc.x, qc.y)
         self.arc = dict(a0=a0, ac=ac, r0=r0, rc=rc)
         self.ak = _k([(self.HOLD, a0, 0)] + [(t, a) for t, a, _ in ARC] + [(self.LAND, ac, 0)])
-        self.rk = _k([(self.HOLD, r0, 0)] + [(t, r) for t, _, r in ARC] + [(self.LAND, rc, 0)])
+        self.rk = _k([(self.HOLD, r0, 0)] + [(t, r * k) for t, _, r in ARC] + [(self.LAND, rc, 0)])
         self.zk = _k([(self.HOLD, q0.z, 0), (self.LAND, qc.z, 0)])
 
     def chan(self, t):
@@ -588,18 +609,18 @@ class PairLift:
                 continue
             th, zk = self.gk[side][0](t), self.gk[side][1](t)
             gp0, palm, fing = grip(th, 0.0)
-            w0 = p + wrist_of(gp0, palm, fing)              # хват сдвигается вдоль бревна, пока рука достаёт
+            w0 = p + wrist_of(gp0, palm, fing, self.k)      # хват сдвигается вдоль бревна, пока рука достаёт
             Sj = ps.pos(hand.replace("Hand", "UpperArm"))
-            dxy, reach = math.hypot(w0.x - Sj.x, w0.y - Sj.y), self.rig.A1 + self.rig.A2 - 0.012
+            dxy, reach = math.hypot(w0.x - Sj.x, w0.y - Sj.y), self.rig.A1 + self.rig.A2 - 0.012 * self.k
             if dxy < reach:
                 dz = math.sqrt(reach * reach - dxy * dxy)
                 zk = min(max(zk, Sj.z - w0.z - dz), Sj.z - w0.z + dz)
             gp, palm, fing = grip(th, zk)
-            wl = wrist_of(gp, palm, fing)
+            wl = wrist_of(gp, palm, fing, self.k)
             wr, hr, pole = p + wl, S.frame_from(fing, palm), self.pk[side](t)
             if w < 1.0:                       # к бревну или от него: от висящей руки, дугой от поверхности
                 wr0, hr0, pole0 = self.rig.hang_state(ps, side)
-                wr = wr0.lerp(wr, w) - palm * (0.07 * G.bump(w, 2.0, 0.5))     # от коры сразу, не скользя по ней
+                wr = wr0.lerp(wr, w) - palm * (0.07 * self.k * G.bump(w, 2.0, 0.5))     # от коры сразу, не скользя по ней
                 # пальцы и ладонь доворачиваются каждая своим кратчайшим путём (кватернион на 180° рвётся)
                 hr = S.frame_from(vslerp(hr0.col[1], hr.col[1], w), vslerp(hr0.col[2], hr.col[2], w))
                 pole = pole0.lerp(pole.normalized(), w)
