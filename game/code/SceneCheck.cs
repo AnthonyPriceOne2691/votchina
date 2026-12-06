@@ -160,6 +160,7 @@ public static class SceneCheck
                 bad.Add($"{b.Type} {b.Id}: вырез лупы не знает ни одна сетка — шейдер стройки без lupa_cut?");
             Drawn(bad, $"{b.Type} {b.Id}", b.Built, placed[k]);
             DoneDoor(bad, $"{b.Type} {b.Id}", placed[k]);
+            Frames(bad, $"{b.Type} {b.Id}", placed[k]);
             // высоту основания решает опора (Footings): середина сверяется в плане
             float apart = new Vector2(placed[k].At.X - b.Cx / 100f, placed[k].At.Z - b.Cy / 100f).Length();
             placeWorst = MathF.Max(placeWorst, apart);
@@ -208,6 +209,73 @@ public static class SceneCheck
         if (!moving)
             bad.Add($"{what}: у готовой нет двери сеткой стройки (куски {lo}–{hi})");
     }
+
+    /// <summary>
+    /// Рамка отсева у каждой сетки модели (CustomAabb или своя, с ExtraCullMargin) — не уже рамки всей постройки: части
+    /// одной постройки Godot отсекает вместе, и на стыке каскадов тени солнца не теряет тень одной из них (дверь готовой
+    /// избы — отдельный узел, подсадка doorframe). Дверь на всём ходу — внутри рамки своей сетки (подсадка doorbox).
+    /// </summary>
+    static void Frames(List<string> bad, string what, Placed p)
+    {
+        if (p.Node is not { } node)
+            return;
+        var parts = node.FindChildren("*", "MeshInstance3D", true, false).OfType<MeshInstance3D>().Where(m => m.Owner == node).ToList();
+        if (parts.Count == 0)
+            return;
+        var inv = node.GlobalTransform.AffineInverse();
+        var house = parts.Skip(1).Aggregate((inv * parts[0].GlobalTransform) * parts[0].GetAabb(), (b, m) => b.Merge((inv * m.GlobalTransform) * m.GetAabb()));
+        foreach (var mi in parts)
+        {
+            float shorter = Outside((inv * mi.GlobalTransform) * Frame(mi), house);
+            if (shorter > 0f)
+                bad.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"{what}: {mi.Name} отсекается рамкой уже постройки на {shorter:0.###} м — на стыке каскадов Godot теряет её тень"));
+        }
+        if (p.Lupa is { } lupa && lupa.DoorPieces.X >= 0f)
+            foreach (var mi in parts)
+                DoorSwing(bad, what, mi, lupa);
+    }
+
+    /// <summary>
+    /// Дверь сетки, повёрнутая на петле на 0…100° через 5° (Basis — как lupa_rot_y шейдера; петля — та, что ушла в
+    /// lupa_door), не выходит за рамку отсева: иначе вдали Godot отсекает открытую створку по рамке закрытой. Дальше всего
+    /// вперёд створка уходит на 90°, поэтому весь ход, а не два края.
+    /// </summary>
+    static void DoorSwing(List<string> bad, string what, MeshInstance3D mi, LupaCut lupa)
+    {
+        var door = LupaCut.DoorVertices(mi, lupa.DoorPieces);
+        if (door.Count == 0)
+            return;
+        var frame = Frame(mi);
+        var hinge = new Vector3(lupa.DoorHinge.X, 0f, lupa.DoorHinge.Y);
+        float worst = 0f;
+        int at = 0;
+        for (int deg = 0; deg <= (int)LupaCut.DoorSwingDeg; deg += 5)
+        {
+            var turn = new Basis(Vector3.Up, -Mathf.DegToRad(deg));
+            foreach (var v in door)
+            {
+                var q = hinge + turn * new Vector3(v.X - hinge.X, 0f, v.Z - hinge.Z);
+                float outside = Outside(frame, q with { Y = v.Y });
+                if (outside > worst)
+                    (worst, at) = (outside, deg);
+            }
+        }
+        if (worst > 0f)
+            bad.Add(string.Create(CultureInfo.InvariantCulture,
+                $"{what}: дверь ({mi.Name}) на {at}° выходит за рамку отсева на {worst:0.###} м — вдали Godot отсечёт открытую створку"));
+    }
+
+    /// <summary>Рамка отсева сетки в её осях: CustomAabb (нет — рамка сетки) с запасом ExtraCullMargin.</summary>
+    static Aabb Frame(MeshInstance3D mi) => (mi.CustomAabb.HasVolume() ? mi.CustomAabb : mi.GetAabb()).Grow(mi.ExtraCullMargin);
+
+    /// <summary>На сколько точка вне рамки, м (внутри — 0).</summary>
+    static float Outside(Aabb b, Vector3 q) =>
+        MathF.Max(0f, MathF.Max(MathF.Max(b.Position.X - q.X, q.X - b.End.X),
+            MathF.Max(MathF.Max(b.Position.Y - q.Y, q.Y - b.End.Y), MathF.Max(b.Position.Z - q.Z, q.Z - b.End.Z))));
+
+    /// <summary>На сколько рамка inner выходит за рамку outer, м (вся внутри — 0).</summary>
+    static float Outside(Aabb outer, Aabb inner) => MathF.Max(Outside(outer, inner.Position), Outside(outer, inner.End));
 
     /// <summary>Номера кусков (UV2.x) в сетке.</summary>
     static HashSet<int> PiecesOf(MeshInstance3D mi)

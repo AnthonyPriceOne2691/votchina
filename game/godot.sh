@@ -153,7 +153,7 @@ case "${1:-help}" in
       "nostakes|колышки (stakes_until) не получила" "nocut|вырез лупы не знает" "prefix|объявление шейдера сверено неверно" \
       "lupatwo|открыты две" "lupadelay|открыты две" "lupastuck|не закрывается" "lupaload|убранство загружено сразу" \
       "lantern|свет без тени" "oldwind|уровень ветра" "overlap|дым сквозь доску за шаг" "crowded|обводы соседей ближе" \
-      "nodone|готовая, а нарисована сеткой стройки" "doneall|стройка, а нарисована готовой сеткой" "donedoor|дверь готовой рисует wood_done" \
+      "nodone|готовая, а нарисована сеткой стройки" "doneall|стройка, а нарисована готовой сеткой" "donedoor|дверь готовой рисует wood_done" "doorbox|выходит за рамку отсева" "doorframe|рамкой уже постройки" \
       "lupadone|вырез не рисуется"; do
       caught "${pair%%|*}" "${pair#*|}" "$godot" --headless --path . -- --check 5 --fault "${pair%%|*}"
     done
@@ -194,7 +194,7 @@ case "${1:-help}" in
       windline="нет экрана — ветер не проверен"
       echo "$windline" >&2
     fi
-    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, level, shore, limits, nosite, nostakes, nocut, prefix, lupatwo, lupadelay, lupastuck, lupaload, lupaparam, lantern, oldwind, overlap, crowded, nodone, doneall, donedoor, lupadone, roof, sink, pushup, wallbirth, nobody пойманы, нечестное зерно заменено" ;;
+    echo "check: сборка, импорт, 120 кадров и самопроверка без окна, окно = ядро — чисто; $windline; дым не в постройках и не в земле при штиле, 3 и 8,5 м/с; подсадки pan, zoom, angle, transpose, height, from, bspline, unclamped, seam, upwind, footing, level, shore, limits, nosite, nostakes, nocut, prefix, lupatwo, lupadelay, lupastuck, lupaload, lupaparam, lantern, oldwind, overlap, crowded, nodone, doneall, donedoor, lupadone, doorbox, doorframe, roof, sink, pushup, wallbirth, nobody пойманы, нечестное зерно заменено" ;;
   relock)
     take_lock
     standing nonet dotnet restore Game.csproj -nologo -v quiet -p:Configuration=Debug -p:VotchinaRelock=true --force-evaluate

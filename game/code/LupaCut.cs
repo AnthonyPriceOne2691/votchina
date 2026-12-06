@@ -54,7 +54,8 @@ public partial class LupaCut : Node3D
     /// <summary>
     /// Подсадки самопроверки лупы (SceneParts.Faults): lupastuck — открытая не закрывается; lupaparam — lupa_open не
     /// уходит в шейдер; lupaload — убранство грузится сразу у всех построек; lantern — прежний фонарь у двери без тени;
-    /// lupadone — готовой постройке материал открытой не ставится (вырез не рисуется).
+    /// lupadone — готовой постройке материал открытой не ставится (вырез не рисуется); doorbox — рамки отсева у сеток свои,
+    /// по закрытой двери; doorframe — у каждой сетки своя рамка с ходом двери, а не рамка постройки.
     /// </summary>
     public static string Fault { get; set; } = "";
 
@@ -100,6 +101,7 @@ public partial class LupaCut : Node3D
         camCut = shellCut.Where(m => StartBuildings.Declares(m, "lupa_cam")).ToList();
         ReadSizes(info?["params"] ?? stages?["params"]);
         ReadDoor(stages);
+        FrameParts(inv);
         interiorPath = interior;
         interiorInfo = interiorJson;
         noise.Seed = (int)(GD.Hash(model.Name) & 0x7fffffff);
@@ -132,6 +134,77 @@ public partial class LupaCut : Node3D
                 if ((string?)st["key"] == "door") doorPieces = span;
                 if ((string?)st["key"] == "window") windowPieces = span;
             }
+    }
+
+    /// <summary>Наибольший поворот двери на петле, °: шейдер стройки (lupa_door_open = 1) — наружу на 100°.</summary>
+    internal const float DoorSwingDeg = 100f;
+
+    /// <summary>Петля двери в осях модели, (x, z): то же, что уходит шейдеру в lupa_door.xy (json стадий: door).</summary>
+    public Vector2 DoorHinge => new(doorCenter.X - doorWidth * 0.5f, doorCenter.Z);
+
+    /// <summary>
+    /// Рамка отсева — одна на все сетки модели: рамка постройки (Box, все сетки) вместе с ходом двери 0…100° на петле, как
+    /// её поворачивает шейдер стройки. У готовой избы дверь — отдельный узел с рамкой закрытой створки, и на стыке каскадов
+    /// тени солнца (blend splits) Godot не клал её в дальний каскад: на крыльце пропадала часть её тени (70 м — 643 точки,
+    /// до 12 из 255; разбор с техартом 06.12). Рамки по одному ходу створки мало (опыт: та же створка +0,5 м — те же 643
+    /// точки): части постройки отсекаются вместе, как у стройки одной сеткой. inv — обратное к месту модели.
+    /// </summary>
+    void FrameParts(Transform3D inv)
+    {
+        if (Fault == "doorbox" || meshes.Count == 0)
+            return;
+        var frame = Box;
+        foreach (var mi in meshes)
+            if (Swing(mi) is { } swing)
+                frame = frame.Merge((inv * mi.GlobalTransform) * swing);
+        foreach (var mi in meshes)
+            mi.CustomAabb = Fault == "doorframe"   // подсадка: у каждой сетки своя рамка с ходом двери — не постройки
+                ? (Swing(mi) is { } own ? mi.GetAabb().Merge(own) : mi.GetAabb()).Grow(0.01f)
+                : ((inv * mi.GlobalTransform).AffineInverse() * frame).Grow(0.01f);
+    }
+
+    /// <summary>Ход двери сетки — рамка кусков двери, повёрнутых на петле на 0…100° через 1° (дуга отходит от хорды меньше
+    /// 0,1 мм), в осях сетки, как VERTEX у шейдера; кусков двери в сетке нет — null.</summary>
+    Aabb? Swing(MeshInstance3D mi)
+    {
+        if (doorWidth <= 0f || DoorVertices(mi, doorPieces) is not { Count: > 0 } door)
+            return null;
+        var hinge = DoorHinge;
+        var box = new Aabb(door[0], Vector3.Zero);
+        for (int deg = 0; deg <= (int)DoorSwingDeg; deg++)
+        {
+            float a = Mathf.DegToRad(deg), c = MathF.Cos(a), s = MathF.Sin(a);
+            foreach (var v in door)
+            {
+                float x = v.X - hinge.X, z = v.Z - hinge.Y;
+                box = box.Expand(new Vector3(hinge.X + c * x - s * z, v.Y, hinge.Y + s * x + c * z));
+            }
+        }
+        return box;
+    }
+
+    /// <summary>Вершины кусков двери (UV2.x от pieces.X до pieces.Y) в осях сетки; кусков нет — пусто.</summary>
+    internal static List<Vector3> DoorVertices(MeshInstance3D mi, Vector2 pieces)
+    {
+        var list = new List<Vector3>();
+        if (pieces.X < 0f || Res.Keep(mi.Mesh) is not { } mesh)   // обёртку сетки — живой (Res): гонка финализатора
+            return list;
+        float lo = MathF.Round(pieces.X), hi = MathF.Round(pieces.Y);
+        for (int s = 0; s < mesh.GetSurfaceCount(); s++)
+        {
+            var arrays = mesh.SurfaceGetArrays(s);
+            if (arrays[(int)Mesh.ArrayType.TexUV2].VariantType == Variant.Type.Nil)
+                continue;
+            var verts = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+            var uv2 = arrays[(int)Mesh.ArrayType.TexUV2].AsVector2Array();
+            for (int k = 0; k < verts.Length; k++)
+            {
+                float piece = MathF.Round(uv2[k].X);
+                if (piece >= lo && piece <= hi)
+                    list.Add(verts[k]);
+            }
+        }
+        return list;
     }
 
     /// <summary>Снимок и замер: сразу открыта или закрыта, без растворения; дверь — как велит время суток.</summary>
@@ -277,7 +350,7 @@ public partial class LupaCut : Node3D
             mi.SetInstanceShaderParameter("lupa_heights", new Vector4(c.Y + wallTop, c.Y + Stub, c.Y + top, 0f));
             if (soot)
                 continue;
-            mi.SetInstanceShaderParameter("lupa_door", new Vector4(doorCenter.X - doorWidth * 0.5f, doorCenter.Z, doorPieces.X, doorPieces.Y));
+            mi.SetInstanceShaderParameter("lupa_door", new Vector4(DoorHinge.X, DoorHinge.Y, doorPieces.X, doorPieces.Y));
             mi.SetInstanceShaderParameter("lupa_door_open", door);
             mi.SetInstanceShaderParameter("lupa_glow", new Vector4(windowPieces.X, windowPieces.Y, glow, 0f));
         }
