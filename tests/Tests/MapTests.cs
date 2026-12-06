@@ -114,6 +114,30 @@ public static class MapTests
         Assert.True(rocks > 1000, $"скал на картах {rocks} — проверять было что");
     }
 
+    [Probe("карта: скала на суше")]
+    [Test("3.3")]
+    public static void No_rock_lies_on_water_or_bog()
+    {
+        // скала — во всю клетку на твёрдой земле (06.12): ни на воде, ни на болоте ни после раскладки, ни после починки. Зимой по
+        // льду ходят (13.6) — скала на льду закрыла бы переход; ход по ней закрыт и так (RockTests), но генератор её туда не кладёт
+        var rocks = new Dictionary<Land, int>();
+        foreach (int size in Sizes(Data))
+            for (ulong seed = 1; seed <= 40; seed++)
+            {
+                var m = Make(seed, size);
+                for (int i = 0; i < m.Cells; i++)
+                {
+                    if (m.ItemLayer[i] != (byte)Item.StoneDeposit) continue;
+                    var land = (Land)m.LandLayer[i];
+                    rocks[land] = rocks.GetValueOrDefault(land) + 1;
+                    Assert.True(land is not (Land.Water or Land.Bog), $"карта {size}, зерно {seed}: скала на земле «{land}» в клетке ({i % size}, {i / size})");
+                }
+            }
+        // проверять было что: скалы и на каменистой земле, и на склоне холма — на лугу
+        Assert.True(rocks.GetValueOrDefault(Land.Stone) > 1000 && rocks.GetValueOrDefault(Land.Meadow) > 100,
+            "скал по земле: " + string.Join(", ", rocks.Select(kv => $"{kv.Key} {kv.Value}")));
+    }
+
     [Test("3.4")]
     public static void Same_seed_gives_the_same_map_and_another_seed_another()
     {

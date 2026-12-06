@@ -95,7 +95,23 @@ public static class GlossaryChecks
         public int Phrases { get; set; }
         public int StrictHits { get; set; }
         public int Hints { get; set; }
+        /// <summary>
+        /// Места, которые погасил только оборот из ok_phrases (<see cref="Forgiven(Finding)"/>), — у каждого шага свой счёт: ушедшие
+        /// слова, слова «вместо» (оба — К3) и анахронизмы (К5). Один общий счёт К3 в строке «проверено» читался как часть
+        /// группы «вместо» (досмотр forgiven 06.12).
+        /// </summary>
+        public int ForgivenGone { get; set; }
+        public int ForgivenInstead { get; set; }
+        public int ForgivenK5 { get; set; }
     }
+
+    /// <summary>
+    /// Прощённое оборотом (решение судьи 02.12, «узкие отметки анахронизмов»): место, которое без оборота из ok_phrases было
+    /// бы находкой, — справочная запись с ключом «К3:прощено:…» или «К5:прощено:…». Счёт — «прощено оборотами: N» в сводке
+    /// К3 (у каждого шага свой) и К5 (строка «проверено»), места — разделом owner.md: новый оборот, погасивший находку, виден по счёту.
+    /// </summary>
+    public static bool Forgiven(Finding x) =>
+        x.Key.StartsWith("К3:прощено:", StringComparison.Ordinal) || x.Key.StartsWith("К5:прощено:", StringComparison.Ordinal);
 
     // ---------- чтение словаря ----------
 
@@ -196,7 +212,10 @@ public static class GlossaryChecks
 
     // ---------- сверка документов ----------
 
-    /// <summary>Ушедшие слова: место без отметки рядом и не внутри ok_phrases — находка; одна на слово в строке.</summary>
+    /// <summary>
+    /// Ушедшие слова: место без отметки рядом и не внутри ok_phrases — находка; одна на слово в строке. Нет находки, а место
+    /// погасил оборот, — прощено (<see cref="Forgiven(Finding)"/>), тоже одно на слово в строке.
+    /// </summary>
     internal static void Obsolete(Glossary g, Func<string, string[]?> readDoc, Levels? lv, List<Finding> f)
     {
         var words = g.Gone.Select(w => (W: w, Rx: Words(w.Forms), Ok: Words(w.Ok))).ToList();
@@ -211,8 +230,16 @@ public static class GlossaryChecks
                 foreach (var (w, rx, okRx) in words)
                 {
                     var ok = Spans(okRx, text);
-                    var hit = rx.Matches(text).FirstOrDefault(m => m.Index < len && !Inside(ok, m) && !Explained(text, len, m));
-                    if (hit is null) continue;
+                    var open = rx.Matches(text).Where(m => m.Index < len && !Explained(text, len, m)).ToList();
+                    var hit = open.FirstOrDefault(m => !Inside(ok, m));
+                    if (hit is null)
+                    {
+                        if (open.Count == 0) continue;
+                        g.ForgivenGone++;
+                        f.Add(ForgivenPlace("К3", $"К3:прощено:{doc}:{i + 1}:{w.Word}", doc, i, shown, ok, open[0],
+                            $"ушедшее слово, с {w.Since} вместо него — «{w.Replaced}»", lines[i]));
+                        continue;
+                    }
                     g.Hits++;
                     f.Add(new("К3", $"К3:{doc}:{i + 1}:{w.Word}", lv.Of(l => l.K3Obsolete), "0а",
                         $"{doc}, строка {i + 1}: ушедшее слово «{Show(shown, hit)}»",
@@ -222,7 +249,10 @@ public static class GlossaryChecks
         }
     }
 
-    /// <summary>Слова «вместо»: строгие и подсказки; место внутри названия термина, внутри оборота или на ушедшей форме — не находка.</summary>
+    /// <summary>
+    /// Слова «вместо»: строгие и подсказки; место внутри названия термина, внутри оборота или на ушедшей форме — не находка.
+    /// Прощено (<see cref="Forgiven(Finding)"/>) — только место внутри оборота: название термина и ушедшая форма — не оборот.
+    /// </summary>
     internal static void InsteadOf(Glossary g, Func<string, string[]?> readDoc, Levels? lv, List<Finding> f)
     {
         var names = Words(g.Terms.SelectMany(t => t.Names));
@@ -242,16 +272,25 @@ public static class GlossaryChecks
                 foreach (var a in avoid)
                 {
                     var ok = Spans(a.OkRx, text);
-                    var hit = a.Rx.Matches(text).FirstOrDefault(m => m.Index < len && !Inside(inNames, m) && !Inside(ok, m) && !Overlaps(taken, m));
-                    if (hit is null) continue;
+                    var open = a.Rx.Matches(text).Where(m => m.Index < len && !Inside(inNames, m) && !Overlaps(taken, m)).ToList();
+                    var hit = open.FirstOrDefault(m => !Inside(ok, m));
+                    string advice = $"словарь {(a.Strict ? "велит" : "советует")}: {string.Join(" или ", a.Use.Distinct())}";
+                    if (hit is null)
+                    {
+                        if (open.Count == 0) continue;
+                        g.ForgivenInstead++;
+                        f.Add(ForgivenPlace("К3", $"К3:прощено:вместо:{doc}:{i + 1}:{a.Word}", doc, i, shown, ok, open[0],
+                            $"слово «вместо» — {advice}", lines[i]));
+                        continue;
+                    }
                     taken.Add((hit.Index, hit.Index + hit.Length));
                     if (a.Strict) g.StrictHits++;
                     else g.Hints++;
-                    string advice = $"словарь {(a.Strict ? "велит" : "советует")}: {string.Join(" или ", a.Use.Distinct())}";
                     var finding = new Finding("К3", $"К3:вместо:{doc}:{i + 1}:{a.Word}", a.Strict ? lv.Of(l => l.K3Obsolete) : Verdict.Info, "0а",
                         $"{doc}, строка {i + 1}: «{Show(shown, hit)}» — {advice}", $"stand/glossary.json, use_instead_of: {Trim(lines[i])}");
                     f.Add(finding);
-                    g.InsteadPlaces.Add(new(doc, starts[i] + hit.Index, starts[i] + hit.Index + hit.Length, a.Strict, advice, finding));
+                    var (start, end) = At(starts, i, hit);
+                    g.InsteadPlaces.Add(new(doc, start, end, a.Strict, advice, finding));
                 }
             }
         }
@@ -264,7 +303,8 @@ public static class GlossaryChecks
     /// Справка не живой документ: там история. Уровень — ключ «К5» в stand/checks.json.
     /// Одно место — одна находка (проверка 30.11: «кремль», «монета» давали и К3 «вместо», и К5): место берёт находка
     /// строже, при равных — К3 «вместо», она говорит, чем заменить; почему слово — анахронизм, дописано в её текст.
-    /// В «мест» — находки К5.
+    /// В «мест» — находки К5. Прощено (<see cref="Forgiven(Finding)"/>) — место, которое без оборота было бы находкой К5,
+    /// даже если его держит находка К3 «вместо»: счёт — у каждой проверки свой.
     /// </summary>
     internal static void Anachronisms(Glossary g, Func<string, string[]?> readDoc, Levels? lv, List<Finding> f)
     {
@@ -283,10 +323,17 @@ public static class GlossaryChecks
                 foreach (var (a, rx, okRx) in words)
                 {
                     var ok = Spans(okRx, text);
-                    var hit = rx.Matches(text).FirstOrDefault(m => m.Index < len && !Inside(ok, m) && !Explained(text, len, m, K5NegBefore, K5NegAfter));
-                    if (hit is null) continue;
+                    var open = rx.Matches(text).Where(m => m.Index < len && !Explained(text, len, m, K5NegBefore, K5NegAfter)).ToList();
+                    var hit = open.FirstOrDefault(m => !Inside(ok, m));
                     string why = $"{a.Level}: {a.Why}";
-                    int start = starts[i] + hit.Index, end = start + hit.Length;
+                    if (hit is null)
+                    {
+                        if (open.Count == 0) continue;
+                        g.ForgivenK5++;
+                        f.Add(ForgivenPlace("К5", $"К5:прощено:{doc}:{i + 1}:{a.Word}", doc, i, shown, ok, open[0], $"анахронизм — {why}", lines[i]));
+                        continue;
+                    }
+                    var (start, end) = At(starts, i, hit);
                     var k3 = g.InsteadPlaces.FirstOrDefault(p => p.Doc == doc && p.Start < end && start < p.End);
                     if (k3 is not null && Weight(k3.Finding.Verdict) >= Weight(level))
                     {
@@ -311,7 +358,19 @@ public static class GlossaryChecks
                 }
             }
         }
-        f.Add(new("К5", "К5", Verdict.Info, "0а", "сверка анахронизмов", $"документов {docs}, слов {g.Anachronisms.Count}, мест {g.AnachronismHits}"));
+        f.Add(new("К5", "К5", Verdict.Info, "0а", "сверка анахронизмов",
+            $"документов {docs}, слов {g.Anachronisms.Count}, мест {g.AnachronismHits}; прощено оборотами: {g.ForgivenK5}"));
+    }
+
+    /// <summary>
+    /// Прощённое место: одно на слово в строке и только когда у слова в этой строке находки нет; m — первое такое место.
+    /// В заголовке — слово и оборот, как в документе.
+    /// </summary>
+    static Finding ForgivenPlace(string check, string key, string doc, int i, string shown, List<(int Index, int End)> ok, Match m, string what, string line)
+    {
+        var (from, to) = ok.First(s => s.Index <= m.Index && m.Index + m.Length <= s.End);
+        return new(check, key, Verdict.Info, "0а", $"{doc}, строка {i + 1}: «{Show(shown, m)}» прощено оборотом «{shown[from..to].Replace('\n', ' ')}»",
+            $"{what}; без оборота — находка: {Trim(line)}");
     }
 
     /// <summary>Строгость вердикта для «одно место — одна находка»: «мимо», потом «нет числа», «на грани», «справочно».</summary>
@@ -323,17 +382,24 @@ public static class GlossaryChecks
         _ => 0,
     };
 
-    /// <summary>Начало каждой строки от начала документа (строки через «\n»): места разных шагов сверяются по нему.</summary>
-    static int[] LineStarts(string[] lines)
+    /// <summary>
+    /// Начало каждой строки в документе, собранном через «\n» (string.Join("\n", lines)): место в строке i с позицией p —
+    /// это starts[i] + p. Тест сверяет с собранным документом (проверка 02.12, порча M13: начала без перевода строки
+    /// сливали оборот на стыке с местом через строку).
+    /// </summary>
+    public static int[] LineStarts(string[] lines)
     {
         var s = new int[lines.Length];
         for (int i = 1; i < lines.Length; i++) s[i] = s[i - 1] + lines[i - 1].Length + 1;
         return s;
     }
 
-    /// <summary>Строка «проверено» для К3: счёт мест обоих шагов.</summary>
+    /// <summary>Место находки в документе: К3 «вместо» и К5 считают его одной функцией, поэтому и сверяют одинаково.</summary>
+    static (int Start, int End) At(int[] starts, int i, Match m) => (starts[i] + m.Index, starts[i] + m.Index + m.Length);
+
+    /// <summary>Строка «проверено» для К3: у каждого шага — счёт мест и прощённых оборотами, в своей группе.</summary>
     internal static Finding Summary(Glossary g) => new("К3", "К3", Verdict.Info, "0а", "сверка ушедших слов и слов «вместо»",
-        $"документов {g.Docs}, слов {g.Gone.Count}, мест {g.Hits}; «вместо» — слов {g.Phrases}, мест {g.StrictHits}, подсказок {g.Hints}");
+        $"документов {g.Docs}, слов {g.Gone.Count}, мест {g.Hits}, прощено оборотами: {g.ForgivenGone}; «вместо» — слов {g.Phrases}, мест {g.StrictHits}, подсказок {g.Hints}, прощено оборотами: {g.ForgivenInstead}");
 
     /// <summary>
     /// Слова «вместо» по терминам; одно слово у нескольких терминов — одна запись: строгое, если строго хоть у одного.

@@ -227,8 +227,9 @@ public static class WorldTests
     public static void Near_water_and_near_forest()
     {
         var g = TestWorld.New();
-        Assert.True(g.Submit(TestWorld.Build("fishery", 6, 2)).Ok, "рыбаки у озера: клетка (5, 2) — вода с рыбой");
-        Assert.Equal("not_near_water", g.Submit(TestWorld.Build("fishery", 6, 6)).Code, "только углом к воде — не у воды");
+        // рыбаки под 180°: дверь на север, куча брёвен — на восток, на луг; под 0° и 270° куча легла бы в озеро, под 90° вход — в воду
+        Assert.True(g.Submit(TestWorld.Build("fishery", 6, 2, 180)).Ok, "рыбаки у озера: клетка (5, 2) — вода с рыбой");
+        Assert.Equal("not_near_water", g.Submit(TestWorld.Build("fishery", 6, 6, 180)).Code, "только углом к воде — не у воды");
         Assert.True(g.Submit(TestWorld.Build("hunters", 17, 4)).Ok, "охотники у ельника: деревьев в радиусе 10 больше 40");
         Assert.Equal("not_near_forest", g.Submit(TestWorld.Build("foragers", 7, 12)).Code, "собиратели в чистом поле");
     }

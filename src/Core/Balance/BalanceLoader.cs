@@ -174,13 +174,20 @@ public static class BalanceLoader
 
     /// <summary>
     /// Обвод основания (физика): у каждого куска x и z — по два числа, «от» меньше «до», в целых сантиметрах и не дальше
-    /// 50 м от середины участка — иначе опора и занятые клетки считались бы по выдумке.
+    /// 50 м от середины участка — иначе опора и занятые клетки считались бы по выдумке; хоть один кусок непроходимый (не
+    /// ходовой и не куча) — по ним кольцо перепада и занятые клетки; кусок не бывает сразу ходовым и кучей — по куче не ходят.
     /// </summary>
     static void CheckOutline(Building bl, List<LoadError> errors)
     {
         if (bl.Outline is not { } parts) return;
         if (parts.Length == 0) errors.Add(new("buildings.json", $"buildings.{bl.Id}.outline", null, "обвод без кусков: убери поле или задай куски"));
+        else if (parts.All(p => p.Walk || p.Pile))
+            errors.Add(new("buildings.json", $"buildings.{bl.Id}.outline", null,
+                "в обводе только ходовые куски и кучи стройки: стены постройки тело не пропускают — задай их куском без walk и pile"));
         for (int k = 0; k < parts.Length; k++)
+        {
+            if (parts[k].Walk && parts[k].Pile)
+                errors.Add(new("buildings.json", $"buildings.{bl.Id}.outline[{k}]", null, "кусок и ходовой, и куча стройки: по куче не ходят — оставь одно"));
             foreach (var (axis, v) in new[] { ("x", parts[k].X), ("z", parts[k].Z) })
             {
                 string at = $"buildings.{bl.Id}.outline[{k}].{axis}";
@@ -189,6 +196,7 @@ public static class BalanceLoader
                 else if (v.Any(x => !(x * 100L).IsWhole || Math.Abs(x.Raw) > 50 * Fx.Scale))
                     errors.Add(new("buildings.json", at, null, $"[{string.Join(", ", v)}]: в целых сантиметрах и не дальше 50 м от середины участка"));
             }
+        }
     }
 
     /// <summary>

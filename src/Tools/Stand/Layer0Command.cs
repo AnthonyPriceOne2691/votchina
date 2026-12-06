@@ -163,13 +163,17 @@ public static class Layer0
         return new("З", "З", Verdict.Info, "0а", "законы stand/laws.json", text);
     }
 
-    /// <summary>Строка «проверено» («Контур»: сводка пишет, сколько проверено).</summary>
+    /// <summary>
+    /// Строка «проверено» («Контур»: сводка пишет, сколько проверено): каждая справочная сводка проверки (ключ — код
+    /// проверки) — здесь, со своим словом; тест держит, что ни одна не пропала (проверка 02.12, порча R3: без «анахронизмы:»).
+    /// </summary>
     static string Coverage(BalanceData? d, StandData? sd, Paper? paper, List<Finding> findings) => d is null
         ? "таблицы не загрузились"
         : $"таблиц {BalanceLoader.Files.Length}, чисел {d.Entries.Count}, товаров {d.Goods.Goods.Length}, ролей {d.Roles.Roles.Length}, построек {d.Buildings.Buildings.Length}" +
           (sd is null ? "" : $"; ориентиров {sd.Targets.Targets.Length}, выводов документов {sd.Claims.Claims.Length}") +
           (paper is null ? "" : $"; метрик {paper.Metrics.Count}") +
-          Info(findings, "К3", "слова в документах") + Info(findings, "К5", "анахронизмы") + Info(findings, "К4", "таблицы в документах") + Info(findings, "З", "законы");
+          Info(findings, "К3", "слова в документах") + Info(findings, "К5", "анахронизмы") + Info(findings, "К4", "таблицы в документах") +
+          Info(findings, "К1", "реестр возможностей") + Info(findings, "К2", "реестр вопросов") + Info(findings, "З", "законы");
 
     /// <summary>Таблицы сломаны так, что считать по ним нельзя: схема и ссылки (А1–А4), неизвестный этап, сбой проверок А и Б.</summary>
     static bool Structural(List<Finding> findings) => findings.Any(x => x.Verdict == Verdict.Miss &&
@@ -196,9 +200,13 @@ public static class Layer0
     /// <summary>Текст А1 «таблицы по схеме»: «14 файлов, чисел 241» — число файлов со словом в нужном падеже.</summary>
     public static string TablesText(int files, int numbers) => $"{RuWords.Count(files, "файл", "файла", "файлов")}, чисел {numbers}";
 
-    /// <summary>Счёт справочной находки в строку «проверено» («Контур»: сводка пишет, сколько проверено).</summary>
+    /// <summary>
+    /// Счёт справочной находки в строку «проверено» («Контур»: сводка пишет, сколько проверено). Пункты строки делит «; »,
+    /// поэтому внутри сводки он — «, »: иначе хвост сводки читается отдельным пунктом (досмотр 06.12: «; этап проекта 0а»
+    /// у К2; «; прощено оборотами» у К3 и К5 — не понять, чей).
+    /// </summary>
     static string Info(List<Finding> findings, string key, string label) =>
-        findings.FirstOrDefault(x => x.Key == key && x.Verdict == Verdict.Info) is { } i ? $"; {label}: {i.Text}" : "";
+        findings.FirstOrDefault(x => x.Key == key && x.Verdict == Verdict.Info) is { } i ? $"; {label}: {i.Text.Replace("; ", ", ", StringComparison.Ordinal)}" : "";
 
     static Func<string, string?> SafeRead(Func<string, string> read) => name =>
     {

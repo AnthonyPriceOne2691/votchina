@@ -48,18 +48,49 @@ public static class RockTests
         }
     }
 
+    [Probe("путь: скала")]
+    [Test("13.7")]
+    public static void A_rock_on_ice_is_no_way_in_winter_either()
+    {
+        // столбец 12 — болото, в ряду 10 — вода: в сезон льда это единственный переход. Житель из (5, 10) идёт в (20, 10): по льду
+        // дойдёт; скала на льду — не дойти (генератор её туда не кладёт, но ход решает клетка, а не генератор; так же и закон 15);
+        // в сезон без льда вода — не дойти и без скалы
+        var ice = Seasons.All.First(s => TestWorld.B.Seasons.Roads.RiverIce[s].Raw > 0);
+        var open = Seasons.All.First(s => TestWorld.B.Seasons.Roads.RiverIce[s].Raw == 0);
+        foreach (var (season, rock, code) in new[] { (ice, false, "ok"), (ice, true, "unreachable"), (open, false, "unreachable") })
+        {
+            var m = Meadow();
+            for (int y = 0; y < 32; y++) m.LandLayer[m.Index(12, y)] = (byte)Land.Bog;
+            m.LandLayer[m.Index(12, 10)] = (byte)Land.Water;
+            if (rock) Rock(m, 12, 10);
+            var g = Game.New(TestWorld.B, new Settings(1, 32, season), m);
+            var r = g.W.Residents[0];
+            (r.X, r.Y) = (5, 10);
+            var o = g.Submit($"cheat walk {r.Id} 20 10");
+            Assert.Equal(code, o.Code, $"{season}, скала на льду — {(rock ? "есть" : "нет")}: {o.Text}");
+            if (!o.Ok) continue;
+            if (r.Path.Count == 0) g.Tick();
+            Assert.True(r.Path.Contains(m.Index(12, 10)), "путь — по льду через (12, 10)");
+        }
+    }
+
     [Probe("закладка: опора")]
     [Test("14.9")]
     public static void No_building_on_a_rock_nor_a_porch_and_a_rock_beside_the_walls_is_fine()
     {
-        // изба в клетках 8–9 × 8–9 под 0°, дверь на юг, вход — (8, 10); обвод избы — настоящий: стены на 0,40 м за участком.
-        // Скала в участке — отказ «rock»; перед участком, под полосой обвода, — тоже; сбоку под концами брёвен — можно
+        // изба в клетках 8–9 × 8–9 под 0°, дверь на юг, вход — (8, 10); обвод избы — настоящий: рамка стен на 0,41 м за участком
+        // с боков и на 0,51 м спереди и сзади, крыльцо — в клетках 8–9 ряда 10, кучи брёвен — по бокам. Скала во всю клетку: от
+        // постройки на неё не заходит ничто глубже 1 мм — ни участок, ни стены, ни крыльцо, ни куча (решение геймдизайнера 06.12),
+        // а через клетку от рамки скала не мешает
         foreach (var (x, y, code, what) in new[]
         {
             (9, 9, "rock", "скала в участке"),
-            (9, 10, "rock", "скала перед участком"),
-            (10, 9, "ok", "скала сбоку, под концами брёвен"),
-            (9, 7, "ok", "скала сзади"),
+            (9, 10, "rock", "скала перед участком, под крыльцом"),
+            (10, 9, "rock", "скала сбоку: на неё заходят стены и куча брёвен"),
+            (9, 7, "rock", "скала сзади: на неё заходят стены"),
+            (10, 7, "rock", "скала в углу: стены заходят и на неё"),
+            (11, 9, "ok", "скала через клетку сбоку"),
+            (9, 6, "ok", "скала через клетку сзади"),
         })
         {
             var m = Meadow();
