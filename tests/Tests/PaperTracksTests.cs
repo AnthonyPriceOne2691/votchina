@@ -9,7 +9,9 @@ namespace Votchina.Tests;
 
 /// <summary>
 /// Тропы и встречные в бумажной модели (заявка геймдизайнера 02.12, хвост досмотра tracksnum). Как и PaperTests, — соотношениями,
-/// а не сегодняшними числами: сутки сверяются с ходом натоптанности по часам в порядке ядра, ширина — с шириной у самого ядра.
+/// а не сегодняшними числами: сутки сверяются с ходом самого ядра — проходы шагом жителя, распад и ступень на бое часов,
+/// ширина — с шириной у самого ядра. Сменит ядро порядок прохода и распада — бумажная модель не отстанет тихо: покраснеет
+/// этот тест.
 /// </summary>
 public static class PaperTracksTests
 {
@@ -32,32 +34,69 @@ public static class PaperTracksTests
     static double M(Layer0Result r, string id) =>
         r.Paper!.Metrics.TryGetValue(id, out var m) ? m.Lo : throw new InvalidOperationException($"нет метрики {id}");
 
-    [Test("заявка геймдизайнера 02.12: сутки троп — ход натоптанности по часам, как в ядре")]
+    /// <summary>
+    /// Тропы ходом самого ядра, без формул: на лугу вдали от старта житель раз в час, в середине часа (при ровном потоке
+    /// проходы ложатся в среднем сюда), идёт (2, 4) → (5, 4) — каждая клетка, куда он вошёл, получает проход шагом ядра;
+    /// распад и ступень на бое часов делает ядро. First — что осталось к первому бою часов от одного прохода с нуля; Hold —
+    /// какая доля натоптанности from (клетка (4, 4)) дожила до следующего часа, то есть часовой распад ядра; Day —
+    /// натоптанность клетки (3, 4) после суток по проходу в час.
+    /// </summary>
+    static (double First, double Hold, double Day) CoreWear(BalanceData b, double from)
+    {
+        var meadow = new MapData(32) { StartX = 24, StartY = 24 }; // луг без воды и леса
+        Array.Fill(meadow.Height, (short)100);
+        var g = Game.New(b, new Settings(1, meadow.Size, Season.Summer), meadow);
+        var map = g.W.Map; // у партии своя карта
+        var r = g.W.Residents[0];
+        int one = map.Index(3, 4), held = map.Index(4, 4);
+        long h = g.Clock.HourTicks;
+        void NextHour() => g.RunTo(g.W.Tick - g.W.Tick % h + h + 1); // событие часа — в первом тике следующего часа
+        void Walk()
+        {
+            g.RunTo(g.W.Tick + h / 2);
+            (r.X, r.Y) = (2, 4);
+            var o = g.Submit($"cheat walk {r.Id} 5 4");
+            Assert.True(o.Ok, o.Text);
+            for (int k = 0; k < 1000 && (r.X, r.Y) != (5, 4); k++) g.Tick();
+            Assert.True((r.X, r.Y) == (5, 4) && g.W.Tick % h > h / 2, "дошёл до (5, 4) в том же часе, до боя часов");
+        }
+        NextHour();
+        map.Wear[held] = (int)Math.Round(from * Fx.Scale);
+        Walk();
+        NextHour();
+        double first = map.Wear[one] / (double)Fx.Scale, hold = (map.Wear[held] / (double)Fx.Scale - first) / from;
+        for (int hour = 1; hour < g.Clock.DayHours; hour++)
+        {
+            Walk();
+            NextHour();
+        }
+        return (first, hold, map.Wear[one] / (double)Fx.Scale);
+    }
+
+    [Test("заявка геймдизайнера 02.12: сутки троп — ходом самого ядра: проход шагом жителя, распад на бое часов")]
     public static void Track_days_follow_the_hourly_wear()
     {
         var r = Run();
         var b = Data();
         var t = b.Map.Tracks!;
-        double h = b.Time.Clock.DayHours.D, d = t.Decay.D, keep = t.Keep.D, path = t.PathFrom.D, road = t.RoadFrom.D, cap = t.Cap.D, fresh = t.NewPath.D;
-        // без ходьбы: за столько суток натоптанность from падает до to
+        double h = b.Time.Clock.DayHours.D, keep = t.Keep.D, path = t.PathFrom.D, road = t.RoadFrom.D, cap = t.Cap.D, fresh = t.NewPath.D;
+        var core = CoreWear(b, road);
+        Assert.True(core.First > 0 && core.Hold is > 0 and < 1, $"ядро топчет и распад идёт: от прохода к бою часов {core.First}, за час остаётся {core.Hold}");
+        // без ходьбы: за столько суток натоптанность from падает до to — по часовому распаду ядра
         void Falls(string id, double from, double to) =>
-            Assert.Near(to, from * Math.Pow(d, M(r, id) * h), 1e-9 * from, $"{id}: {from} за {M(r, id)} суток — до {to}");
+            Assert.Near(to, from * Math.Pow(core.Hold, M(r, id) * h), 1e-6 * from, $"{id}: {from} за {M(r, id)} суток — до {to}");
         Falls("tracks.half_days", 1, 0.5);
         Falls("tracks.road_drop_days", cap, keep * road);
         Falls("tracks.road_grass_days", keep * road, keep * path);
         Falls("tracks.path_grass_days", path, keep * path);
         Falls("tracks.new_path_grass_days", fresh, keep * path);
-        // с ходьбой — как в ядре: за час perDay ÷ часов проходов, на бое часов × decay, ступень — после него
-        double After(double perDay, int hours)
-        {
-            double n = 0;
-            for (int i = 0; i < hours; i++) n = (n + perDay / h) * d;
-            return n;
-        }
-        Assert.Near(path, After(M(r, "tracks.path_day_passes"), (int)h), 1e-9 * path, "с нуля на последнем бое часов суток — ровно порог тропы");
-        Assert.True(After(M(r, "tracks.path_day_passes") * 0.99, (int)h) < path, "на процент реже — за сутки тропа не встаёт");
-        Assert.Near(road, After(M(r, "tracks.road_rise_passes"), 200_000), 1e-9 * road, "предел после боя часов — порог дороги");
-        Assert.Near(keep * road, After(M(r, "tracks.road_keep_passes"), 200_000), 1e-9 * road, "предел — порог, ниже которого дорога сходит");
+        // с ходьбой — по ответу ядра: натоптанность растёт с числом проходов прямо, так что за сутки по P проходов —
+        // P ÷ часов × Day, а предел при c проходах в час — c × First ÷ (1 − Hold). Ядро считает в тысячных прохода и
+        // отбрасывает остаток на бое часов: за сутки это меньше 0,1 %; смена порядка прохода и распада — 0,8 %
+        double rel = 3e-3, day = path * h / core.Day, rise = road * h * (1 - core.Hold) / core.First;
+        Assert.Near(day, M(r, "tracks.path_day_passes"), rel * day, "с нуля за сутки — ровно порог тропы на последнем бое часов, как у ядра");
+        Assert.Near(rise, M(r, "tracks.road_rise_passes"), rel * rise, "предел натоптанности у ядра — порог дороги");
+        Assert.Near(keep * rise, M(r, "tracks.road_keep_passes"), rel * keep * rise, "предел у ядра — порог, ниже которого дорога сходит");
     }
 
     /// <summary>Ширина у ядра, м: клетка луга без дерева, натоптанность wear проходов, ступень — какую по ней ставит ядро.</summary>
