@@ -1366,8 +1366,9 @@ def make_one(bid, seed, out, ao_samples):
                 nvec = -nvec
             nx, ny = (float(np.sign(nvec[0])), 0.0) if abs(nvec[0]) > abs(nvec[1]) else (0.0, float(np.sign(nvec[1])))
             s_ = vroof.source_point(body, Vector(tuple(c)), (nx, ny))
+            along = P[:, 0] * -ny + P[:, 1] * nx                   # ширина проёма вдоль стены, м (клиент 06.12)
             smoke.append(dict(center=[round(s_.x, 3), round(s_.z, 3), round(-s_.y, 3)], kind="волоковое окно",
-                              normal=[nx, 0.0, -ny]))
+                              normal=[nx, 0.0, -ny], width=round(float(along.max() - along.min()), 3)))
         sf = info.get("smoke_from")
         if main is not None:
             if sf:
@@ -1378,8 +1379,9 @@ def make_one(bid, seed, out, ao_samples):
                 nx, ny = (float(np.sign(main["n"][0])), 0.0) if abs(main["n"][0]) > abs(main["n"][1]) else \
                     (0.0, float(np.sign(main["n"][1])))
             s_ = vroof.source_point(body, p, (nx, ny))
+            wd = sf.get("width", main["width"]) if sf else main["width"]     # как width_m в doors; у охотников — сени
             smoke.append(dict(center=[round(s_.x, 3), round(s_.z, 3), round(-s_.y, 3)], kind="дверь",
-                              normal=[nx, 0.0, -ny]))
+                              normal=[nx, 0.0, -ny], width=round(float(wd), 3)))
     params = None
     if G:
         mdc = round((main["z_hi"] - main["z_lo"] + 0.01) / G["s"]) if main is not None and not main.get("open") else 0

@@ -174,7 +174,8 @@ def v_izba_klet(rng, wood, props):
                      "из тонкого "
                      "леса (%d венцов на %s м, конёк %.1f м); тёс; волоковые окна; рамы со шкурами, рога у сеней"
                      % (info["ridge_m"], kc[0], ("%.2f" % kc[1]).replace(".", ","), kl["ridge_m"]))
-    info.update(geom=G, srubs=[G, Gk], smoke_from=dict(at=(0.0, face_y + 0.3), normal=(0.0, -1.0)))   # дым из сеней
+    info.update(geom=G, srubs=[G, Gk], smoke_from=dict(at=(0.0, face_y + 0.3), normal=(0.0, -1.0),   # дым из сеней:
+                                                       width=Ws - G["r"] - Gk["r"]))              # меж брёвен срубов
     info["figure"] = (-1.1, face_y - 1.45, -25.0)
     return info
 
