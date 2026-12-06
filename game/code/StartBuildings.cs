@@ -32,9 +32,40 @@ public static class StartBuildings
 
     /// <summary>
     /// Подсадка для самопроверки «окно = ядро»: angle — знак угла наоборот, transpose — Cx и Cy местами; footing — постройка
-    /// по высоте земли в середине и без площадки, как до правила опоры; level — площадка без предела подсыпки.
+    /// по высоте земли в середине и без площадки, как до правила опоры; level — площадка без предела подсыпки; nodone —
+    /// готовая постройка сеткой стройки, doneall — и стройка готовой сеткой, donedoor — дверь готовой материалом корпуса,
+    /// nodoor — у готовой нет узла двери (охрана сеток обязана поймать).
     /// </summary>
     public static string Fault { get; set; } = "";
+
+    /// <summary>
+    /// Что рисовать: готовой постройке — сетку техарта без кусков стройки (bld_X_done.glb, 250d885: без discard и правки
+    /// вершин — уровни детализации, сетка тени и отсев невидимого на Apple GPU; вершины те же, вид тот же); стройке и
+    /// постройке без готовой сетки — сетку по кускам. Json стадий, убранство и тело кровли — по пути стройки (model).
+    /// </summary>
+    public static string Shown(string model, bool built)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        bool done = Fault switch { "nodone" => false, "doneall" => true, _ => built };
+        return done && ResourceLoader.Exists(DonePath(model)) ? DonePath(model) : model;
+    }
+
+    /// <summary>
+    /// Экземпляр того, что рисовать (Shown). Подсадка donedoor: дверь готовой — материалом корпуса wood_done, как в готовой
+    /// сетке до двери отдельным узлом (днём не откроется): охрана двери обязана поймать.
+    /// </summary>
+    static Node3D Instance(string model, bool built)
+    {
+        var node = Res.Load<PackedScene>(Shown(model, built)).Instantiate<Node3D>();
+        if (Fault == "donedoor" && node.FindChild("door", true, false) is MeshInstance3D door)
+            door.SetSurfaceOverrideMaterial(0, Res.Load<Material>(LupaCut.WoodDonePath));
+        if (Fault == "nodoor" && node.FindChild("door", true, false) is { } gone)
+            gone.Free();   // готовая без двери: днём проём пустой — охрана двери готовой обязана сказать «мимо»
+        return node;
+    }
+
+    /// <summary>Готовая сетка модели: bld_X.glb → bld_X_done.glb (art/blender/far_lod.py).</summary>
+    public static string DonePath(string model) => model.Replace(".glb", "_done.glb", StringComparison.Ordinal);
 
     /// <summary>Насколько земля под площадкой может отойти от природной (construction.level_max; под подсадкой level — без предела).</summary>
     public static float Level => Fault == "level" ? 1000f : CoreGame.LevelMax();
@@ -75,7 +106,7 @@ public static class StartBuildings
             bool steep = false;
             if (model.Length > 0)
             {
-                node = Res.Load<PackedScene>(model).Instantiate<Node3D>();
+                node = Instance(model, b.Built);
                 node.Name = $"{b.Type}_{b.Id}";
                 var stages = Stages(model);
                 // подсадка nobody: у изб s2 будто нет тела — охрана «у дыма нет тела постройки» обязана поймать
@@ -99,15 +130,64 @@ public static class StartBuildings
                     ResourceLoader.Exists(interior) ? interior : "", Json(interior.Replace(".glb", ".json", StringComparison.Ordinal)));
                 smoke.AddRange(SmokeOf(stages, node.Transform, lupa.Box.End.Y, roof));   // конёк — верх рамки модели
                 GD.Print($"постройка {b.Type} {b.Id}: колышки до куска {stakes} (сеток {meshes}), точек дыма {smoke.Count}, " +
-                    $"тело кровли — коробок {roof?.BoxCount ?? 0}, треугольников охраны {roof?.TriangleCount ?? 0}");
+                    $"тело кровли — коробок {roof?.BoxCount ?? 0}, треугольников охраны {roof?.TriangleCount ?? 0}, сетка {node.SceneFilePath.GetFile()}");
             }
             placed.Add(new Placed(b.Type, at, model, smoke, node, lupa, meshes, roof, roof?.Plan, cut, steep));
         }
         overlapRoofs.Clear();
-        if (Fault == "overlap")
-            Overlap(parent, placed);
+        planted.Clear();
+        Probe(parent, placed);
         return placed;
     }
+
+    /// <summary>Подсадки построек после расстановки: overlap — тела наложены, crowded — соседи теснее ровной зоны.</summary>
+    static void Probe(Node3D parent, List<Placed> placed)
+    {
+        if (Fault == "overlap")
+            Overlap(parent, placed);
+        else if (Fault == "crowded")
+            Crowd(parent, placed);
+    }
+
+    /// <summary>
+    /// Подсадка crowded: лишняя изба — копия первой, тем же поворотом, в 1 м от её обвода (теснее ровной зоны площадки,
+    /// 1,5 м). У ядра её нет: в постройки сцены не берём, «окно = ядро» и опора её не судят — «мимо» обязана сказать охрана
+    /// соседей своей строкой (досмотр 06.12: прежняя подсадка сдвигала избу ядра и падала расхождением середины с ядром,
+    /// а порча охраны соседей выживала).
+    /// </summary>
+    static void Crowd(Node3D parent, List<Placed> placed)
+    {
+        if (placed.FirstOrDefault(p => p.Type == "house" && p.Node is not null && p.Plan is { Count: > 0 }) is not { } first)
+            return;
+        var t = first.Node!.Transform;
+        float width = first.Plan!.Max(r => r.End.X) - first.Plan!.Min(r => r.Position.X) + 1f;
+        float depth = first.Plan!.Max(r => r.End.Y) - first.Plan!.Min(r => r.Position.Y) + 1f;
+        // сторона, где до прочих построек дальше всего: лишняя изба тесна первой, а не стоит в амбаре
+        var others = placed.Where(p => p != first && p.Node is not null && p.Plan is { Count: > 0 }).ToList();
+        var place = new[] { t.Basis.X * width, -t.Basis.X * width, t.Basis.Z * depth, -t.Basis.Z * depth }
+            .Select(shift => t with { Origin = t.Origin + shift })
+            .MaxBy(c => others.Count == 0 ? 0f : others.Min(o => Gap(first.Plan!, c, o)));
+        var node = Instance(first.Model, built: true);
+        node.Name = "crowded";
+        node.Transform = place;
+        parent.AddChild(node);
+        planted.Add(first with { At = place.Origin, Node = node, Smoke = [], Lupa = null, Roof = null });
+    }
+
+    /// <summary>Наименьшее расстояние от обвода plan на месте at до обвода постройки other, м.</summary>
+    static float Gap(IReadOnlyList<Rect2> plan, Transform3D at, Placed other)
+    {
+        var inv = other.Node!.Transform.AffineInverse();
+        return Footing.Samples(plan).Select(s => inv * (at * s)).Min(q => Footing.Distance(other.Plan!, q.X, q.Z));
+    }
+
+    /// <summary>
+    /// Постройки подсадок, которых нет у ядра (crowded): «окно = ядро» и опора их не судят, охрана соседей судит вместе
+    /// с постройками старта. Без подсадки пусто.
+    /// </summary>
+    public static IReadOnlyList<Placed> Planted => planted;
+
+    static readonly List<Placed> planted = [];
 
     /// <summary>
     /// Подсадка overlap: копия первой избы на 2 м внутри неё — тела кровли и срубы соседей наложены (как у охотников-1,
@@ -117,7 +197,7 @@ public static class StartBuildings
     {
         if (placed.FirstOrDefault(p => p.Type == "house" && p.Node is not null && p.Roof is not null) is not { } first)
             return;
-        var node = Res.Load<PackedScene>(first.Model).Instantiate<Node3D>();
+        var node = Res.Load<PackedScene>(Shown(first.Model, built: true)).Instantiate<Node3D>();
         node.Name = "overlap";
         var place = first.Node!.Transform;
         place.Origin += place.Basis.X * 2f;
