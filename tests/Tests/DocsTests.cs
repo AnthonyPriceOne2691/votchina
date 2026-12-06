@@ -279,7 +279,8 @@ public static class DocsTests
     {
         string fresh = DocBlocks.Render(Sample(), Data()).Text;
         Assert.Equal("", K4(Run(fresh)), "только что собранные таблицы не краснеют");
-        foreach (var (table, other, key) in new[] { ("tracks", "meet", "road_from"), ("meet", "tracks", "yield_ticks") })
+        // у meet — уступка с ношей: yield_ticks + 10 = 25 тиков был бы короче уступки с ношей 22, и таблицы не загрузились бы (13.5)
+        foreach (var (table, other, key) in new[] { ("tracks", "meet", "road_from"), ("meet", "tracks", "yield_loaded_ticks") })
         {
             decimal was = (decimal)JsonNode.Parse(Repo.ReadBalance("map"))![table]![key]!["v"]!;
             var r = Run(fresh, n => n == "map" ? Patch(Repo.ReadBalance(n), m => m[table]![key]!["v"] = was + 10) : Repo.ReadBalance(n));

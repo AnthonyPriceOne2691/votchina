@@ -329,6 +329,8 @@ MEN = {
                hair="cap", beard="full", mustache="droop", person=None),
 }
 PEOPLE_FILE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "people", "people.json"))
+HAIR_TO_SHOULDERS = -0.185   # «до плеч»: край сзади на 18,5 см ниже середины головы — на линии плеч (1,407 при 1,70)
+HAIR_GAP = 0.006             # волосы ниже основания черепа лежат на вороте и спине с зазором 6 мм (внутрь — men_check 3 мм)
 MEN_IDS = ("zhdan", "tretyak", "zavid")           # мужчины из people.json (техарт), по порядку
 HEIGHTS = {"zhdan": 1.70, "tretyak": 1.75, "zavid": 1.65}   # роста в people.json нет: поле height, если появится
 # стрижка, борода, усы — словами people.json (hair.cut, beard.form, mustache.form)
@@ -392,7 +394,8 @@ def _man_of(p, js):
     look = dict(LOOK_BASE, accent=_shade(cl["embroidery"]["color"], 0.55),
                 tassel=_shade(cl["belt"]["color"], 1.25), button=cl["belt"].get("buckle", LOOK_BASE["button"]))
     hair, beard, must = STYLE[p["id"]]
-    return dict(height=float(p.get("height_m", p.get("height", HEIGHTS.get(p["id"], 1.70)))), pal=pal, look=look,
+    hair_len = HAIR_TO_SHOULDERS if "до плеч" in p["hair"].get("cut", "") else None     # «до плеч» — до линии плеч
+    return dict(hair_len=hair_len, height=float(p.get("height_m", p.get("height", HEIGHTS.get(p["id"], 1.70)))), pal=pal, look=look,
                 cut=dict(hem=0.556, knot_x={"zhdan": 0.058, "tretyak": -0.055, "zavid": 0.030}[p["id"]], sleeve=1.0,
                          belt="buckle" if cl["belt"].get("fabric") == "leather" else "knot",
                          boots="сапог" in cl["shoes"].get("kind", ""), embroidery=emb, patches=patches, worn=worn),
@@ -731,7 +734,7 @@ def hair_cap(mb, J, k, drop=0.0, style="cap", back=None):
     curtain = style == "long"
     if style == "long":                  # край по углу от лба: у висков над ухом, за ушами вниз, сзади — длина back
         L = back if back is not None else yk
-        tab = [(0.0, yf), (55.0, 0.040), (82.0, 0.014), (100.0, -0.006), (118.0, -0.050), (140.0, 0.62 * L), (180.0, L)]
+        tab = [(0.0, yf), (55.0, 0.040), (82.0, 0.014), (100.0, -0.006), (118.0, -0.050), (140.0, 0.85 * L), (180.0, L)]
 
         def yb(al):
             a = abs(math.degrees((al + math.pi) % TAU - math.pi))
@@ -742,7 +745,10 @@ def hair_cap(mb, J, k, drop=0.0, style="cap", back=None):
 
     def pt(R, th, al):           # «до плеч»: ниже середины головы — отвесно, как висят волосы
         sh = 1.0 if (curtain and math.cos(th) < 0.0) else math.sin(th)
-        return c + Vector((R.x * sh * math.sin(al), R.y * math.cos(th), R.z * sh * math.cos(al)))
+        cy = math.cos(th)
+        if curtain and cy < 0.0:     # занавесь ниже сферы головы: край — на высоте по таблице (yb), а не не ниже rc.y
+            cy *= max(1.0, -yb(al) / rc.y)
+        return c + Vector((R.x * sh * math.sin(al), R.y * cy, R.z * sh * math.cos(al)))
 
     def ring(fn):
         ids = []
@@ -770,6 +776,50 @@ def hair_cap(mb, J, k, drop=0.0, style="cap", back=None):
     loft(mb, rings, pole_in, pole_top)
     rings_uv(mb, rings, (pole_in, pole_top), c, (0.0, 1.0, 0.0), (0.0, 0.0, -1.0))
     mb.role("hair_v", verts=range(len(mb.V)))
+
+
+def drape_hair(hair, body, J, k, gap=HAIR_GAP):
+    """Волосы ниже основания черепа («до плеч») лежат на стане, а не в нём (производство §16).
+    Место: вершина — наружу от самой внешней ткани туловища (роль torso_f: рубаха, свита или кожух) по лучу от оси шеи,
+    с зазором gap. Вес: от Head к весам ткани под ней (torso_weights) — низ лежит на плечах и идёт за грудью:
+    жёсткая на Head прядь при опущенной голове ушла бы в спину. Выше основания черепа волосы не трогает."""
+    from mathutils.bvhtree import BVHTree
+    faces = [body.F[i] for i in body._rf.get("torso_f", [])]
+    used = sorted({i for f in faces for i in f})
+    rm = {i: n for n, i in enumerate(used)}
+    bvh = BVHTree.FromPolygons([body.V[i] for i in used], [tuple(rm[i] for i in f) for f in faces])
+    y0 = J["Head"].y                                   # основание черепа: выше волосы лежат на голове
+    yl = min(p.y for p in hair.V)
+    if yl >= y0:
+        return 0
+    moved = 0
+    for i, p in enumerate(hair.V):
+        if p.y >= y0:
+            continue
+        ax = Vector((0.0, p.y, J["Neck"].z))           # ось шеи на высоте вершины
+        d = Vector((p.x, 0.0, p.z - ax.z))
+        r = d.length
+        if r > 1e-6:
+            d /= r
+            far, o = None, ax.copy()
+            for _ in range(8):                         # все пересечения луча: нужна самая дальняя (внешняя) ткань
+                hit = bvh.ray_cast(o, d, 0.5 * k)
+                if hit[0] is None:
+                    break
+                far = (hit[0] - ax).dot(d)
+                o = hit[0] + d * 1e-5
+            if far is not None and r < far + gap * k:
+                hair.V[i] = ax + d * (far + gap * k)
+                moved += 1
+        s = smooth(y0, y0 + 0.6 * (yl - y0), p.y)      # нижние 40 % — целиком за тканью: голова с мешком запрокинута
+        w = {"Head": 1.0 - s}
+        for b, x in torso_weights(hair.V[i], J, k).items():
+            w[b] = w.get(b, 0.0) + s * x
+        tot = sum(w.values())
+        top = sorted(((b, x / tot) for b, x in w.items() if x > 1e-4), key=lambda t: (-t[1], t[0]))[:4]
+        sm = sum(x for _, x in top)
+        hair.W[i] = [(b, x / sm) for b, x in top]
+    return moved
 
 
 # бороды: (центр y, z; полуоси x, y, z; сужение низа; вынос низа вперёд, м)
@@ -1238,7 +1288,15 @@ SEASON_COAT = {"summer": None, "autumn": "svita", "winter": "kozhukh"}
 # sleeve — рукав толще рубахи; cuff — валик опушки на обшлаге
 COAT = {"svita": dict(d=0.012, hem=0.515, fold=0.6, sleeve=0.008, cuff=0.0, trim=None),
         "kozhukh": dict(d=0.022, hem=0.505, fold=0.3, sleeve=0.014, cuff=0.009, trim="kozhukh_trim")}
-SKIRT_KEYS = ("shirt", "trim", "svita", "kozhukh", "kozhukh_trim")   # что ключи подола (сидя и лёжа) кладут на лавку
+SKIRT_KEYS = ("shirt", "trim", "svita", "kozhukh", "kozhukh_trim")
+ARM_HIP = 0.55          # от плечевого сустава до кисти у бедра, м (рост 1,70)
+
+
+def coat_arm_abd(season):
+    """Свита и кожух толще рубахи: руки отведены ещё на угол, под которым толщина полы со складками (d + 1 см) видна
+    от плеча до кисти у бедра. Летом 0. Масштаб роста сокращается: угол тот же."""
+    c = SEASON_COAT.get(season)
+    return math.degrees(math.atan2(COAT[c]["d"] + 0.010, ARM_HIP)) if c else 0.0   # что ключи подола (сидя и лёжа) кладут на лавку
 
 
 def coat_rings(c):
@@ -1273,6 +1331,15 @@ def coat_torso(mb, J, k, man, coat, probe=False):
     M = MEN[man or "m1"]
     n = TORSO_N
     specs = coat_rings(c)
+    # вес вершины полы — как у ближней вершины рубахи под ней: слой идёт за слоем. Своим местом пола у пояса и ниже
+    # получала другой вес «передней полы» (torso_weights зависит от z и x) — в приседе и сидя рубаха под поясом
+    # выходила сквозь полу на d + 2 мм (men_check: coat, shirt, Hips, y = 0,92…0,97)
+    from mathutils.kdtree import KDTree
+    ns = len(mb.V)                                   # до полы в сетке только рубаха (torso)
+    kd = KDTree(max(1, ns))
+    for i in range(ns):
+        kd.insert(mb.V[i], i)
+    kd.balance()
     rings, parts, edge = [], [], []
     for idx, (y, A, B, zc, p, kind, part) in enumerate(specs):
         je = 1 if y < 0.93 else 2
@@ -1283,13 +1350,14 @@ def coat_torso(mb, J, k, man, coat, probe=False):
             out = c["fold"] * fold_amp(y) * fold_shape(math.atan2(x, rz)) if kind == "fold" else 0.0
             if idx >= 3 and j == je and y <= 1.36:
                 out += 0.004                                     # край запаха чуть стоит
-            if probe and idx >= 3 and y < 0.90:
-                out -= 0.060                                     # подсадка: пола уже бёдер и рубахи
+            if probe and idx >= 3 and y < 0.90:              # подсадка: пола спереди уже бёдер и рубахи; бока целы —
+                out -= 0.060 * max(0.0, rz / max(1e-9, rl)) ** 2     # о них ловится кисть (hands_body)
             if probe and y in WAIST:
                 out += 0.014                                     # подсадка: стан под поясом толще пояса
             sc = (rl + out) / max(1e-9, rl)
             q = Vector((rx * sc * k, y * k, (rz * sc + zc) * k))
-            ids.append(mb.v(q, COL[part], torso_weights(q, J, k), part=part))
+            w = dict(mb.W[kd.find(q)[1]]) if ns else torso_weights(q, J, k)
+            ids.append(mb.v(q, COL[part], w, part=part))
         rings.append(ids)
         parts.append(part)
         edge.append(je)
@@ -1314,11 +1382,14 @@ def coat_torso(mb, J, k, man, coat, probe=False):
                 mb._fc[fi] = kant
 
 
-def hat(mb, J, k, man):
-    """Шапка: суконный верх, меховой околыш валиком; жёсткая на Head, поверх волос. Отдельная сетка chr_hat."""
+def hat(mb, J, k, man, probe=False):
+    """Шапка: суконный верх, меховой околыш валиком; жёсткая на Head, поверх волос. Отдельная сетка chr_hat.
+    Подсадка: шапка на 26 мм меньше — уходит в голову (волосы подсадки ниже на 16 см, в них её не поймать)."""
     c, rh = head_center(k)
     th = HAIR[MEN[man]["hair"]][3]
     R = Vector((rh.x + (th + 0.007) * k, rh.y + (th + 0.006) * k, rh.z + (th + 0.007) * k))
+    if probe:
+        R = R - Vector((0.026, 0.026, 0.026)) * k
     n = 16
     yf, yk = 0.036 * k, 0.010 * k                      # низ околыша над серединой головы: спереди и сзади
 
@@ -1347,6 +1418,7 @@ def hat(mb, J, k, man):
     loft_p(mb, rings, pole_in, pole_top, parts[:-1], ("hat_trim", "hat"))
     rings_uv(mb, rings, (pole_in, pole_top), c, (0.0, 1.0, 0.0), (0.0, 0.0, -1.0))
     mb.role("hat_v", verts=range(len(mb.V)))
+    mb.role("hat_shell_v", verts=[i for r in rings[1:] for i in r] + [pole_top])     # наружу; кольцо 0 — в голове
 
 
 def build(height=None, thigh=1.0, man="m1", names=None, probe=False, season="summer"):
@@ -1380,13 +1452,15 @@ def build(height=None, thigh=1.0, man="m1", names=None, probe=False, season="sum
     paint(body, J, k, man)
     hair = MeshW(nh)
     hair_cap(hair, J, k, drop=0.16 * k if probe else 0.0, style=MEN[man]["hair"], back=MEN[man].get("hair_len"))
+    if not probe:                 # подсадка: волосы ниже на 16 см обязаны войти в туловище — их не раскладываем
+        drape_hair(hair, body, J, k)
     bd = MeshW(nd)
     beard(bd, J, k, drop=0.07 * k if probe else 0.0, style=MEN[man]["beard"], mustache=MEN[man]["mustache"],
           cut_y=MEN[man].get("beard_cut"))
     out = {"chr_body": body, "chr_hair": hair, "chr_beard": bd}
     if season == "winter":
         ht = MeshW(nt)
-        hat(ht, J, k, man)
+        hat(ht, J, k, man, probe)
         out["chr_hat"] = ht
     for x in out.values():
         x.person = MEN[man]["person"]

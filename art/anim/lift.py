@@ -53,8 +53,11 @@ def body_com(ps, k=1.0):
     return acc / tot
 
 
-def total_com(ps, prop=None, M=None, k=1.0):
-    """Центр масс тела и ноши (кг-взвешенный); M — мировая матрица ноши."""
+def total_com(ps, prop=None, M=None, k=None):
+    """Центр масс тела и ноши (кг-взвешенный); M — мировая матрица ноши. k — масштаб тела, по умолчанию — роста позы
+    (ps.h / 1,70): масса и места частей тела у Третьяка и Завида — их, а не носильщика 1,70."""
+    if k is None:
+        k = ps.h / S.REF_H
     mb = BODY_MASS * k ** 3
     c = body_com(ps, k) * mb
     m = mb

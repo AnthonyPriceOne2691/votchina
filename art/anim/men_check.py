@@ -6,6 +6,8 @@
 - head_parts — борода и волосы (жёсткие на Head) не входят в туловище глубже INTO_MM: голова опущена, корпус наклонён.
 - hands_body — кисти не входят в своё тело (туловище, бёдра, голени, голова) глубже HAND_MM.
 - fabric — одна ткань на грань (cloth.py п. 7): у всех вершин треугольника тела, волос и бороды один номер ткани.
+- hat — шапка не в голове и не в волосах: наружная оболочка шапки (роль hat_shell_v) не глубже HAT_MM. Шапка, голова и
+  верх волос жёсткие на Head — их взаимное место в любом кадре то же, что в исходной позе; меряем по ней.
 Части узнаём не по цвету, а по ролям сетки-источника (body.MeshW.role): вершина GLB -> вершина MeshW по месту в
 исходной позе. Сидя — с ключом формы подола (вес из клипа). Подсадка — body.build(probe=True): рубаха под поясом и
 шея под воротом толще, кисти толще, борода и волосы ниже — каждая проверка обязана сказать «мимо».
@@ -23,6 +25,7 @@ import poses_build as PB
 LAYER_MM = 3.0     # как у подола: вершина вышла наружу внешнего слоя дальше 3 мм
 INTO_MM = 3.0      # борода и волосы вошли в туловище глубже 3 мм
 HAND_MM = 5.0      # кисть вошла в тело глубже 5 мм (касание мягкое: ладонь на колене)
+HAT_MM = 3.0       # шапка вошла в голову или волосы глубже 3 мм
 
 # бедро под подолом рубахи — уже проверка подола в clips.py (pokes, тот же способ); здесь — остальные слои
 PAIRS = (("belt", "waist_v", "belt_f"), ("collar", "neck_v", "collar_f"), ("over_skirt", "under_v", "over_skirt_f"),
@@ -54,16 +57,17 @@ def _bvh(P, faces):
 
 
 def _outside(bvh, pts, tol, reach=0.06):
-    """Сколько точек снаружи поверхности дальше tol и как далеко (м)."""
-    n, worst = 0, 0.0
-    for p in pts:
+    """Сколько точек снаружи поверхности дальше tol, как далеко (м) и какая дальше всех (номер в pts)."""
+    n, worst, iw = 0, 0.0, None
+    for j, p in enumerate(pts):
         loc, nor, _, dist = bvh.find_nearest(Vector(p), reach)
         if loc is not None:
             d = (Vector(p) - loc).dot(nor)
             if d > tol:
                 n += 1
-            worst = max(worst, d)
-    return n, worst
+            if d > worst:
+                worst, iw = d, j
+    return n, worst, iw
 
 
 RAY = Vector((0.21, 0.93, 0.30)).normalized()      # луч чётности: косо, чтобы не скользить по граням
@@ -127,13 +131,20 @@ def check(glb_path, parts, clip_names=None):
                       if t in ("thigh_f", "shin_f") else [faces])
             tg += [(t, fs, sorted({i for f in fs for i in f})) for fs in groups if fs]
         into.append((chk, mesh, pts, tg, tol))
+    hat_mm = None
+    if "chr_hat" in nodes and "chr_hair" in nodes and parts["chr_hat"]._rv.get("hat_shell_v"):
+        rest = {k: skins[k].P[maps[k]] for k in ("chr_body", "chr_hair", "chr_hat")}     # по вершинам MeshW
+        pts = rest["chr_hat"][[int(i) for i in parts["chr_hat"]._rv["hat_shell_v"]]]
+        head_bvh = _bvh(rest["chr_body"], [body.F[i] for i in body._rf.get("head_f", [])])
+        hair_bvh = _bvh(rest["chr_hair"], parts["chr_hair"].F)
+        hat_mm = round(1000 * max(_inside(head_bvh, pts), _inside(hair_bvh, pts)), 1)
     out = {}
     for an_name, an in sorted(anims.items()):
         clip = an_name[:-5] if an_name.endswith("-loop") else an_name
         if clip_names is not None and clip not in clip_names:
             continue
         times = sorted(set(float(t) for ch in an.values() for v in ch.values() for t in v[0]))
-        lay = {nm: [0, 0.0] for nm, _, _ in pairs}
+        lay = {nm: [0, 0.0, None] for nm, _, _ in pairs}
         deep = {"head_parts": [0.0, None], "hands_body": [0.0, None]}
         for t in times:
             W = R.world_mats(gl, an, t)
@@ -142,9 +153,11 @@ def check(glb_path, parts, clip_names=None):
             Pb = P["chr_body"]
             for nm, iv, faces in pairs:
                 bv = _bvh(Pb, faces)
-                cnt, w = _outside(bv, Pb[iv], LAYER_MM / 1000.0)
+                cnt, w, iw = _outside(bv, Pb[iv], LAYER_MM / 1000.0)
                 lay[nm][0] = max(lay[nm][0], cnt)
-                lay[nm][1] = max(lay[nm][1], w)
+                if w > lay[nm][1]:                 # где слой вышел дальше всего: часть, кость, высота в исходной позе, миг
+                    vi = iv[iw]
+                    lay[nm][1], lay[nm][2] = w, "%s, %s, y=%.2f, t=%.2f" % (body._pk[vi], body.W[vi][0][0], body.V[vi].y, t)
             for chk, mesh, iv, tg, tol in into:
                 pts = P[mesh][iv]
                 for tname, fs, ids in tg:
@@ -157,12 +170,16 @@ def check(glb_path, parts, clip_names=None):
                         deep[chk] = [d, "%s в %s, t=%.2f" % (mesh.replace("chr_", ""), tname[:-2], t)]
         r = {"layer_poke_vertices_max": {nm: v[0] for nm, v in lay.items()},
              "layer_out_max_mm": {nm: round(1000 * v[1], 1) for nm, v in lay.items()},
+             "layer_out_where": {nm: v[2] for nm, v in lay.items() if v[0]},
              "head_parts_into_body_mm": round(1000 * deep["head_parts"][0], 1), "head_parts_where": deep["head_parts"][1],
              "hands_into_body_mm": round(1000 * deep["hands_body"][0], 1), "hands_where": deep["hands_body"][1]}
         r["fabric_faces_mixed"] = mixed
         r["checks"] = dict(fabric=mixed == 0, layers=all(v[0] == 0 for v in lay.values()),
                            head_parts=deep["head_parts"][0] * 1000 <= INTO_MM,
                            hands_body=deep["hands_body"][0] * 1000 <= HAND_MM)
+        if hat_mm is not None:
+            r["hat_into_head_or_hair_mm"] = hat_mm
+            r["checks"]["hat"] = hat_mm <= HAT_MM
         out[clip] = r
         out[an_name] = r              # свои сборки (бревно, встречные) зовут клип и с «-loop»
     return out, dict(map_max_err_m=float("%.1e" % map_err), pairs=[nm for nm, _, _ in pairs])

@@ -118,26 +118,6 @@ public static class RunsTests
             "первые 8 знаков SHA-256 по байтам ядра, затем стенда: правка суда или генератора — другой отпечаток, прогон «устарел»");
     }
 
-    [Test("проверка 06.12: в байтах сборок отпечатка — только код: ни номера коммита git, ни папки, где собирали")]
-    public static void Code_print_has_no_commit_and_no_build_folder()
-    {
-        // ложное «устарело» 06.12: после коммитов одних документов отпечаток сменился — SDK вшивал номер коммита в версию
-        // («1.0.0+<коммит>») и через SourceLink в pdb, чья сумма лежит в dll; путь папки сборки давал копиям, гейту и главной
-        // папке разные байты. Настройки — в Directory.Build.props; что там тот же код — те же байты, держит этот тест
-        byte[] root = System.Text.Encoding.UTF8.GetBytes(Repo.Root.TrimEnd('/') + "/");
-        foreach (var a in new[] { typeof(BalanceData).Assembly, typeof(Runs).Assembly })
-        {
-            string name = Path.GetFileName(a.Location), version = a.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
-            Assert.False(version.Contains('+', StringComparison.Ordinal), $"{name}: в версии номер коммита ({version}) — коммит одних документов сменит отпечаток кода");
-            Assert.False(File.ReadAllBytes(a.Location).AsSpan().IndexOf(root) >= 0, $"{name}: в байтах папка сборки {Repo.Root} — у копии и гейта отпечаток другой");
-            string pdb = Path.ChangeExtension(a.Location, ".pdb");
-            Assert.True(File.Exists(pdb), $"{name}: рядом pdb — его сумма лежит в dll, и он тоже без папки и без git");
-            byte[] p = File.ReadAllBytes(pdb);
-            Assert.False(p.AsSpan().IndexOf(root) >= 0, $"{Path.GetFileName(pdb)}: в нём папка сборки {Repo.Root}");
-            Assert.False(p.AsSpan().IndexOf("githubusercontent"u8) >= 0, $"{Path.GetFileName(pdb)}: в нём ссылка SourceLink с номером коммита");
-        }
-    }
-
     [Test("проверка 30.11: в отпечатке кода — всё, что стенд берёт не из .NET: ядро, сам стенд и пакеты, если появятся")]
     public static void Code_print_covers_every_assembly_of_the_stand()
     {

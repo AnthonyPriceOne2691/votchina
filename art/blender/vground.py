@@ -263,31 +263,93 @@ def base_fields(G, plot, seed):
 
 
 # ---------------------------------------------------------------- отпечатки
-# длина, ширина, заострение носка, перехват, пятка, подушка, плетёнка, форма края
+# длина, ширина, заострение носка, перехват, пятка, носок (подушка стопы), форма края
 SOLE = {
     # Город XII века ходил в мягкой кожаной обуви без каблука: мягкие туфли, поршни, мягкие сапоги; каблук —
     # не раньше конца XIV века, лаптей в городских слоях нет, узкий «клювом» нос — мода XV века
-    # (разведка 4 — 02). Отпечаток — ровная мягкая подошва по стопе, 23–26 см, без рисунка и гвоздей.
-    "porshen": (0.25, 0.100, 0.20, 0.10, 0.30, 0.26, 0.00, 2.6),   # поршень, мягкая туфля: подошва по стопе
-    "sapog": (0.255, 0.094, 0.30, 0.16, 0.34, 0.24, 0.00, 2.4),    # мягкий сапог: чуть уже, носок мягкий
+    # (разведка 4 — 02; владелец 06.12: лаптей нет, у всех мягкая кожаная обувь). След — ровная мягкая
+    # подошва по стопе, 23–26 см: пятка и носок одной глубины, без каблука, плетёнки и гвоздей (справка,
+    # «Обувь»); самопроверка — sole_check. До 06.12 пятка была глубже носка: у сапога на 10 %, у поршня на 4 %.
+    "porshen": (0.25, 0.100, 0.20, 0.10, 0.28, 0.28, 2.6),   # поршень, мягкая туфля: подошва по стопе
+    "sapog": (0.255, 0.094, 0.30, 0.16, 0.29, 0.29, 2.4),    # мягкий сапог: чуть уже, носок мягкий
 }
+SOLE_EVEN = 0.03    # пятка и носок одной глубины: пики вмятины расходятся не больше чем на 3 %
+SOLE_FLAT = 0.01    # дно без рисунка: поперёк стопы ровно до 1 % глубины, вдоль — только пятка, свод и носок
+SOLE_REPORT = {}    # итог sole_guard: проверка идёт один раз, при первой карте следов
 
 
-def shape_sole(kind, u, v, soften=0.0):
-    """soften 0..1 — насколько след затянулся: край шире и мягче, узор подошвы (если есть) гаснет."""
-    L, W, tp, wa, hp, bp, wv, pw = SOLE[kind]
+def sole_frame(sole, u, v):
+    """Координаты подошвы: t — вдоль стопы (−1 пятка … +1 носок), d — доля пути от середины к краю (1 — край)."""
+    L, W, tp, wa, _, _, pw = sole
     t = u / (L / 2)
     tt = np.clip((t + 1) / 2, 0, 1)
     hw = (W / 2) * (0.80 + 0.20 * tt) * (1 - wa * np.exp(-((t + 0.1) / 0.28) ** 2))
     hw = np.maximum(hw * (1 - tp * np.clip((t - 0.35) / 0.65, 0, 1) ** 1.5), 0.004)
-    d = (np.abs(t) ** pw + np.abs(v / hw) ** pw) ** (1.0 / pw)
+    return t, (np.abs(t) ** pw + np.abs(v / hw) ** pw) ** (1.0 / pw)
+
+
+def shape_sole(kind, u, v, soften=0.0, sole=None):
+    """soften 0..1 — насколько след затянулся: край шире и мягче. sole — свои числа вместо SOLE[kind] (подсадки)."""
+    sole = sole or SOLE[kind]
+    hp, bp = sole[4], sole[5]
+    t, d = sole_frame(sole, u, v)
     pads = np.minimum(0.62 + hp * np.exp(-((t + 0.62) / 0.28) ** 2) + bp * np.exp(-((t - 0.42) / 0.32) ** 2), 1.0)
     prof = sstep(1.0 + 0.30 * soften, 0.8 - 0.45 * soften, d) * pads
-    if wv:
-        k = TAU / 0.036
-        prof = prof * (1 - wv * (1 - soften) * (0.5 + 0.5 * np.sin((u + v) * k)) * (0.5 + 0.5 * np.sin((u - v) * k)))
     ring = np.exp(-((d - 1.12 - 0.10 * soften) / (0.13 + 0.15 * soften)) ** 2) * (d > 0.92)
     return prof, ring
+
+
+def weave(u, v, wv=0.3):
+    """Плетёнка лаптя — только для подсадки sole_check: в игре лаптей нет."""
+    k = TAU / 0.036
+    return 1 - wv * (0.5 + 0.5 * np.sin((u + v) * k)) * (0.5 + 0.5 * np.sin((u - v) * k))
+
+
+def sole_check(kind, sole=None, pattern=None, step=0.002):
+    """Ровная мягкая подошва (справка, «Обувь») по свежему следу на сетке 2 мм:
+    even — пятка против носка: пик вмятины в задней трети стопы против пика в передней, доля от большего;
+    across — рябь поперёк стопы, где край не влияет (d < 0,75): у ровной подошвы дно зависит только от t;
+    bends — перегибы дна вдоль середины стопы: пятка, свод, носок — три, рисунок даёт больше.
+    sole — свои числа (подсадка «каблук»), pattern(u, v) — множитель рисунка (подсадка «плетёнка»)."""
+    sole = sole or SOLE[kind]
+    L, W = sole[0], sole[1]
+    u = np.arange(-L / 2, L / 2 + step / 2, step)[:, None]
+    v = np.arange(-W / 2, W / 2 + step / 2, step)[None, :]
+    prof, _ = shape_sole(kind, u, v, 0.0, sole)
+    if pattern is not None:
+        prof = prof * pattern(u, v)
+    t, d = sole_frame(sole, u, v)
+    t = t[:, 0]
+    top = float(prof.max())
+    heel, toe = float(prof[t < -1 / 3].max()), float(prof[t > 1 / 3].max())
+    inner = d < 0.75
+    across = max(float(r[m].max() - r[m].min()) for r, m in zip(prof, inner) if m.sum() >= 3) / top
+    mid = prof[np.abs(t) < 0.75, int(np.argmin(np.abs(v[0])))]
+    dm = np.diff(mid)
+    s = np.sign(dm[np.abs(dm) > 1e-6 * top])
+    bends = int((s[1:] != s[:-1]).sum())
+    even = abs(heel - toe) / max(heel, toe)
+    ok = even <= SOLE_EVEN and across <= SOLE_FLAT and bends <= 3
+    return dict(heel=round(heel, 4), toe=round(toe, 4), even=round(even, 4), across=round(across, 4),
+                bends=bends, verdict="ok" if ok else "мимо")
+
+
+def sole_guard():
+    """Ровная подошва у каждого штампа обуви — до первого следа; подсадки «каблук» (пятка на 0,1 глубже) и
+    «плетёнка» обязаны дать «мимо». Не так — выход с «мимо» (пробы зовут Blender с --python-exit-code 1)."""
+    if SOLE_REPORT:
+        return SOLE_REPORT
+    kinds = {k: sole_check(k) for k in SOLE}
+    plants = {}
+    for k, s in SOLE.items():
+        plants[k + ": каблук"] = sole_check(k, sole=s[:4] + (s[4] + 0.1,) + s[5:])["verdict"] == "мимо"
+        plants[k + ": плетёнка"] = sole_check(k, pattern=weave)["verdict"] == "мимо"
+    bad = ["%s %s" % (k, r) for k, r in kinds.items() if r["verdict"] != "ok"]
+    bad += ["подсадка «%s» не поймана" % k for k, caught in plants.items() if not caught]
+    if bad:
+        raise SystemExit("мимо: подошва — " + "; ".join(bad))
+    SOLE_REPORT.update(kinds=kinds, plants=plants, even_max=SOLE_EVEN, flat_max=SOLE_FLAT)
+    return SOLE_REPORT
 
 
 def shape_hoof(u, v, soften=0.0):
@@ -306,6 +368,7 @@ class Trails:
     глубины), tau — за сколько часов вмятина затягивается вдвое. Штамп пишет в окно вокруг точки."""
 
     def __init__(self, G):
+        sole_guard()                                   # ровная подошва — до первого шага
         self.G = G
         self.dent, self.rim, self.press, self.wear = G.zeros(), G.zeros(), G.zeros(), G.zeros()
         self.soft = np.ones((G.T, G.T), np.float32)

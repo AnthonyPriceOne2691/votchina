@@ -162,8 +162,10 @@ def probe(key, poses, N, cls, P):
                 for b in up:
                     ps.G[b] = G.Rz(-20.0) @ ps.G[b]
             if 0.02 < u < 0.06:                               # «держит», а рука отведена: пальцы далеко от кудели
-                for b_ in ("LeftUpperArm", "LeftLowerArm", "LeftHand"):     # вся рука в сторону на 80°
-                    ps.G[b_] = G.Rz(-80.0) @ ps.G[b_]
+                # вся рука — в исходную позу (в сторону и вниз), а не поворотом на 80°: поворот уводил кисть вверх к
+                # кудели, и у 1,75 пальцы оставались в 119,9 мм от неё (02.12) — подсадка не ловилась
+                for b_ in ("LeftUpperArm", "LeftLowerArm", "LeftHand"):
+                    ps.G[b_] = S.REST_AXES[b_].copy()
             if 0.75 < u < 0.85:                               # пряха съехала по лавке к прялке: левое бедро в лопасти
                 ps.hips_pos = ps.hips_pos + Vector((AN.DISTAFF["x"] - 0.16, 0, 0))   # от места прялки, а не числом
         elif key == "sleep":
@@ -293,8 +295,12 @@ def check_glb(path, clips, meta):
     torso = np.zeros(len(P0), bool)
     for hx in tc:
         torso |= color_is(body.C, hx)
+    if "torso_min_y" in meta:              # ниже этого (доля роста 1,70) ткани туловища нет — там обувь
+        torso &= P0[:, 1] > meta["torso_min_y"] * k
     pants = color_is(body.C, meta.get("pants_col", B.COL["pants"]))
-    shoe = np.where(color_is(body.C, B.COL["shoe"]))[0]
+    # обувь — по цвету человека (meta["shoe_col"]); кто цвет назвал, у того «туфель не нашлось» — мимо, а не «в норме»
+    shoe = np.where(color_is(body.C, meta.get("shoe_col", B.COL["shoe"])))[0]
+    shoe_needed = "shoe_col" in meta
     bl_tri = R.mesh_data(gl, names.index("prop_blanket"))["tri"] if blanket is not None else None
     bed = [b for b in PO.furniture("sleep") if b[0] == "bed"][0]
     skinc = np.zeros(len(P0), bool)
@@ -486,7 +492,7 @@ def check_glb(path, clips, meta):
                                     rule="тело под покрывалом не выше его низа больше 3 мм; все вершины туфель под ним; "
                                          "покрывало не входит в лежанку глубже 2 мм"))
                 ok["cover"] = max(c[0] for c in cv) == 0
-                ok["cover_feet"] = max(c[2] for c in cv) == 0
+                ok["cover_feet"] = max(c[2] for c in cv) == 0 and (len(shoe) > 0 or not shoe_needed)
                 ok["cover_bench"] = max(c[3] for c in cv) * 1000 <= COVER_BENCH_MM
         if key == "eat":
             ys = np.array([a for a, _ in rec["spoon"]])

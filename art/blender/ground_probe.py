@@ -12,6 +12,8 @@
   - contrast: заметность шагов — (светлота рядом − светлота в следе) / разброс светлоты рядом,
     по альбедо и по готовой картинке (только шаги на траве; у зимы — на снегу);
   - palette: светлота L* середины каждого слоя на картинке против палитры §4 (допуск ±10);
+  - sole: ровная мягкая подошва (справка, «Обувь»): пятка и носок одной глубины (до 3 %), дно без рисунка;
+    подсадки «каблук» и «плетёнка» обязаны дать «мимо» (vground.sole_guard; «мимо» — выход 1);
   - previews: хэш пикселей, вес файла, уменьшенная копия для сверки снимков с допуском.
 
 Запуск из корня проекта:
@@ -338,8 +340,10 @@ def main():
     plot = vg.Plot()
     rep = dict(seed=o["seed"], blender=bpy.app.version_string, numpy=np.__version__,
                grid=dict(size_m=G.S, tex_px=G.T, px_per_m=round(G.px, 2), cm_per_px=round(100 / G.px, 3)),
-               checks=dict(palette_L_tol=PALETTE_L_TOL, cnr_min_fresh=CNR_MIN_FRESH, panel_tol=round(PANEL_TOL, 4)),
+               checks=dict(palette_L_tol=PALETTE_L_TOL, cnr_min_fresh=CNR_MIN_FRESH, panel_tol=round(PANEL_TOL, 4),
+                           sole_even=vg.SOLE_EVEN, sole_flat=vg.SOLE_FLAT),
                time_s={}, hashes={}, previews={})
+    rep["sole"] = vg.sole_guard()
     t = time.perf_counter()
     base = vg.base_fields(G, plot, o["seed"])
     rep["time_s"]["base"] = secs(t)

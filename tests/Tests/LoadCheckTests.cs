@@ -46,6 +46,8 @@ public static class LoadCheckTests
             ("map", r => r["honest"]!["trees"]!["v"] = 150.5, "map.honest.trees", "целое число"),
             ("map", r => r["land"]!["ash_sites"]!["lo"] = 1.5, "map.land.ash_sites.lo", "целое число"),
             ("map", r => r["land"]!["ash_sites"]!["hi"] = 3.5, "map.land.ash_sites.hi", "целое число"),
+            // уступку с ношей ядро пока не берёт (поиск мест ниже её не увидит), а аниматор берёт число строго — целым тиком
+            ("map", r => r["meet"]!["yield_loaded_ticks"]!["v"] = 22.5, "map.meet.yield_loaded_ticks", "целое число"),
             ("time", r => r["clock"]!["hour_ticks"]!["v"] = 3e9, "time.clock.hour_ticks", "слишком большое"),
             ("map", r => r["size"]!["cell_m"]!["v"] = 3e7, "map.size.cell_m", "слишком большое"),
             ("map", r => r["size"]!["cell_m"]!["v"] = 3.005, "map.size.cell_m", "сантиметров"),
@@ -143,7 +145,7 @@ public static class LoadCheckTests
         var m = new JsonObject
         {
             ["stage"] = "1", ["ref"] = "механика 13.5",
-            ["abreast_from"] = P(1.2, "м"), ["yield_ticks"] = P(15, "тик"), ["yield_wear"] = P(1, "проход"),
+            ["abreast_from"] = P(1.2, "м"), ["yield_ticks"] = P(15, "тик"), ["yield_loaded_ticks"] = P(22, "тик"), ["yield_wear"] = P(1, "проход"),
         };
         if (name != "") m[name]!["v"] = v;
         root["meet"] = m;
@@ -164,6 +166,8 @@ public static class LoadCheckTests
         {
             ("abreast_from", 0, "больше нуля"), ("abreast_from", -1.2, "больше нуля"), ("yield_ticks", -1, "от 1 тика"),
             ("yield_ticks", 0, "от 1 тика"), ("yield_ticks", hour + 1, "не дольше игрового часа"), ("yield_wear", -0.001, "от нуля"),
+            // уступка с ношей перед ношей (заявка геймдизайнера 06.12): так же от 1 тика и до часа, и не меньше простой — yield_ticks 15
+            ("yield_loaded_ticks", 0, "от 1 тика"), ("yield_loaded_ticks", hour + 1, "не дольше игрового часа"), ("yield_loaded_ticks", 14, "не меньше простой"),
         })
         {
             var r = Patched("map", Meet(name, v));
@@ -171,8 +175,22 @@ public static class LoadCheckTests
             Assert.True(r.Errors.Any(x => x.File == "map.json" && x.Path == "map.meet." + name && x.Text.Contains(says, StringComparison.Ordinal)),
                 $"{name} = {v}: ошибка на поле — «{says}»: {e}");
         }
-        foreach (var (name, v) in new (string, double)[] { ("abreast_from", 0.01), ("yield_ticks", 1), ("yield_ticks", hour), ("yield_wear", 0) })
+        foreach (var (name, v) in new (string, double)[] { ("abreast_from", 0.01), ("yield_ticks", 1), ("yield_ticks", 22), ("yield_loaded_ticks", 15), ("yield_loaded_ticks", hour), ("yield_wear", 0) })
             Assert.True(Patched("map", Meet(name, v)).Ok, $"{name} = {v} — можно, на границе");
+        foreach (int both in new[] { 1, hour })
+            Assert.True(Patched("map", root =>
+            {
+                Meet("yield_ticks", both)(root);
+                root["meet"]!["yield_loaded_ticks"]!["v"] = both;
+            }).Ok, $"уступка {both} и с ношей {both}: можно, на границе");
+        // поле обязательное, как всё в разделе: без него таблицы не грузятся — число клипа аниматора не пропадёт молча
+        var none = Patched("map", root =>
+        {
+            Meet("", 0)(root);
+            root["meet"]!.AsObject().Remove("yield_loaded_ticks");
+        });
+        Assert.True(none.Errors.Any(x => x.File == "map.json" && x.Text.Contains("«yield_loaded_ticks»", StringComparison.Ordinal)),
+            "без yield_loaded_ticks — ошибка на поле: " + Refused(none, "meet без yield_loaded_ticks"));
     }
 
     /// <summary>Поля метров закладки — с пометкой [Whole(100)] в разделе construction, имена как в таблице.</summary>
