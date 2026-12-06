@@ -754,9 +754,28 @@ def log_carry(rng, seed, length=LOG_L, r=0.115):
 # проход 1,8 м, было 1,6). Выступ за участок считается, как в тесте ядра «модель в участке»: по частям контура с
 # walk = false, без куч.
 LOT_OVER = {"-x": 0.6, "+x": 0.6, "-z": 0.6, "+z": 2.1}   # выступ готовой постройки за участок: сбоку, сзади, спереди
+# Подсадки предела — числами решения 06.12 (проход между стенами 1,8 м), а не LOT_OVER ± 0,1: так ловится и откат
+# предела, и сдвиг (досмотр ведущего 06.12: откат к 0,7/2,2 проходил молча). Выступ стороны на первое число — «мимо»,
+# на второе — «в порядке».
+LOT_PIN = {"-x": (0.65, 0.55), "+x": (0.65, 0.55), "-z": (0.65, 0.55), "+z": (2.15, 2.05)}
 FOOT_LOW = 1.8                                            # ниже — стена (vbase.FOOT_H)
 LOW_KIND = "свес кровли ниже 1,8 м"
-HUNTERS_EAVE = (1.607, 1.06)     # стреха охотников до 02.12: высота и выступ за участок, м — подсадка
+EAVE_Z = 1.607     # м: высота стрехи охотников до 02.12 — подсадка «стреха»: доска на этой высоте с выступом из LOT_PIN
+
+
+def _num(v):
+    """Число для текста: 0,6, а не 0.6."""
+    return ("%g" % v).replace(".", ",")
+
+
+def lot_rule_text():
+    """Предел выступа словами — из LOT_OVER (не строкой в коде: правка предела меняет и текст правила в json)."""
+    side = {LOT_OVER["-x"], LOT_OVER["+x"]}
+    if len(side) == 1 and LOT_OVER["-z"] in side:
+        lim = "сбоку и сзади не больше %s м" % _num(LOT_OVER["-z"])
+    else:
+        lim = "слева не больше %s м, справа — %s м, сзади — %s м" % tuple(_num(LOT_OVER[k]) for k in ("-x", "+x", "-z"))
+    return "%s, спереди — %s м" % (lim, _num(LOT_OVER["+z"]))
 
 
 def low_parts(pieces, height=FOOT_LOW, link=0.05):
@@ -801,7 +820,7 @@ def foot_rule(foot):
         " С 02.12 (механика §12 «Проходы», геймдизайнер): свес кровли ниже 1,8 м — стена: часть «%s» (walk = false) — "
         "выпуклый многоугольник проекции той части кровли, что ниже 1,8 м, по стрехе; она в box_m и box_built_m. "
         "lot_over_m — выступ за участок по сторонам по частям с walk = false, без куч (как тест ядра «модель в "
-        "участке»): сбоку и сзади не больше 0,6 м, спереди — 2,1 м (с 06.12, проход между стенами 1,8 м; было 0,7 и 2,2)." % LOW_KIND)
+        "участке»): %s (с 06.12, проход между стенами 1,8 м; было 0,7 и 2,2)." % (LOW_KIND, lot_rule_text()))
 
 
 def solid_box(foot):
@@ -818,31 +837,38 @@ def lot_over(foot, lot, box=None):
     box = box or solid_box(foot)
     half = {"-x": lot[0] / 2, "+x": lot[0] / 2, "-z": lot[1] / 2, "+z": lot[1] / 2}
     over = {k: round(float(box[k]) - half[k], 3) for k in LOT_OVER}
-    return over, ["выступ за участок %s %.3f м, предел %.1f" % (k, over[k], LOT_OVER[k]) for k in LOT_OVER
+    return over, ["выступ за участок %s %.3f м, предел %.2f" % (k, over[k], LOT_OVER[k]) for k in LOT_OVER
                   if over[k] > LOT_OVER[k] + 1e-6]
 
 
 def lot_over_plants(foot, lot, fparts):
-    """Подсадки lot_over, обязаны дать «мимо»: постройка сдвинута назад, вперёд и вбок так, что выступ на 0,1 м за
-    пределом (сзади 0,8, спереди 2,3, сбоку 0,8 м); «стреха охотников» — доска на высоте прежней стрехи охотников
-    (1,607 м) с выступом 1,06 м слева идёт тем же путём (low_parts → vbase.footprint); «свес на 1,9 м» — такая же
-    доска выше 1,8 м стеной не считается (поймана — если выступ не вырос). fparts — части контура без куч."""
+    """Подсадки предела выступа числами решения 06.12 (LOT_PIN), значение True — подсадка повела себя как надо:
+    выступ стороны на первое число обязан дать «мимо», на второе — «в порядке» (откат и сдвиг предела ловятся);
+    «стреха охотников» — доска на высоте прежней стрехи охотников (EAVE_Z) с выступом слева идёт путём частей
+    контура (low_parts → vbase.footprint): на 0,65 — «мимо», на 0,55 — «в порядке»; «свес на 1,9 м» — такая же доска
+    выше 1,8 м стеной не считается (выступ не вырос). fparts — части контура без куч."""
     import vbase
-    from mathutils import Vector
     half = {"-x": lot[0] / 2, "+x": lot[0] / 2, "-z": lot[1] / 2, "+z": lot[1] / 2}
     box = solid_box(foot)
     out = {}
-    for name, k, opp in (("назад", "-z", "+z"), ("вперёд", "+z", "-z"), ("вбок", "+x", "-x")):
-        d = half[k] + LOT_OVER[k] + 0.1 - box[k]
-        moved = dict(box)
-        moved[k], moved[opp] = box[k] + d, box[opp] - d
-        out[name] = bool(lot_over(foot, lot, moved)[1])
-    for name, z in (("стреха охотников", HUNTERS_EAVE[0]), ("свес на 1,9 м", 1.9)):
-        x0, x1 = -(half["-x"] + HUNTERS_EAVE[1]), -half["-x"] + 0.5
+    side = {"-x": "слева", "+x": "справа", "-z": "сзади", "+z": "спереди"}
+    for k, pair in LOT_PIN.items():
+        for v, must in zip(pair, (True, False)):
+            moved = dict(box)
+            moved[k] = half[k] + v
+            hit = lot_over(foot, lot, moved)[0][k] > LOT_OVER[k] + 1e-6
+            out["%s %s — %s" % (side[k], _num(v), "мимо" if must else "в порядке")] = hit == must
+    base_x = lot_over(foot, lot)[0]["-x"]
+    for name, z, v, must in (("стреха охотников", EAVE_Z, LOT_PIN["-x"][0], True),
+                             ("стреха охотников", EAVE_Z, LOT_PIN["-x"][1], False),
+                             ("свес на 1,9 м", 1.9, LOT_PIN["-x"][0], None)):
+        x0, x1 = -(half["-x"] + v), -half["-x"] + 0.5
         slab = [(x, y, zz) for x in (x0, x1) for y in (-1.0, 1.0) for zz in (z - 0.05, z)]
-        fp = vbase.footprint(list(fparts) + low_parts([slab]))
-        bad = lot_over(fp, lot)[1]
-        out[name] = bool(bad) if z < FOOT_LOW else lot_over(fp, lot)[0]["-x"] <= lot_over(foot, lot)[0]["-x"] + 1e-6
+        ov = lot_over(vbase.footprint(list(fparts) + low_parts([slab])), lot)[0]["-x"]
+        if must is None:
+            out[name] = ov <= base_x + 1e-6
+        else:
+            out["%s %s — %s" % (name, _num(v), "мимо" if must else "в порядке")] = (ov > LOT_OVER["-x"] + 1e-6) == must
     return out
 
 

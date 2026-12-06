@@ -56,6 +56,7 @@ TOP_RANGE = (0.6, 1.6)          # §13; на 1,6 м держится «свес�
 SPAN_RANGE = (2.4, 3.0)         # §13: поперечник
 TOL = 0.001                     # м: низ на верху — допуск
 PEN = 0.005                     # м: глубже — «входит»
+OVERLAP_GRID = 0.05             # м: шаг точек внутри глыбы для проверки «входят друг в друга»
 SUPPORT_MIN = 0.60              # доля низа глыбы на опоре
 BOULDER_SUPPORT_MIN = 0.75      # доля низа валуна на опоре
 TILE_M = 2.4                    # м на лист фактуры камня
@@ -660,7 +661,9 @@ def rock_check(model):
     span = (float(np.ptp(gp[:, 0])), float(np.ptp(gp[:, 1])))
     if not all(SPAN_RANGE[0] <= s <= SPAN_RANGE[1] for s in span):
         bad.append(("span", "поперечник у земли %.2f × %.2f м вне %.1f–%.1f" % (*span, *SPAN_RANGE)))
-    skirt = max(float(_xyz(p["mb"])[:, 2].min()) for p in base)
+    # низ в земле — по самой высокой точке кольца низа каждой глыбы: наклонённый низ (одна вершина глубоко, остальные
+    # мелко) не проходит (досмотр ведущего 06.12)
+    skirt = max(float(_xyz(p["mb"], p["bot"])[:, 2].max()) for p in base)
     if skirt > -SKIRT_MIN:
         bad.append(("skirt", "нижний пласт в земле только до %.3f м (нужно ≤ −%.1f)" % (skirt, SKIRT_MIN)))
     # опора глыб
@@ -703,7 +706,8 @@ def rock_check(model):
         if frac < BOULDER_SUPPORT_MIN or not in_hull(V[:, :2].mean(0), hull(C[ok]) if ok.sum() >= 3 else np.zeros((0, 2))):
             bad.append(("boulder", "валун опёрт на %.0f %% низа или середина за опорой" % (100 * frac)))
     # глыбы одного пласта не входят друг в друга: контур глыбы через 5 мм (не только вершины — у двух выпуклых глыб,
-    # надвинутых краем, вершины могут остаться снаружи) не заходит в соседку глубже PEN
+    # надвинутых краем, вершины могут остаться снаружи) и точки внутри неё через 5 см (глыба-дубль на том же месте
+    # своим контуром ложится на контур соседки — досмотр ведущего 06.12) не заходят в соседку глубже PEN
     overlap = 0.0
     for k in layers:
         ring = [(_xyz(p["mb"], p["bot"])[:, :2]) for p in blocks if p["layer"] == k]
@@ -714,7 +718,7 @@ def rock_check(model):
                 A, B = ring[i], ring[j]
                 if (A.min(0) > B.max(0)).any() or (B.min(0) > A.max(0)).any():
                     continue
-                S = resample(A, PEN)
+                S = np.vstack([resample(A, PEN), grid_in(A, OVERLAP_GRID)])
                 hit = inside(S, inset(B, PEN))
                 if hit.any():
                     depth = float(edge_dist(S[hit], B).max())
@@ -820,6 +824,16 @@ def rock_plants(model):
         shift = d * step * (i + 2)
         _move(p, (float(shift[0]), float(shift[1]), 0.0))
 
+    def tilted(m):
+        """Низ одной глыбы нижнего пласта наклонён: самая глубокая вершина кольца низа на месте, остальные — на −0,3 м."""
+        p = far_block(m)
+        bot = list(p["bot"])
+        deep = min(bot, key=lambda i: p["mb"].V[i].z)
+        for i in bot:
+            if i != deep:
+                v = p["mb"].V[i]
+                p["mb"].V[i] = Vector((v.x, v.y, -0.3))
+
     def overlap(m):
         for k in sorted({p["layer"] for p in m["blocks"]}):
             ps = [p for p in m["blocks"] if p["layer"] == k]
@@ -849,9 +863,11 @@ def rock_plants(model):
     run("скала вытянута до 1,8 м", "height", taller)
     run("скала ужата до 2,2 м", "span", narrower)
     run("низ нижнего пласта поднят до −0,1 м", "skirt", shallow)
+    run("низ глыбы наклонён: одна вершина глубоко, остальные на −0,3 м", "skirt", tilted)
     run("верхняя глыба поднята на 5 см", "support", lambda m: _move(top_block(m), (0.0, 0.0, 0.05)))
     run("верхняя глыба сдвинута за край пласта", "support", overhang)
     run("глыба надвинута на соседку", "overlap", overlap)
+    run("дубль глыбы на том же месте", "overlap", lambda m: m["blocks"].append(copy.deepcopy(top_block(m))))
     run("у глыбы снята грань", "mesh", hole)
     if model["boulders"]:
         run("валун поднят на 5 см", "boulder", lambda m: _move(m["boulders"][0], (0.0, 0.0, 0.05)))
