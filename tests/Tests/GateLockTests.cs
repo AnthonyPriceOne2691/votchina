@@ -38,6 +38,19 @@ public static partial class GateTests
         return new Background(p, err);
     }
 
+    /// <summary>
+    /// Отдать pid через FIFO: запись проходит, только когда читатель пришёл (гейт читает pid сироты в каждом витке
+    /// ожидания), — так виток виден событием. Не пришёл за ms — false; писатель — отдельный sh, его и убиваем.
+    /// </summary>
+    static bool Feed(string fifo, int pid, int ms)
+    {
+        using var w = Process.Start(new ProcessStartInfo("/bin/sh", ["-c", "echo \"$1\" > \"$2\"", "кормилец", pid.ToString(CultureInfo.InvariantCulture), fifo]))!;
+        if (w.WaitForExit(ms)) return w.ExitCode == 0;
+        w.Kill();
+        w.WaitForExit();
+        return false;
+    }
+
     /// <summary>Как теряется замок: убит lockf (true) или удалён файл .flock (false).</summary>
     static readonly bool[] LostWays = [true, false];
 
@@ -56,7 +69,17 @@ public static partial class GateTests
                 string standLock = Path.Combine(gate, ".stand.flock");
                 using var orphan = Process.Start(Psi(dir, null, "/usr/bin/lockf", "-k", standLock, "sleep", "60"))!;
                 var held = Stopwatch.StartNew();
-                while (Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", standLock, "true").Code != 75 && held.ElapsedMilliseconds < 5_000) Thread.Sleep(20);
+                while (Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", standLock, "true").Code != 75)
+                {
+                    // без замка гейт не ждал бы «прошлый прогон», и тест ниже упал бы с чужой причиной; 30 с — запас на занятую машину
+                    Assert.True(held.ElapsedMilliseconds < 30_000 && !orphan.HasExited, "«прошлый прогон» не взял замок стенда за 30 с");
+                    Thread.Sleep(20);
+                }
+                // «второй коммит уже в папке гейта»: его файл и его снимок. Гейт без замка их не трогает — ни clean, ни checkout.
+                // Стенд-подделка сама стоит без замка гейта, поэтому «стенд не запускался» этого не видит (досмотр ctrlc 06.12:
+                // порча «замок потерян, а не стоп» проходила)
+                string theirs = Path.Combine(gate, "чужое в папке гейта.txt"), head = Git(gate, "rev-parse", "HEAD").Trim();
+                File.WriteAllText(theirs, "второй коммит уже здесь\n");
                 Background? commit = null;
                 try
                 {
@@ -64,18 +87,22 @@ public static partial class GateTests
                     Git(dir, "add", "g.txt");
                     commit = Start(dir, "commit", "-q", "-m", "2");
                     Assert.True(commit.WaitFor("ещё идёт прошлый прогон", 15_000), "гейт ждёт прошлый прогон: " + commit.Err);
-                    if (killLockf)
-                    {
-                        string holder = Run(dir, null, "/usr/sbin/lsof", "-t", "--", flock).Output.Trim();
-                        Assert.True(int.TryParse(holder, CultureInfo.InvariantCulture, out int pid), "замок держит lockf: " + holder);
-                        Process.GetProcessById(pid).Kill(); // только lockf: bash гейта остаётся сиротой
-                    }
+                    // замок гейта держит lockf (после exec у хука тот же pid), под ним — bash гейта. Его выход — событие «гейт
+                    // кончил»: только после него «стенд не запускался» что-то значит (досмотр ctrlc 06.12: пауза 300 мс под
+                    // нагрузкой не краснела, а слепла)
+                    string holder = Run(dir, null, "/usr/sbin/lsof", "-t", "--", flock).Output.Trim();
+                    Assert.True(int.TryParse(holder, CultureInfo.InvariantCulture, out int pid), "замок держит lockf: " + holder);
+                    int[] body = Procs.Children(pid);
+                    Assert.True(body.Length == 1, $"под lockf — один bash гейта: «{string.Join(' ', body)}»");
+                    if (killLockf) Procs.Kill(pid, "lockf гейта"); // только lockf: bash гейта остаётся сиротой
                     else File.Delete(flock);
-                    orphan.Kill();
+                    orphan.Kill(entireProcessTree: true); // «прошлый прогон» кончился — с его sleep: без дерева sleep жил сиротой 60 с
                     Assert.True(commit.WaitFor("замок потерян", 15_000), (killLockf ? "lockf убит" : ".flock удалён") + " — гейт видит и стоит: " + commit.Err);
                     Assert.True(commit.P.WaitForExit(15_000) && commit.P.ExitCode != 0, "коммит не прошёл");
-                    Thread.Sleep(300); // сирота после «стоп» уже ничего не делает; даём ей выйти
+                    Procs.Until(() => !Procs.Alive(body[0]), 15_000, "bash гейта вышел после «стоп»: " + commit.Err);
                     Assert.False(File.Exists(ran), "стенд в папке гейта не запускался");
+                    Assert.True(File.Exists(theirs), "папку гейта не тронули: чужой файл в ней цел (clean не шёл)");
+                    Assert.Equal(head, Git(gate, "rev-parse", "HEAD").Trim(), "папку гейта не тронули: снимок в ней прежний (checkout не шёл)");
                     Assert.Equal("1", Git(dir, "log", "-1", "--format=%s").Trim(), "в истории — только первый коммит");
                 }
                 finally
@@ -90,7 +117,9 @@ public static partial class GateTests
     public static void Gate_lock_is_not_inherited_and_keeps_its_file()
     {
         // ребёнок стенда живёт дольше гейта, как серверы сборки MSBuild; его pid — рядом с папкой гейта, чтобы убрать
-        const string Child = "sleep 30 >/dev/null 2>&1 </dev/null & echo $! > ../child.pid\n";
+        // ребёнок у каждого прогона стенда (коммитов два) — pid дописываем, а не перезаписываем: иначе ребёнок первого жил
+        // сиротой все 30 с (досмотр ctrlc 06.12)
+        const string Child = "sleep 30 >/dev/null 2>&1 </dev/null & echo $! >> ../child.pid\n";
         InSample(dir =>
         {
             Git(dir, "config", "core.hooksPath", Hooks);
@@ -111,7 +140,7 @@ public static partial class GateTests
             {
                 foreach (string line in File.Exists(child) ? File.ReadAllLines(child) : [])
                     if (int.TryParse(line, CultureInfo.InvariantCulture, out int pid))
-                        try { Process.GetProcessById(pid).Kill(); } catch (ArgumentException) { } // уже вышел
+                        Procs.KillIfAlive(pid); // уже вышел — уже убран
             }
         }, _ => FakeStand + Child);
     }
@@ -165,22 +194,35 @@ public static partial class GateTests
         Commit(dir, true, "", "первый коммит — папка гейта готова", "commit", "-q", "-m", "1");
         string gate = GateDir(dir), ran = Path.Combine(Path.GetDirectoryName(gate)!, "stand-ran");
         File.Delete(ran);
-        // прошлая сборка окна в папке гейта ещё идёт: её замок Godot с живым pid
+        // прошлая сборка окна в папке гейта ещё идёт: её замок Godot с живым pid. pid — через FIFO: гейт читает его в каждом
+        // витке ожидания, и запись проходит, только когда он пришёл читать, — каждый виток виден событием (досмотр ctrlc
+        // 06.12: пауза 500 мс перед «гейт стоит» под нагрузкой не краснела, а слепла)
         string runLock = Path.Combine(gate, "game", ".godot", "run.lock");
         Directory.CreateDirectory(runLock);
         using var orphan = Process.Start(Psi(dir, null, "/bin/sleep", "60"))!;
-        File.WriteAllText(Path.Combine(runLock, "pid"), orphan.Id.ToString(CultureInfo.InvariantCulture) + "\n");
+        string pidFifo = Path.Combine(runLock, "pid");
+        Assert.Equal(0, Run(dir, null, "/usr/bin/mkfifo", pidFifo).Code, "FIFO для pid сироты");
         Background? commit = null;
         try
         {
             Write(dir, "g.txt", "g\n");
             Git(dir, "add", "g.txt");
             commit = Start(dir, "commit", "-q", "-m", "2");
+            Assert.True(Feed(pidFifo, orphan.Id, 30_000), "гейт дошёл до сироты и прочёл её pid: " + commit.Err);
             Assert.True(commit.WaitFor($"ещё идёт прошлый прогон (pid {orphan.Id})", 15_000), "гейт ждёт сироту сборки окна: " + commit.Err);
-            Thread.Sleep(500);
+            Assert.True(Feed(pidFifo, orphan.Id, 15_000), "гейт вернулся проверить сироту — ждёт, а не пошёл дальше: " + commit.Err);
             Assert.False(commit.P.HasExited, "пока сирота жива, гейт стоит: " + commit.Err);
             Assert.False(File.Exists(ran), "стенд в папке гейта ещё не запускался");
-            orphan.Kill();
+            // сирота кончилась: в pid — процесс, которого уже нет. Сироту саму не убиваем: прочитанный pid гейт проверяет
+            // (kill -0) уже после записи — убитую раньше этой проверки он увидел бы мёртвой на прошлом витке, и третьего
+            // чтения не было бы (досмотр ctrlc 06.12: «медленный гейт», 1 с между чтением pid и kill -0, валил тест каждый раз)
+            int gone;
+            using (var done = Process.Start(new ProcessStartInfo("/usr/bin/true"))!)
+            {
+                done.WaitForExit();
+                gone = done.Id;
+            }
+            Assert.True(Feed(pidFifo, gone, 15_000), "гейт проверил сироту после её конца: " + commit.Err);
             Assert.True(commit.P.WaitForExit(60_000), "сирота кончилась — гейт пошёл дальше: " + commit.Err);
             Assert.Equal(0, commit.P.ExitCode, "и коммит прошёл: " + commit.Err);
             Assert.True(File.Exists(ran), "стенд в папке гейта прошёл после сироты");

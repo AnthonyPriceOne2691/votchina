@@ -87,15 +87,24 @@ public static partial class GateTests
             // Замок — flock через lockf: держит его процесс, снимает система. Держателя убили (kill -9) — замок снят сразу,
             // хотя его ребёнок (sleep; у гейта — серверы сборки dotnet) жив: дети замок не наследуют.
             string flock = gate + ".flock";
-            using (var dead = Hold(dir, flock, 5))
+            using (var dead = Hold(dir, flock, 60)) // секунды — только предел жизни: тест убивает держателя сразу, а не ждёт их конца
             {
+                int[] child = [];
                 try
                 {
+                    // ребёнка держателя (sleep) берём до убийства: после него он сирота, и убрать его можно только по pid
+                    // (досмотр ctrlc 06.12: сирота жила все 60 с)
+                    Procs.Until(() => (child = Procs.Children(dead.Id)).Length == 1, 30_000, "у держателя замка есть ребёнок (sleep)");
                     dead.Kill();
                     dead.WaitForExit();
-                    Assert.Equal(0, Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", flock, "true").Code, "держатель убит — замок свободен сразу");
+                    Assert.True(Procs.Alive(child[0]), "ребёнок держателя жив: замок снят не потому, что вышли все");
+                    Assert.Equal(0, Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", flock, "true").Code, "держатель убит — замок свободен сразу, хотя его ребёнок жив");
                 }
-                finally { dead.Kill(entireProcessTree: true); }
+                finally
+                {
+                    dead.Kill(entireProcessTree: true);
+                    foreach (int c in child) Procs.KillIfAlive(c);
+                }
             }
             Write(dir, "e.txt", "e\n");
             Git(dir, "add", "e.txt");
@@ -265,7 +274,7 @@ public static partial class GateTests
         var sw = Stopwatch.StartNew();
         while (Run(dir, null, "/usr/bin/lockf", "-k", "-s", "-t", "0", flock, "true").Code != 75)
         {
-            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2) && !p.HasExited, "держатель не взял замок за 2 с");
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(30) && !p.HasExited, "держатель не взял замок за 30 с"); // 30 с — запас на занятую машину (досмотр 06.12)
             Thread.Sleep(20);
         }
         return p;
